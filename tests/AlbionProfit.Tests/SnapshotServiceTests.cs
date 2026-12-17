@@ -37,12 +37,7 @@ public sealed class SnapshotServiceTests
 
         var pending = service.RefreshBaselineAsync(ids);
         Assert.True(handler.Requests.Count <= 2); // limiter holds the third batch
-        for (var i = 0; i < 40 && !pending.IsCompleted; i++)
-        {
-            time.Advance(TimeSpan.FromSeconds(30));
-            await Task.Yield();
-        }
-        await pending;
+        await FakeTimePump.AwaitAsync(pending, time, TimeSpan.FromSeconds(30));
 
         var requests = handler.Requests;
         Assert.True(requests.Count > 2);

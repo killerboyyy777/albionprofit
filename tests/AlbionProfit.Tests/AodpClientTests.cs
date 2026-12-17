@@ -104,11 +104,7 @@ public sealed class AodpClientTests
         var client = Client(handler, time, cache);
 
         var pending = client.GetPricesAsync(["T4_CLOTH"], new AodpQuery());
-        for (var i = 0; i < 20 && !pending.IsCompleted; i++)
-        {
-            time.Advance(TimeSpan.FromSeconds(1));
-            await Task.Yield();
-        }
+        await FakeTimePump.AwaitAsync(pending, time, TimeSpan.FromSeconds(1));
 
         Assert.Single(await pending);
         Assert.Equal(3, calls);
@@ -128,11 +124,7 @@ public sealed class AodpClientTests
         await client.GetPricesAsync(["T4_CLOTH"], new AodpQuery());
         time.Advance(TimeSpan.FromMinutes(2));
         var pending = client.GetPricesAsync(["T4_CLOTH"], new AodpQuery());
-        for (var i = 0; i < 30 && !pending.IsCompleted; i++)
-        {
-            time.Advance(TimeSpan.FromSeconds(1));
-            await Task.Yield();
-        }
+        await FakeTimePump.AwaitAsync(pending, time, TimeSpan.FromSeconds(1));
 
         Assert.Single(await pending);
         Assert.Equal(5, calls); // first success + four failed attempts
