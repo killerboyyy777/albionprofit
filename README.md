@@ -5,7 +5,7 @@ A local Windows tool that answers one question for a single Albion Online charac
 ## Scope
 
 - Europe server by default; the server stays a configuration value.
-- One local app: a C# core in a WebView2 window, with a web UI (HTML/CSS/JavaScript).
+- One local app: a C# core with a native WPF UI on .NET 8, all in one language.
 - All processing is local. Alerts are in-app only.
 - Live market data starts with albiondata-client; a later phase ports a Photon packet-capture stack that replaces it and does not upload to AODP.
 - Out of scope for now: build/equipment stats and tips, kill data, other servers, desktop toast notifications.
@@ -16,14 +16,14 @@ The scaffold and the AODP data layer are in place. The market modules, calculato
 
 Planned tabs: Flipper, Sniper, Black Market instant flips, Deal scanner, Crafting, Refining, Cooking/alchemy, Enchanting, Laborers/journals, Island (farming and pastures first), Transport, Optimizer, Journal, Profile.
 
-Later phases also add ported trade monitoring, item search, storage and gathering history, loot logging (with a 120-second dedup window and player reconciliation), and Journal views for session, month, year and all-time. The UI shell follows the Statistics Analysis window layout: a borderless custom window with an HTML-drawn title bar, a status header, a collapsible left navigation, content area and footer, in its dark blue-gray palette.
+Later phases also add ported trade monitoring, item search, storage and gathering history, loot logging (with a 120-second dedup window and player reconciliation), and Journal views for session, month, year and all-time. The shell is native WPF: port Statistics Analysis's `MainWindow.xaml` and `Styles/*.xaml` for its borderless custom chrome, status header, collapsible left navigation, content area and footer, keeping the dark blue-gray palette. Every view, including the Journal, is WPF.
 
 ## Layout
 
 ```
 src/AlbionProfit.App     C# host and core (data, profile, calculators, scanner, journal)
-src/AlbionProfit.Web     web UI assets (HTML/CSS/JS, GRAPHITE design tokens)
-data/                    bundled static datasets (items, recipes, world, craft meta)
+src/AlbionProfit.Web     provisional web scaffold, removed when the WPF shell lands
+data/                    static datasets, downloaded once on demand (gitignored JSON)
 tests/AlbionProfit.Tests xUnit tests
 cache/                   disposable market snapshots (SQLite, gitignored)
 store/                   durable user data: journal, profile (SQLite, gitignored)
@@ -46,6 +46,14 @@ dotnet test AlbionProfit.sln
 - [Statistics Analysis](https://github.com/Triky313/AlbionOnline-StatisticsAnalysis) (GPL-3.0) for crafting and trade math, the live capture stack and window design. Source is ported under the same GPL-3.0 license with attribution and preserved notices.
 
 AODP prices are aggregated orders and can be stale or manipulated. The app shows order age and filters by volume; a live feed is optional and only sees markets the character browses.
+
+## Market data pipeline
+
+`SnapshotService` owns the rhythm: a full baseline of every marketable item across the eight European locations twice a day (06:00 and 18:00 UTC), a hot-set refresh every five minutes for profile-relevant items, the watchlist and open views, and coalesced on-demand reads. `AodpClient` handles batching, compression, rate limits and retries; `ItemCatalog` supplies the marketable universe, item values and recipes.
+
+Quotes are stored in SQLite with a separate freshness index. A live observation marks its item/location/quality key fresh and the REST layer skips that key until the window expires. The ported Photon capture will feed the same `ObserveLiveOrderAsync` seam; it does not upload AODP data.
+
+`data/ATTRIBUTION.md` lists dataset sources and their licenses. Missing JSON files are downloaded once into `data/` on first use.
 
 ## Journal data
 

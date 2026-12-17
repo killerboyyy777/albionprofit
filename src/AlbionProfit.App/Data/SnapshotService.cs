@@ -1,0 +1,220 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace AlbionProfit.App.Data;
+
+public sealed class SnapshotOptions
+{
+    public string Server { get; set; } = "europe";
+
+    public IReadOnlyList<string> Locations { get; set; } = AodpOptions.DefaultLocations;
+
+    public IReadOnlyList<int> Qualities { get; set; } = [1, 2, 3, 4, 5];
+
+    /// <summary>UTC hours for the twice-daily full baseline.</summary>
+    public int[] BaselineHoursUtc { get; set; } = [6, 18];
+
+    public TimeSpan HotSetInterval { get; set; } = TimeSpan.FromMinutes(5);
+
+    public TimeSpan LiveFreshnessTtl { get; set; } = TimeSpan.FromMinutes(5);
+
+    public TimeSpan RestFreshnessTtl { get; set; } = TimeSpan.FromMinutes(10);
+}
+
+/// <summary>
+/// Owns the market data rhythm: a twice-daily full baseline, a frequently refreshed
+/// hot set, coalesced on-demand reads, and a freshness index that lets a live order
+/// suppress a REST refetch. The future Photon capture feeds ObserveLiveOrderAsync.
+/// </summary>
+public sealed class SnapshotService
+{
+    private readonly AodpClient _client;
+    private readonly IMarketQuoteStore _store;
+    private readonly ITimeSource _time;
+    private readonly SnapshotOptions _options;
+    private readonly ConcurrentDictionary<string, Lazy<Task<IReadOnlyList<MarketQuote>>>> _inFlight = new(StringComparer.Ordinal);
+
+    public SnapshotService(
+        AodpClient client,
+        IMarketQuoteStore store,
+        ITimeSource time,
+        SnapshotOptions? options = null)
+    {
+        _client = client ?? throw new ArgumentNullException(nameof(client));
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _time = time ?? throw new ArgumentNullException(nameof(time));
+        _options = options ?? new SnapshotOptions();
+    }
+
+    public AodpQuery DefaultQuery => new() { Locations = _options.Locations, Qualities = _options.Qualities };
+
+    public async Task<int> RefreshBaselineAsync(IReadOnlyList<string> marketableIds, CancellationToken cancellationToken = default)
+    {
+        var written = await RefreshAsync(marketableIds, DefaultQuery, cancellationToken).ConfigureAwait(false);
+        await _store.SetLastRefreshAsync(_options.Server, "baseline", _time.UtcNow, cancellationToken).ConfigureAwait(false);
+        return written;
+    }
+
+    public async Task<int> RefreshHotSetAsync(IReadOnlyList<string> hotIds, CancellationToken cancellationToken = default)
+    {
+        var written = await RefreshAsync(hotIds, DefaultQuery, cancellationToken).ConfigureAwait(false);
+        await _store.SetLastRefreshAsync(_options.Server, "hotset", _time.UtcNow, cancellationToken).ConfigureAwait(false);
+        return written;
+    }
+
+    /// <summary>On-demand read; identical concurrent requests share one pipeline.</summary>
+    public Task<IReadOnlyList<MarketQuote>> GetQuotesAsync(
+        IReadOnlyList<string> itemIds,
+        AodpQuery? query = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(itemIds);
+        var resolvedQuery = query ?? DefaultQuery;
+        var key = CoalescingKey(itemIds, resolvedQuery);
+        var lazy = _inFlight.GetOrAdd(key, _ => new Lazy<Task<IReadOnlyList<MarketQuote>>>(
+            () => LoadQuotesAsync(itemIds, resolvedQuery, cancellationToken),
+            LazyThreadSafetyMode.ExecutionAndPublication));
+
+        var task = lazy.Value;
+        _ = task.ContinueWith(completed => _inFlight.TryRemove(key, out _), CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return task;
+    }
+
+    /// <summary>
+    /// Seam for the ported Photon capture: an observed order marks its key fresh so
+    /// the REST layer skips that key until the freshness window expires.
+    /// </summary>
+    public async Task ObserveLiveOrderAsync(
+        string itemId,
+        string location,
+        int quality,
+        long sellPriceMin,
+        long buyPriceMax,
+        DateTimeOffset? observedAt = null,
+        CancellationToken cancellationToken = default)
+    {
+        var now = _time.UtcNow;
+        var quote = new MarketQuote(
+            _options.Server, itemId, location, quality,
+            sellPriceMin, observedAt, buyPriceMax, observedAt,
+            now, QuoteSource.Live, (now + _options.LiveFreshnessTtl).ToUnixTimeMilliseconds());
+        await _store.UpsertQuotesAsync([quote], cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Background rhythm. Hot-set ids come from the profile, watchlist and open views.</summary>
+    public async Task RunAsync(
+        ItemCatalog catalog,
+        Func<CancellationToken, Task<IReadOnlyList<string>>> hotSetProvider,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(hotSetProvider);
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var now = _time.UtcNow;
+            var lastBaseline = await _store.GetLastRefreshAsync(_options.Server, "baseline", cancellationToken).ConfigureAwait(false);
+            var lastHot = await _store.GetLastRefreshAsync(_options.Server, "hotset", cancellationToken).ConfigureAwait(false);
+
+            if (IsBaselineDue(now, lastBaseline))
+                await RefreshBaselineAsync(catalog.MarketableIds, cancellationToken).ConfigureAwait(false);
+
+            if (lastHot is null || now - lastHot.Value >= _options.HotSetInterval)
+                await RefreshHotSetAsync(await hotSetProvider(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+
+            await _time.DelayAsync(DelayUntil(now, lastBaseline, lastHot), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    internal DateTimeOffset NextBaselineUtc(DateTimeOffset now)
+    {
+        var hours = _options.BaselineHoursUtc.OrderBy(hour => hour).ToArray();
+        if (hours.Length == 0) throw new InvalidOperationException("At least one baseline hour is required.");
+
+        var midnight = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
+        foreach (var hour in hours)
+        {
+            var candidate = midnight.AddHours(hour);
+            if (candidate > now) return candidate;
+        }
+        return midnight.AddDays(1).AddHours(hours[0]);
+    }
+
+    internal bool IsBaselineDue(DateTimeOffset now, DateTimeOffset? lastBaseline) =>
+        lastBaseline is null
+        || now >= NextBaselineUtc(now)
+        || now - lastBaseline.Value >= TimeSpan.FromHours(12);
+
+    internal TimeSpan DelayUntil(DateTimeOffset now, DateTimeOffset? lastBaseline, DateTimeOffset? lastHot)
+    {
+        var nextBaseline = lastBaseline is null ? now : NextBaselineUtc(now);
+        var nextHot = lastHot is null ? now : lastHot.Value + _options.HotSetInterval;
+        var target = nextBaseline < nextHot ? nextBaseline : nextHot;
+        var delay = target - now;
+        return delay > TimeSpan.Zero ? delay : TimeSpan.FromSeconds(1);
+    }
+
+    private async Task<int> RefreshAsync(IReadOnlyList<string> itemIds, AodpQuery query, CancellationToken cancellationToken)
+    {
+        if (itemIds.Count == 0) return 0;
+
+        var now = _time.UtcNow;
+        var fresh = await _store.GetFreshKeysAsync(_options.Server, now.ToUnixTimeMilliseconds(), cancellationToken)
+            .ConfigureAwait(false);
+
+        var needed = itemIds
+            .Where(id => query.Qualities.Any(quality =>
+                query.Locations.Any(location => !fresh.Contains(MarketQuote.KeyFor(id, location, quality)))))
+            .ToArray();
+        if (needed.Length == 0) return 0;
+
+        var prices = await _client.GetPricesAsync(needed, query, cancellationToken).ConfigureAwait(false);
+        var restFreshUntil = (now + _options.RestFreshnessTtl).ToUnixTimeMilliseconds();
+        var quotes = new List<MarketQuote>();
+        foreach (var price in prices)
+        {
+            if (fresh.Contains(MarketQuote.KeyFor(price.ItemId, price.City, price.Quality))) continue; // live wins
+            quotes.Add(new MarketQuote(
+                _options.Server,
+                price.ItemId,
+                price.City,
+                price.Quality,
+                price.SellPriceMin,
+                ParseOrderDate(price.SellPriceMinDate),
+                price.BuyPriceMax,
+                ParseOrderDate(price.BuyPriceMaxDate),
+                now,
+                QuoteSource.Rest,
+                restFreshUntil));
+        }
+
+        await _store.UpsertQuotesAsync(quotes, cancellationToken).ConfigureAwait(false);
+        return quotes.Count;
+    }
+
+    private async Task<IReadOnlyList<MarketQuote>> LoadQuotesAsync(
+        IReadOnlyList<string> itemIds, AodpQuery query, CancellationToken cancellationToken)
+    {
+        await RefreshAsync(itemIds, query, cancellationToken).ConfigureAwait(false);
+        return await _store.GetQuotesAsync(_options.Server, itemIds, query.Locations, query.Qualities, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static string CoalescingKey(IReadOnlyList<string> itemIds, AodpQuery query)
+    {
+        var input = string.Join("|", itemIds.OrderBy(id => id, StringComparer.Ordinal)) + "?" + query.ToQueryString();
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
+    }
+
+    private static DateTimeOffset? ParseOrderDate(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        return DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+            out var parsed) && parsed.Year > 1
+            ? parsed
+            : null;
+    }
+}

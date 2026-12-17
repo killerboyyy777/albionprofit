@@ -35,7 +35,7 @@ public sealed class AodpOptions
     /// <summary>Non-compressed requests hit a much lower AODP rate limit.</summary>
     public string AcceptEncoding { get; set; } = "gzip, deflate, br";
 
-    private static readonly IReadOnlyList<string> DefaultLocations =
+    public static readonly IReadOnlyList<string> DefaultLocations =
     [
         "Black Market", "Bridgewatch", "Brecilien", "Caerleon",
         "Fort Sterling", "Lymhurst", "Martlock", "Thetford"

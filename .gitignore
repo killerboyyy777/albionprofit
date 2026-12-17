@@ -10,6 +10,10 @@ obj/
 TestResults/
 artifacts/
 
+## Downloaded source datasets - fetched once by ItemCatalog, never committed
+data/*.json
+data/*.txt
+
 ## Runtime state - regenerated locally, never committed
 cache/
 store/

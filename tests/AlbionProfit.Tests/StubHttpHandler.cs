@@ -44,10 +44,26 @@ internal sealed class StubHttpHandler : HttpMessageHandler
         lock (_gate)
         {
             _requests.Add(new RecordedRequest(
-                request.RequestUri!.ToString(),
+                request.RequestUri!.AbsoluteUri,
                 request.Headers.TryGetValues("Accept-Encoding", out var encodings) ? string.Join(",", encodings) : null,
                 request.Headers.UserAgent.ToString()));
         }
         return Task.FromResult(_responder(request));
+    }
+}
+
+/// <summary>Holds the first response open so concurrent on-demand callers must coalesce.</summary>
+internal sealed class GatedHttpHandler : HttpMessageHandler
+{
+    private readonly Task<HttpResponseMessage> _response;
+
+    public GatedHttpHandler(Task<HttpResponseMessage> response) => _response = response;
+
+    public int Count { get; private set; }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Count++;
+        return _response;
     }
 }

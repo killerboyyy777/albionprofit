@@ -18,7 +18,7 @@ public interface IMarketCache
     Task<bool> InvalidateAsync(string key, CancellationToken cancellationToken = default);
 }
 
-public sealed class MarketStore : IMarketCache, IAsyncDisposable
+public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposable
 {
     private readonly SqliteConnection _connection;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -51,6 +51,40 @@ public sealed class MarketStore : IMarketCache, IAsyncDisposable
                 expires_utc TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS ix_market_cache_expiry ON market_cache(expires_utc);
+
+            CREATE TABLE IF NOT EXISTS market_quotes (
+                server        TEXT NOT NULL,
+                item_id       TEXT NOT NULL,
+                location      TEXT NOT NULL,
+                quality       INTEGER NOT NULL,
+                sell_min      INTEGER NOT NULL DEFAULT 0,
+                sell_at       TEXT,
+                buy_max       INTEGER NOT NULL DEFAULT 0,
+                buy_at        TEXT,
+                observed_utc  TEXT NOT NULL,
+                source        TEXT NOT NULL,
+                fresh_until_ms INTEGER NOT NULL,
+                PRIMARY KEY (server, item_id, location, quality)
+            );
+            CREATE INDEX IF NOT EXISTS ix_market_quotes_fresh ON market_quotes(server, fresh_until_ms);
+
+            CREATE TABLE IF NOT EXISTS market_freshness (
+                server         TEXT NOT NULL,
+                item_id        TEXT NOT NULL,
+                location       TEXT NOT NULL,
+                quality        INTEGER NOT NULL,
+                fresh_until_ms INTEGER NOT NULL,
+                source         TEXT NOT NULL,
+                PRIMARY KEY (server, item_id, location, quality)
+            );
+            CREATE INDEX IF NOT EXISTS ix_market_freshness_expiry ON market_freshness(server, fresh_until_ms);
+
+            CREATE TABLE IF NOT EXISTS market_refresh_state (
+                server  TEXT NOT NULL,
+                kind    TEXT NOT NULL,
+                at_utc  TEXT NOT NULL,
+                PRIMARY KEY (server, kind)
+            );
             """;
         create.ExecuteNonQuery();
     }
@@ -137,6 +171,201 @@ public sealed class MarketStore : IMarketCache, IAsyncDisposable
             _gate.Release();
         }
     }
+
+    public async Task UpsertQuotesAsync(IEnumerable<MarketQuote> quotes, CancellationToken cancellationToken = default)
+    {
+        var values = quotes.ToList();
+        if (values.Count == 0) return;
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var transaction = _connection.BeginTransaction();
+            await using var command = _connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO market_quotes
+                    (server, item_id, location, quality, sell_min, sell_at, buy_max, buy_at,
+                     observed_utc, source, fresh_until_ms)
+                VALUES
+                    ($server, $item, $location, $quality, $sell, $sellAt, $buy, $buyAt,
+                     $observed, $source, $fresh)
+                ON CONFLICT(server, item_id, location, quality) DO UPDATE SET
+                    sell_min = excluded.sell_min, sell_at = excluded.sell_at,
+                    buy_max = excluded.buy_max, buy_at = excluded.buy_at,
+                    observed_utc = excluded.observed_utc, source = excluded.source,
+                    fresh_until_ms = excluded.fresh_until_ms;
+                """;
+
+            await using var freshCommand = _connection.CreateCommand();
+            freshCommand.Transaction = transaction;
+            freshCommand.CommandText = """
+                INSERT INTO market_freshness(server, item_id, location, quality, fresh_until_ms, source)
+                VALUES ($server, $item, $location, $quality, $fresh, $source)
+                ON CONFLICT(server, item_id, location, quality) DO UPDATE SET
+                    fresh_until_ms = excluded.fresh_until_ms, source = excluded.source;
+                """;
+
+            foreach (var quote in values)
+            {
+                var source = quote.Source.ToString();
+                command.Parameters.Clear();
+                command.Parameters.AddWithValue("$server", quote.Server);
+                command.Parameters.AddWithValue("$item", quote.ItemId);
+                command.Parameters.AddWithValue("$location", quote.Location);
+                command.Parameters.AddWithValue("$quality", quote.Quality);
+                command.Parameters.AddWithValue("$sell", quote.SellPriceMin);
+                command.Parameters.AddWithValue("$sellAt", Optional(quote.SellPriceMinAt));
+                command.Parameters.AddWithValue("$buy", quote.BuyPriceMax);
+                command.Parameters.AddWithValue("$buyAt", Optional(quote.BuyPriceMaxAt));
+                command.Parameters.AddWithValue("$observed", Format(quote.ObservedUtc));
+                command.Parameters.AddWithValue("$source", source);
+                command.Parameters.AddWithValue("$fresh", quote.FreshUntilMs);
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+                freshCommand.Parameters.Clear();
+                freshCommand.Parameters.AddWithValue("$server", quote.Server);
+                freshCommand.Parameters.AddWithValue("$item", quote.ItemId);
+                freshCommand.Parameters.AddWithValue("$location", quote.Location);
+                freshCommand.Parameters.AddWithValue("$quality", quote.Quality);
+                freshCommand.Parameters.AddWithValue("$fresh", quote.FreshUntilMs);
+                freshCommand.Parameters.AddWithValue("$source", source);
+                await freshCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            transaction.Commit();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<MarketQuote>> GetQuotesAsync(
+        string server,
+        IReadOnlyList<string> itemIds,
+        IReadOnlyList<string> locations,
+        IReadOnlyList<int> qualities,
+        CancellationToken cancellationToken = default)
+    {
+        var wantedItems = itemIds.ToHashSet(StringComparer.Ordinal);
+        var wantedLocations = locations.ToHashSet(StringComparer.Ordinal);
+        var wantedQualities = qualities.ToHashSet();
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = """
+                SELECT item_id, location, quality, sell_min, sell_at, buy_max, buy_at,
+                       observed_utc, source, fresh_until_ms
+                FROM market_quotes WHERE server = $server;
+                """;
+            command.Parameters.AddWithValue("$server", server);
+
+            var quotes = new List<MarketQuote>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var item = reader.GetString(0);
+                var location = reader.GetString(1);
+                var quality = reader.GetInt32(2);
+                if (!wantedItems.Contains(item) || !wantedLocations.Contains(location) || !wantedQualities.Contains(quality))
+                    continue;
+
+                quotes.Add(new MarketQuote(
+                    server, item, location, quality,
+                    reader.GetInt64(3), ParseOptional(reader, 4),
+                    reader.GetInt64(5), ParseOptional(reader, 6),
+                    DateTimeOffset.Parse(reader.GetString(7), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+                    Enum.Parse<QuoteSource>(reader.GetString(8)),
+                    reader.GetInt64(9)));
+            }
+            return quotes;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<HashSet<string>> GetFreshKeysAsync(
+        string server, long nowMs, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = """
+                SELECT item_id, location, quality FROM market_freshness
+                WHERE server = $server AND source = 'Live' AND fresh_until_ms > $now;
+                """;
+            command.Parameters.AddWithValue("$server", server);
+            command.Parameters.AddWithValue("$now", nowMs);
+
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                keys.Add(MarketQuote.KeyFor(reader.GetString(0), reader.GetString(1), reader.GetInt32(2)));
+            return keys;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<DateTimeOffset?> GetLastRefreshAsync(
+        string server, string kind, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = "SELECT at_utc FROM market_refresh_state WHERE server = $server AND kind = $kind";
+            command.Parameters.AddWithValue("$server", server);
+            command.Parameters.AddWithValue("$kind", kind);
+            var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return value is null ? null : Parse((string)value);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task SetLastRefreshAsync(
+        string server, string kind, DateTimeOffset at, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO market_refresh_state(server, kind, at_utc) VALUES ($server, $kind, $at)
+                ON CONFLICT(server, kind) DO UPDATE SET at_utc = excluded.at_utc;
+                """;
+            command.Parameters.AddWithValue("$server", server);
+            command.Parameters.AddWithValue("$kind", kind);
+            command.Parameters.AddWithValue("$at", Format(at));
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static object Optional(DateTimeOffset? value) =>
+        value.HasValue ? Format(value.Value) : DBNull.Value;
+
+    private static DateTimeOffset? ParseOptional(SqliteDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal)
+            ? null
+            : DateTimeOffset.Parse(reader.GetString(ordinal), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+
+    private static DateTimeOffset Parse(string value) =>
+        DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
 
     private static string Format(DateTimeOffset value) =>
         value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);

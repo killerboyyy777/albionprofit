@@ -13,14 +13,18 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 
 ## Where things live
 
-- `src/AlbionProfit.App/Data/` — AODP client, rate limiter, SQLite market cache.
+- `src/AlbionProfit.App/Data/` — AODP client, rate limiter, SQLite market cache, snapshots, dataset downloader and item catalogue.
 - `src/AlbionProfit.App/Journal/` — journal store. Its schema is a durable contract.
-- `src/AlbionProfit.Web/wwwroot/` — UI assets. Current GRAPHITE tokens are provisional; the shell phase replaces them with the Statistics Analysis dark blue-gray palette.
-- `data/` — bundled datasets. `cache/` and `store/` are runtime state and gitignored.
+- `src/AlbionProfit.Web/wwwroot/` — provisional web scaffold. The shell phase removes this project; UI becomes native WPF.
+- `data/` — downloaded datasets (JSON gitignored); sources and licenses are in `data/ATTRIBUTION.md`. `cache/` and `store/` are runtime state and gitignored.
+
+## Data pipeline invariants
+
+All AODP traffic goes through `AodpClient`. `SnapshotService` decides what to request; it never writes quotes directly. A live observation marks a key fresh in `market_freshness`, and REST must skip fresh keys and keep the live row. On-demand reads are coalesced by their id/query signature. The server stays a config value with Europe as the default.
 
 ## UI shell direction (next phase)
 
-The host window is borderless with an HTML-drawn title bar: drag region, min/max/close wired to the host, double-click to maximize, and native resize plus Windows Aero Snap kept working through `WM_NCHITTEST` in the host. Layout mirrors Statistics Analysis: a ~90px status header (server, character, capture state, location, each with a status dot), a collapsible left navigation (icon + label tabs folding to icons), content area and footer. Palette: `#1D2329` background, `#181E24` and `#14191F` surfaces, `#323B44` borders, `#F3F6F8` text, `#3AA6E8` accent, with red/green/orange semantics.
+Native WPF on `net8.0-windows` with `UseWPF`; drop `src/AlbionProfit.Web`. Port Statistics Analysis's `MainWindow.xaml` and `Styles/*.xaml` nearly directly: borderless custom chrome with drag region, min/max/close, double-click maximize, native resize and Aero Snap, a ~90px status header (server, character, capture state, location, each with a status dot), a collapsible left navigation (icon + label tabs folding to icons), content area and footer. Keep its dark blue-gray palette (`#1D2329`, `#181E24`, `#14191F`, borders `#323B44`, text `#F3F6F8`, accent `#3AA6E8`, red/green/orange semantics). Every view, including the Journal, is WPF.
 
 ## Journal invariant
 
