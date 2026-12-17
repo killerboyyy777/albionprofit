@@ -39,4 +39,4 @@ dotnet build AlbionProfit.sln
 dotnet test AlbionProfit.sln
 ```
 
-New data-layer behaviour needs a unit test with an injected fake HTTP handler or fake clock. Tests must not hit AODP or require a live network connection.
+New data-layer behaviour needs a unit test with an injected fake HTTP handler or fake clock. Tests must not hit AODP or require a live network connection. Fake-clock tests advance time through `FakeTimePump` (a short real delay between steps); `Task.Yield()` can outrun the async waiter and leave it blocked on a delay nobody advances.
