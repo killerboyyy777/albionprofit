@@ -1,0 +1,31 @@
+/* Provisional tokens. The Host + UI shell phase replaces these with the
+   Statistics Analysis dark blue-gray palette (see AGENTS.md). */
+:root {
+  color-scheme: dark;
+  --bg: #101011; --surface-1: #171718; --surface-2: #1F1F21; --surface-3: #26262A;
+  --line: #2A2A2C; --line-strong: #6F6F77;
+  --text: #EDEDEE; --text-2: #A8A8AB; --text-3: #8B8B8F;
+  --accent: #3FBFC7; --accent-dim: #1E858C; --accent-ink: #04191B;
+  --pos: #6FC97F; --neg: #FC5F44; --payout: #EFCA17; --payout-ink: #191200;
+  --c-black: #9C5C01; --c-caerleon: #E41767; --c-bridgewatch: #FE7613;
+  --c-lymhurst: #03BB57; --c-martlock: #125EEF; --c-fortsterling: #85889F;
+  --c-thetford: #DC69FE; --c-brecilien: #097E4E;
+  --city-tint: 4%;
+  --fs-0: 12px; --fs-1: 13px; --fs-2: 14px; --fs-3: 15px; --fs-4: 17px; --fs-5: 20px;
+  --font-num: "Cascadia Mono", ui-monospace, Consolas, monospace;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+  --radius: 8px; --radius-sm: 5px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #FAFAFA; --surface-1: #FFFFFF; --surface-2: #F1F1F2; --surface-3: #E8E8EA;
+  --line: #E3E3E5; --line-strong: #7C7C82;
+  --text: #161617; --text-2: #55555A; --text-3: #66666C;
+  --accent: #006E77; --accent-dim: #00565E; --accent-ink: #FFFFFF;
+  --pos: #0B5C3B; --neg: #B00002; --payout: #8A5A00; --payout-ink: #FFFFFF;
+  --c-black: #7B4E00; --c-caerleon: #B31555; --c-bridgewatch: #D96115;
+  --c-lymhurst: #043F0A; --c-martlock: #0151E3; --c-fortsterling: #85889F;
+  --c-thetford: #480C6B; --c-brecilien: #109847;
+  --city-tint: 10%;
+}

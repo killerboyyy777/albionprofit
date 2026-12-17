@@ -1,0 +1,270 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace AlbionProfit.App.Data;
+
+/// <summary>
+/// AODP stats client: batches ids into URLs under the limit, enforces both rate limits,
+/// honours 429 reset headers, retries transient failures and caches by exact request URL.
+/// </summary>
+public sealed class AodpClient
+{
+    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+    private readonly HttpClient _http;
+    private readonly IMarketCache _cache;
+    private readonly AodpRateLimiter _limiter;
+    private readonly ITimeSource _time;
+    private readonly AodpOptions _options;
+    private readonly ILogger<AodpClient> _logger;
+
+    public AodpClient(
+        HttpClient http,
+        IMarketCache cache,
+        AodpRateLimiter limiter,
+        ITimeSource time,
+        AodpOptions? options = null,
+        ILogger<AodpClient>? logger = null)
+    {
+        _http = http ?? throw new ArgumentNullException(nameof(http));
+        _cache = cache ?? throw new ArgumentNullException(nameof(cache));
+        _limiter = limiter ?? throw new ArgumentNullException(nameof(limiter));
+        _time = time ?? throw new ArgumentNullException(nameof(time));
+        _options = options ?? new AodpOptions();
+        _logger = logger ?? NullLogger<AodpClient>.Instance;
+    }
+
+    /// <summary>Production HTTP setup. Automatic decompression keeps the normal rate limit.</summary>
+    public static HttpClient CreateHttpClient(AodpOptions? options = null)
+    {
+        var settings = options ?? new AodpOptions();
+        var handler = new HttpClientHandler
+        {
+            AutomaticDecompression = DecompressionMethods.GZip
+                                     | DecompressionMethods.Deflate
+                                     | DecompressionMethods.Brotli
+        };
+        var client = new HttpClient(handler) { BaseAddress = new Uri(settings.BaseUrl) };
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", settings.UserAgent);
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Encoding", settings.AcceptEncoding);
+        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return client;
+    }
+
+    public Task<IReadOnlyList<AodpPrice>> GetPricesAsync(
+        IReadOnlyList<string> itemIds,
+        AodpQuery? query = null,
+        CancellationToken cancellationToken = default) =>
+        GetAsync<AodpPrice>("prices", itemIds, query, _options.PriceCacheTtl, cancellationToken);
+
+    public Task<IReadOnlyList<T>> GetHistoryAsync<T>(
+        IReadOnlyList<string> itemIds,
+        AodpQuery? query = null,
+        CancellationToken cancellationToken = default) =>
+        GetAsync<T>("history", itemIds, query, _options.HistoryCacheTtl, cancellationToken);
+
+    public Task<IReadOnlyList<T>> GetOrderbookAsync<T>(
+        IReadOnlyList<string> itemIds,
+        AodpQuery? query = null,
+        CancellationToken cancellationToken = default) =>
+        GetAsync<T>("orderbook", itemIds, query, _options.OrderbookCacheTtl, cancellationToken);
+
+    public async Task<IReadOnlyList<T>> GetAsync<T>(
+        string endpoint,
+        IReadOnlyList<string> itemIds,
+        AodpQuery? query = null,
+        TimeSpan? cacheTtl = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(itemIds);
+        var queryString = (query ?? AodpQuery.FromOptions(_options)).ToQueryString();
+        var ttl = cacheTtl ?? _options.PriceCacheTtl;
+        var results = new List<T>();
+
+        foreach (var batch in BatchIds(itemIds, endpoint, queryString))
+        {
+            var url = BuildUrl(endpoint, batch, queryString);
+            var cached = await _cache.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            if (cached is not null && cached.ExpiresAtUtc > _time.UtcNow)
+            {
+                results.AddRange(Deserialize<T>(cached.Payload));
+                continue;
+            }
+
+            string json;
+            try
+            {
+                json = await FetchWithRetryAsync(() => CreateRequest(url), cancellationToken).ConfigureAwait(false);
+            }
+            catch (AodpTransientException) when (cached is not null)
+            {
+                // A failed refresh must never make a known price disappear.
+                _logger.LogWarning("AODP {Endpoint} failed; serving stale cache for {Count} ids.", endpoint, batch.Count);
+                results.AddRange(Deserialize<T>(cached.Payload));
+                continue;
+            }
+
+            await _cache.PutAsync(url, json, _time.UtcNow, ttl, cancellationToken).ConfigureAwait(false);
+            results.AddRange(Deserialize<T>(json));
+        }
+
+        return results;
+    }
+
+    /// <summary>Splits ids so no generated URL exceeds <see cref="AodpOptions.MaxUrlLength"/>.</summary>
+    internal List<List<string>> BatchIds(IReadOnlyList<string> itemIds, string endpoint, string queryString)
+    {
+        var prefixLength = BuildUrl(endpoint, [], queryString).Length + 1; // the '/' before the id list
+        var batches = new List<List<string>>();
+        var current = new List<string>();
+        var length = prefixLength;
+
+        foreach (var id in itemIds)
+        {
+            var encodedLength = Uri.EscapeDataString(id).Length;
+            var addition = encodedLength + (current.Count == 0 ? 0 : 1);
+            if (current.Count > 0 && length + addition > _options.MaxUrlLength)
+            {
+                batches.Add(current);
+                current = [];
+                length = prefixLength;
+                addition = encodedLength;
+            }
+
+            if (prefixLength + addition > _options.MaxUrlLength)
+                throw new ArgumentException(
+                    $"Item id '{id}' alone exceeds the {_options.MaxUrlLength}-character URL limit.",
+                    nameof(itemIds));
+
+            current.Add(id);
+            length += addition;
+        }
+
+        if (current.Count > 0) batches.Add(current);
+        return batches;
+    }
+
+    internal string BuildUrl(string endpoint, IReadOnlyList<string> itemIds, string queryString)
+    {
+        var url = new StringBuilder(_options.BaseUrl.TrimEnd('/'))
+            .Append("/api/v2/stats/")
+            .Append(endpoint.Trim('/'));
+        if (itemIds.Count > 0)
+            url.Append('/').Append(string.Join(",", itemIds.Select(Uri.EscapeDataString)));
+        if (!string.IsNullOrEmpty(queryString))
+            url.Append('?').Append(queryString);
+        return url.ToString();
+    }
+
+    /// <summary>RateLimit-Reset is either delta seconds or a Unix timestamp; Retry-After is standard.</summary>
+    internal TimeSpan? ParseRetryDelay(HttpResponseMessage response)
+    {
+        var retryAfter = response.Headers.RetryAfter;
+        if (retryAfter is not null)
+        {
+            if (retryAfter.Delta is { } delta && delta >= TimeSpan.Zero) return delta;
+            if (retryAfter.Date is { } date) return UntilNow(date);
+        }
+
+        foreach (var name in new[] { "RateLimit-Reset", "X-RateLimit-Reset" })
+        {
+            if (!response.Headers.TryGetValues(name, out var values)) continue;
+            foreach (var raw in values)
+            {
+                if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+                {
+                    if (seconds > 1_000_000_000d)
+                        return UntilNow(DateTimeOffset.FromUnixTimeSeconds((long)seconds));
+                    return TimeSpan.FromSeconds(Math.Max(0d, seconds));
+                }
+                if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                    return UntilNow(date);
+            }
+        }
+
+        return null;
+    }
+
+    private TimeSpan UntilNow(DateTimeOffset instant)
+    {
+        var wait = instant - _time.UtcNow;
+        return wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
+    }
+
+    private HttpRequestMessage CreateRequest(string url)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!request.Headers.Contains("Accept-Encoding"))
+            request.Headers.TryAddWithoutValidation("Accept-Encoding", _options.AcceptEncoding);
+        if (request.Headers.UserAgent.Count == 0)
+            request.Headers.TryAddWithoutValidation("User-Agent", _options.UserAgent);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return request;
+    }
+
+    private async Task<string> FetchWithRetryAsync(Func<HttpRequestMessage> requestFactory, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            await _limiter.AcquireAsync(cancellationToken).ConfigureAwait(false);
+            using var request = requestFactory();
+
+            HttpResponseMessage response;
+            try
+            {
+                response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (HttpRequestException exception)
+            {
+                if (attempt >= _options.MaxRetries)
+                    throw new AodpTransientException("AODP network request failed after retries.", exception);
+                _logger.LogWarning(exception, "AODP network failure on attempt {Attempt}; retrying.", attempt + 1);
+                await _time.DelayAsync(ComputeBackoff(attempt), cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            using (response)
+            {
+                if ((int)response.StatusCode == 429)
+                {
+                    var delay = ParseRetryDelay(response) ?? ComputeBackoff(attempt);
+                    _limiter.Pause(delay);
+                    if (attempt >= _options.MaxRetries)
+                        throw new AodpRateLimitException(delay, "AODP rate limit exceeded after retries.");
+                    await _time.DelayAsync(delay, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (response.StatusCode == HttpStatusCode.RequestTimeout || (int)response.StatusCode >= 500)
+                {
+                    if (attempt >= _options.MaxRetries)
+                        throw new AodpTransientException($"AODP returned {(int)response.StatusCode} after retries.");
+                    await _time.DelayAsync(ComputeBackoff(attempt), cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (!response.IsSuccessStatusCode)
+                    throw new AodpException(response.StatusCode,
+                        $"AODP returned {(int)response.StatusCode} for {request.RequestUri}");
+
+                return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private TimeSpan ComputeBackoff(int attempt)
+    {
+        var ticks = _options.RetryBaseDelay.Ticks * (1L << Math.Min(attempt, 10));
+        var delay = TimeSpan.FromTicks(ticks) + TimeSpan.FromMilliseconds(attempt * 13L);
+        return delay > _options.MaxRetryDelay ? _options.MaxRetryDelay : delay;
+    }
+
+    private static IReadOnlyList<T> Deserialize<T>(string json) =>
+        JsonSerializer.Deserialize<List<T>>(json, JsonOptions) ?? [];
+}

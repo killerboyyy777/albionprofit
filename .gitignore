@@ -1,0 +1,29 @@
+## .NET build output
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+*.nupkg
+*.snupkg
+TestResults/
+artifacts/
+
+## Runtime state - regenerated locally, never committed
+cache/
+store/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+## Local-only settings
+appsettings.Development.json
+*.local.json
+
+## OS noise
+Thumbs.db
+desktop.ini
+.DS_Store
