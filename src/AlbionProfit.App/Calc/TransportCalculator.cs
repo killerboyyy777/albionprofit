@@ -12,7 +12,8 @@ public sealed record TransportRoute(
     bool Premium,
     bool PostSellOrder,
     TimeSpan TripTime,
-    double RiskWeight);
+    double RiskWeight,
+    long TeleportFee = 0);
 
 public sealed record TransportResult(
     string From,
@@ -25,6 +26,7 @@ public sealed record TransportResult(
     double NetProfit,
     double SilverPerHour,
     double RiskWeight,
+    double NetAfterTeleport,
     bool BudgetOk,
     string RejectReason);
 
@@ -60,6 +62,6 @@ public static class TransportCalculator
         var budgetOk = route.Budget <= 0 || quantity * route.BuyPrice <= route.Budget;
 
         return new TransportResult(route.From, route.To, route.ItemId, quantity, gross, tax, fee, net,
-            net / hours, Math.Max(0, route.RiskWeight), budgetOk, reason);
+            net / hours, Math.Max(0, route.RiskWeight), net - route.TeleportFee, budgetOk, reason);
     }
 }

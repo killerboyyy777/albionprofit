@@ -31,6 +31,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private bool _isServerDetected = true;
     private CharacterProfile? _activeCharacter;
     private bool _syncingCharacter;
+    private string _walletText = "0 silver";
 
     public MainWindowViewModel()
     {
@@ -40,6 +41,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         _activeCharacter = AppServices.ProfileViewModel.ActiveCharacter;
         AppServices.Sessions.CharacterSwitched += Sessions_CharacterSwitched;
         AppServices.Capture.StatusChanged += Capture_StatusChanged;
+        RefreshWallet();
     }
 
     /// <summary>Header dots for capture/server/character state.</summary>
@@ -54,6 +56,15 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     }
 
     private void Capture_StatusChanged(object? sender, CaptureStatusEvent status) => ApplyCaptureStatus(status);
+
+    public string WalletText
+    {
+        get => _walletText;
+        private set => SetProperty(ref _walletText, value);
+    }
+
+    public void RefreshWallet() =>
+        WalletText = $"{(AppServices.ActiveCharacter?.WalletSilver ?? 0):N0} silver";
 
     public ObservableCollection<CharacterProfile> Characters { get; } = [];
 
@@ -76,6 +87,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(ActiveCharacter));
         CharacterStatusText = e.CharacterName;
         IsCharacterDetected = true;
+        RefreshWallet();
         _syncingCharacter = false;
     }
 

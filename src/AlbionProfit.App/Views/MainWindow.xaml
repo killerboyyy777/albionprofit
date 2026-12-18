@@ -35,6 +35,9 @@
                 <Label Margin="14,0,0,0" VerticalAlignment="Center"
                        Content="{Binding CharacterStatusText, FallbackValue=NO_CHARACTER}"
                        Style="{StaticResource HeaderStyle.Tracking.Content}" />
+                <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
+                           Foreground="{StaticResource SolidColorBrush.Accent.Yellow.1}"
+                           Text="{Binding WalletText}" />
             </StackPanel>
 
             <Grid Grid.Column="1" Style="{StaticResource MainHeader.StatusContainer}">

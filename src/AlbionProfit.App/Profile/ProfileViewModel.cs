@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Windows.Input;
 using AlbionProfit.App.Common;
 
@@ -66,6 +67,24 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
     {
         get => _newCharacterName;
         set => SetProperty(ref _newCharacterName, value);
+    }
+
+    public string MaterialsJson
+    {
+        get => JsonSerializer.Serialize(ActiveCharacter?.MaterialsOnHand ?? new Dictionary<string, long>(StringComparer.Ordinal));
+        set
+        {
+            if (ActiveCharacter is null) return;
+            try
+            {
+                ActiveCharacter.MaterialsOnHand = JsonSerializer.Deserialize<Dictionary<string, long>>(value)
+                    ?? new Dictionary<string, long>(StringComparer.Ordinal);
+            }
+            catch (JsonException)
+            {
+                StatusMessage = "Materials entry must be a JSON object of item id to amount.";
+            }
+        }
     }
 
     public string StatusMessage

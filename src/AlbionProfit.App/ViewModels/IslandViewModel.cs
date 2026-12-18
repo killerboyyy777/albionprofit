@@ -5,6 +5,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using AlbionProfit.App.Calc;
 using AlbionProfit.App.Common;
+using AlbionProfit.App.Profile;
 using AlbionProfit.App.Data;
 using AlbionProfit.App.Services;
 
@@ -69,9 +70,21 @@ public sealed class IslandViewModel : INotifyPropertyChanged
             .ToArray();
 
         Rows.Clear();
-        foreach (var result in results) Rows.Add(result);
+        var hidden = 0;
+        foreach (var result in results)
+        {
+            var candidate = new Opportunity("Island", "plot", result.ActivityId, result.OutputId,
+                result.TotalIslandProfit, 0, result.ProfitPerDay / 24d, 1, 2, DateTimeOffset.UtcNow, 1,
+                RequiredIslandSize: 1);
+            if (!AppServices.Doability.Evaluate(candidate, AppServices.ActiveCharacter ?? new CharacterProfile(), AppServices.ActiveCharacter?.Filters).Allowed)
+            {
+                hidden++;
+                continue;
+            }
+            Rows.Add(result);
+        }
         RowsView.Refresh();
-        Status = $"{results.Length} activities · {City}";
+        Status = $"{Rows.Count} activities · {City}" + (hidden > 0 ? $" · {hidden} hidden" : "");
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

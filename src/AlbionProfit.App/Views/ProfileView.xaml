@@ -70,6 +70,39 @@
                 </StackPanel>
             </Grid>
 
+            <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
+                <CheckBox Content="Premium (character)" IsChecked="{Binding ActiveCharacter.Premium}"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                <CheckBox Margin="20,0,0,0" Content="Only show what I can do"
+                          IsChecked="{Binding ActiveCharacter.OnlyAffordable}"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            </StackPanel>
+            <StackPanel Margin="0,8,0,0" Orientation="Horizontal">
+                <Label Content="Wallet (silver)" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="140" Style="{StaticResource FormTextBoxStyle}" Text="{Binding ActiveCharacter.WalletSilver}" />
+                <Label Content="Materials on hand (JSON)" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="220" Style="{StaticResource FormTextBoxStyle}" Text="{Binding MaterialsJson}" />
+            </StackPanel>
+            <Expander Margin="0,14,0,0" Header="Doability filters (per character, all off)" Foreground="{StaticResource SolidColorBrush.Text.2}">
+                <StackPanel Margin="10,6,0,0">
+                    <CheckBox Content="Master: only show what I can do" IsChecked="{Binding ActiveCharacter.Filters.Master}"
+                              Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                    <CheckBox Content="Affordability (cost vs wallet + materials)" IsChecked="{Binding ActiveCharacter.Filters.Affordability}"
+                              Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                    <CheckBox Content="Craft mastery / tier" IsChecked="{Binding ActiveCharacter.Filters.CraftMastery}"
+                              Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                    <CheckBox Content="Refine mastery / tier" IsChecked="{Binding ActiveCharacter.Filters.RefineMastery}"
+                              Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                    <CheckBox Content="Materials vs money" IsChecked="{Binding ActiveCharacter.Filters.MaterialsVsMoney}"
+                              Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                    <CheckBox Content="Carry weight" IsChecked="{Binding ActiveCharacter.Filters.CarryWeight}"
+                              Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                    <CheckBox Content="Island size" IsChecked="{Binding ActiveCharacter.Filters.IslandSize}"
+                              Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                    <CheckBox Content="Labourer slots" IsChecked="{Binding ActiveCharacter.Filters.LaborerSlots}"
+                              Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                </StackPanel>
+            </Expander>
             <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
                        Text="Per-character caps, specializations and labourers" />
             <ItemsControl ItemsSource="{Binding Categories}">

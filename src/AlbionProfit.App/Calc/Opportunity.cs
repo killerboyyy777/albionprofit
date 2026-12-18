@@ -12,7 +12,12 @@ public sealed record Opportunity(
     double Risk,
     double Effort,
     DateTimeOffset DataAsOf,
-    double Confidence)
+    double Confidence,
+    long RequiredSilver = 0,
+    IReadOnlyList<string>? RequiredMaterials = null,
+    double RequiredWeight = 0,
+    int RequiredIslandSize = 0,
+    int RequiredLaborerSlots = 0)
 {
     public double AgeHours(DateTimeOffset now) => Math.Max(0, (now - DataAsOf).TotalHours);
 }
@@ -20,7 +25,8 @@ public sealed record Opportunity(
 public sealed record RankedOpportunity(
     Opportunity Opportunity,
     double Score,
-    string Reason);
+    string Reason,
+    string DoabilityReason = "");
 
 public sealed class OptimizerWeights
 {

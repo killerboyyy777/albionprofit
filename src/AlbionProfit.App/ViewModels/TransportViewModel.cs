@@ -5,6 +5,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using AlbionProfit.App.Calc;
 using AlbionProfit.App.Common;
+using AlbionProfit.App.Profile;
 using AlbionProfit.App.Data;
 using AlbionProfit.App.Services;
 
@@ -88,9 +89,21 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         }
 
         Rows.Clear();
-        foreach (var result in results.OrderByDescending(result => result.NetProfit)) Rows.Add(result);
+        var hidden = 0;
+        foreach (var result in results.OrderByDescending(result => result.NetProfit))
+        {
+            var candidate = new Opportunity("Transport", "haul", result.ItemId, result.To,
+                result.NetProfit, 0, result.SilverPerHour, result.RiskWeight, 2, DateTimeOffset.UtcNow, 1,
+                result.Quantity, RequiredWeight: result.Quantity);
+            if (!AppServices.Doability.Evaluate(candidate, AppServices.ActiveCharacter ?? new CharacterProfile(), AppServices.ActiveCharacter?.Filters).Allowed)
+            {
+                hidden++;
+                continue;
+            }
+            Rows.Add(result);
+        }
         RowsView.Refresh();
-        Status = $"{Rows.Count} routes · {ItemId}";
+        Status = $"{Rows.Count} routes · {ItemId}" + (hidden > 0 ? $" · {hidden} hidden" : "");
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

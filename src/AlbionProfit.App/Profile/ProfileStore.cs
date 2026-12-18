@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using AlbionProfit.App.Calc;
 using Microsoft.Data.Sqlite;
 
 namespace AlbionProfit.App.Profile;
@@ -38,6 +39,11 @@ public sealed class ProfileStore : IAsyncDisposable
             CREATE TABLE IF NOT EXISTS characters (
                 name            TEXT PRIMARY KEY,
                 player_id       TEXT NOT NULL DEFAULT '',
+                premium         INTEGER NOT NULL DEFAULT 0,
+                wallet_silver   INTEGER NOT NULL DEFAULT 0,
+                materials       TEXT NOT NULL DEFAULT '{}',
+                only_affordable INTEGER NOT NULL DEFAULT 0,
+                doability       TEXT NOT NULL DEFAULT '{}',
                 focus_pool      INTEGER NOT NULL DEFAULT 30000,
                 city            TEXT NOT NULL DEFAULT 'Bridgewatch',
                 budget          REAL NOT NULL DEFAULT 1000000,
@@ -55,6 +61,28 @@ public sealed class ProfileStore : IAsyncDisposable
             VALUES (1, 'europe', 0, 0.08);
             """;
         create.ExecuteNonQuery();
+
+        var columns = new List<string>();
+        using (var column = _connection.CreateCommand())
+        {
+            column.CommandText = "PRAGMA table_info(characters)";
+            using var reader = column.ExecuteReader();
+            while (reader.Read()) columns.Add(reader.GetString(1));
+        }
+        foreach (var (name, definition) in new[]
+                 {
+                     ("premium", "INTEGER NOT NULL DEFAULT 0"),
+                     ("wallet_silver", "INTEGER NOT NULL DEFAULT 0"),
+                     ("materials", "TEXT NOT NULL DEFAULT '{}'"),
+                     ("only_affordable", "INTEGER NOT NULL DEFAULT 0"),
+                     ("doability", "TEXT NOT NULL DEFAULT '{}'")
+                 })
+        {
+            if (columns.Contains(name, StringComparer.Ordinal)) continue;
+            using var add = _connection.CreateCommand();
+            add.CommandText = $"ALTER TABLE characters ADD COLUMN {name} {definition}";
+            add.ExecuteNonQuery();
+        }
 
         MigrateLegacySingleCharacter();
     }
@@ -89,6 +117,12 @@ public sealed class ProfileStore : IAsyncDisposable
                     {
                         Name = reader.GetString(reader.GetOrdinal("name")),
                         PlayerId = reader.GetString(reader.GetOrdinal("player_id")),
+                        Premium = reader.GetInt64(reader.GetOrdinal("premium")) != 0,
+                        WalletSilver = reader.GetInt64(reader.GetOrdinal("wallet_silver")),
+                        MaterialsOnHand = ReadLongMap(reader, "materials"),
+                        OnlyAffordable = reader.GetInt64(reader.GetOrdinal("only_affordable")) != 0,
+                        Filters = JsonSerializer.Deserialize<DoabilityFilters>(
+                            reader.GetString(reader.GetOrdinal("doability")), Json) ?? new DoabilityFilters(),
                         FocusPool = (int)reader.GetInt64(reader.GetOrdinal("focus_pool")),
                         City = reader.GetString(reader.GetOrdinal("city")),
                         Budget = reader.GetDouble(reader.GetOrdinal("budget")),
@@ -151,15 +185,20 @@ public sealed class ProfileStore : IAsyncDisposable
             command.Transaction = transaction;
             command.CommandText = """
                 INSERT INTO characters
-                    (name, player_id, focus_pool, city, budget, carry_weight, island_size,
-                     tier_caps, enchant_caps, spec_levels, laborer_counts, preferences, is_active, updated_utc)
+                    (name, player_id, premium, wallet_silver, materials, only_affordable,
+                     focus_pool, city, budget, carry_weight, island_size,
+                     tier_caps, enchant_caps, spec_levels, laborer_counts, preferences, doability, is_active, updated_utc)
                 VALUES
-                    ($name, $player, $focus, $city, $budget, $weight, $island,
-                     $tiers, $enchants, $specs, $laborers, $preferences,
+                    ($name, $player, $premium, $wallet, $materials, $affordable,
+                     $focus, $city, $budget, $weight, $island,
+                     $tiers, $enchants, $specs, $laborers, $preferences, $doability,
                      CASE WHEN NOT EXISTS (SELECT 1 FROM characters WHERE is_active = 1) THEN 1 ELSE 0 END,
                      $updated)
                 ON CONFLICT(name) DO UPDATE SET
-                    player_id = excluded.player_id, focus_pool = excluded.focus_pool,
+                    player_id = excluded.player_id, premium = excluded.premium,
+                    wallet_silver = excluded.wallet_silver, materials = excluded.materials,
+                    only_affordable = excluded.only_affordable, doability = excluded.doability,
+                    focus_pool = excluded.focus_pool,
                     city = excluded.city, budget = excluded.budget,
                     carry_weight = excluded.carry_weight, island_size = excluded.island_size,
                     tier_caps = excluded.tier_caps, enchant_caps = excluded.enchant_caps,
@@ -239,6 +278,13 @@ public sealed class ProfileStore : IAsyncDisposable
     {
         command.Parameters.AddWithValue("$name", character.Name);
         command.Parameters.AddWithValue("$player", character.PlayerId ?? "");
+        command.Parameters.AddWithValue("$premium", character.Premium ? 1 : 0);
+        command.Parameters.AddWithValue("$wallet", character.WalletSilver);
+        command.Parameters.AddWithValue("$materials",
+            JsonSerializer.Serialize(character.MaterialsOnHand ?? new Dictionary<string, long>(StringComparer.Ordinal), Json));
+        command.Parameters.AddWithValue("$affordable", character.OnlyAffordable ? 1 : 0);
+        command.Parameters.AddWithValue("$doability",
+            JsonSerializer.Serialize(character.Filters ?? new DoabilityFilters(), Json));
         command.Parameters.AddWithValue("$focus", character.FocusPool);
         command.Parameters.AddWithValue("$city", character.City ?? "");
         command.Parameters.AddWithValue("$budget", character.Budget);
@@ -256,6 +302,10 @@ public sealed class ProfileStore : IAsyncDisposable
     private static Dictionary<string, int> ReadMap(SqliteDataReader reader, string column) =>
         JsonSerializer.Deserialize<Dictionary<string, int>>(reader.GetString(reader.GetOrdinal(column)), Json)
         ?? new Dictionary<string, int>(StringComparer.Ordinal);
+
+    private static Dictionary<string, long> ReadLongMap(SqliteDataReader reader, string column) =>
+        JsonSerializer.Deserialize<Dictionary<string, long>>(reader.GetString(reader.GetOrdinal(column)), Json)
+        ?? new Dictionary<string, long>(StringComparer.Ordinal);
 
     private static Dictionary<string, string> ReadStringMap(SqliteDataReader reader, string column) =>
         JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(reader.GetOrdinal(column)), Json)

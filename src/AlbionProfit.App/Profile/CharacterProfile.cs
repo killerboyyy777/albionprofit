@@ -1,3 +1,5 @@
+using AlbionProfit.App.Calc;
+
 namespace AlbionProfit.App.Profile;
 
 /// <summary>Settings shared by every character on the account.</summary>
@@ -20,6 +22,21 @@ public sealed class CharacterProfile
 
     /// <summary>Optional gameinfo id used to reconcile capture events with a character.</summary>
     public string PlayerId { get; set; } = "";
+
+    /// <summary>Default no premium. Capture may update this when the game exposes it.</summary>
+    public bool Premium { get; set; }
+
+    /// <summary>Manual override; capture silver events update it when available.</summary>
+    public long WalletSilver { get; set; }
+
+    /// <summary>Materials on hand from captured storage history or manual entry.</summary>
+    public Dictionary<string, long> MaterialsOnHand { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>Opt-in: hide or grey out opportunities this character cannot do. Default off.</summary>
+    public bool OnlyAffordable { get; set; }
+
+    /// <summary>Per-criterion switches; all default off.</summary>
+    public DoabilityFilters Filters { get; set; } = new();
 
     public int FocusPool { get; set; } = 30_000;
 

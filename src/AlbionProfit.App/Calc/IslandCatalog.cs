@@ -1,6 +1,6 @@
 namespace AlbionProfit.App.Calc;
 
-/// <summary>A farming plot (seed to crop/herb) or pasture (young animal to grown/produce).</summary>
+/// <summary>A farming plot or pasture. Constants follow the albion-craft-profit model.</summary>
 public sealed record IslandActivity(
     string Id,
     string OutputId,
@@ -8,44 +8,52 @@ public sealed record IslandActivity(
     int Tier,
     double BaseYield,
     double CyclesPerDay,
+    double CycleHours,
     double WaterFocus,
-    double YieldBonusPerSpec);
+    double YieldBonusPerSpec,
+    double SeedReturn,
+    double FeedCost,
+    bool IsMount,
+    double PlantingBonus);
 
-/// <summary>
-/// v1 island data: crops, herbs and pastures. Item ids come from ao-bin-dumps;
-/// growth constants are game values that may change with patches.
-/// </summary>
 public static class IslandCatalog
 {
+    private static IslandActivity Plot(string seed, string output, int tier, double seedReturn) =>
+        new(seed, output, false, tier, 4.5, 24d / 22d, 22, 10 + tier * 2, 0.02, seedReturn, 0, false, 0.10);
+
+    private static IslandActivity Animal(string baby, string grown, int tier, double feed, bool mount) =>
+        new(baby, grown, true, tier, 9, 24d / (mount ? 44d : 22d), mount ? 44 : 22,
+            20 + tier * 2, 0.01, 0, feed, mount, 0);
+
     public static readonly IReadOnlyList<IslandActivity> Activities =
     [
-        new("T1_FARM_CARROT_SEED", "T1_CARROT", false, 1, 3, 1, 8, 0.01),
-        new("T2_FARM_BEAN_SEED", "T2_BEAN", false, 2, 3, 1, 10, 0.01),
-        new("T3_FARM_WHEAT_SEED", "T3_WHEAT", false, 3, 3, 1, 12, 0.01),
-        new("T4_FARM_TURNIP_SEED", "T4_TURNIP", false, 4, 3, 1, 14, 0.01),
-        new("T5_FARM_CABBAGE_SEED", "T5_CABBAGE", false, 5, 3, 1, 16, 0.01),
-        new("T6_FARM_POTATO_SEED", "T6_POTATO", false, 6, 3, 1, 18, 0.01),
-        new("T7_FARM_CORN_SEED", "T7_CORN", false, 7, 3, 1, 20, 0.01),
-        new("T8_FARM_PUMPKIN_SEED", "T8_PUMPKIN", false, 8, 3, 1, 22, 0.01),
-        new("T2_FARM_AGARIC_SEED", "T2_AGARIC", false, 2, 3, 1, 10, 0.01),
-        new("T3_FARM_COMFREY_SEED", "T3_COMFREY", false, 3, 3, 1, 12, 0.01),
-        new("T4_FARM_BURDOCK_SEED", "T4_BURDOCK", false, 4, 3, 1, 14, 0.01),
-        new("T5_FARM_TEASEL_SEED", "T5_TEASEL", false, 5, 3, 1, 16, 0.01),
-        new("T6_FARM_FOXGLOVE_SEED", "T6_FOXGLOVE", false, 6, 3, 1, 18, 0.01),
-        new("T7_FARM_MULLEIN_SEED", "T7_MULLEIN", false, 7, 3, 1, 20, 0.01),
-        new("T8_FARM_YARROW_SEED", "T8_YARROW", false, 8, 3, 1, 22, 0.01),
-        new("T3_FARM_OX_BABY", "T3_FARM_OX_GROWN", true, 3, 1, 0.25, 20, 0.005),
-        new("T4_FARM_OX_BABY", "T4_FARM_OX_GROWN", true, 4, 1, 0.25, 22, 0.005),
-        new("T5_FARM_OX_BABY", "T5_FARM_OX_GROWN", true, 5, 1, 0.25, 24, 0.005),
-        new("T6_FARM_OX_BABY", "T6_FARM_OX_GROWN", true, 6, 1, 0.25, 26, 0.005),
-        new("T7_FARM_OX_BABY", "T7_FARM_OX_GROWN", true, 7, 1, 0.25, 28, 0.005),
-        new("T8_FARM_OX_BABY", "T8_FARM_OX_GROWN", true, 8, 1, 0.25, 30, 0.005),
-        new("T3_FARM_HORSE_BABY", "T3_FARM_HORSE_GROWN", true, 3, 1, 0.2, 20, 0.005),
-        new("T4_FARM_HORSE_BABY", "T4_FARM_HORSE_GROWN", true, 4, 1, 0.2, 22, 0.005),
-        new("T5_FARM_HORSE_BABY", "T5_FARM_HORSE_GROWN", true, 5, 1, 0.2, 24, 0.005),
-        new("T6_FARM_HORSE_BABY", "T6_FARM_HORSE_GROWN", true, 6, 1, 0.2, 26, 0.005),
-        new("T7_FARM_HORSE_BABY", "T7_FARM_HORSE_GROWN", true, 7, 1, 0.2, 28, 0.005),
-        new("T8_FARM_HORSE_BABY", "T8_FARM_HORSE_GROWN", true, 8, 1, 0.2, 30, 0.005)
+        Plot("T1_FARM_CARROT_SEED", "T1_CARROT", 1, 0.10),
+        Plot("T2_FARM_BEAN_SEED", "T2_BEAN", 2, 0.11),
+        Plot("T3_FARM_WHEAT_SEED", "T3_WHEAT", 3, 0.12),
+        Plot("T4_FARM_TURNIP_SEED", "T4_TURNIP", 4, 0.13),
+        Plot("T5_FARM_CABBAGE_SEED", "T5_CABBAGE", 5, 0.14),
+        Plot("T6_FARM_POTATO_SEED", "T6_POTATO", 6, 0.15),
+        Plot("T7_FARM_CORN_SEED", "T7_CORN", 7, 0.16),
+        Plot("T8_FARM_PUMPKIN_SEED", "T8_PUMPKIN", 8, 0.17),
+        Plot("T2_FARM_AGARIC_SEED", "T2_AGARIC", 2, 0.11),
+        Plot("T3_FARM_COMFREY_SEED", "T3_COMFREY", 3, 0.12),
+        Plot("T4_FARM_BURDOCK_SEED", "T4_BURDOCK", 4, 0.13),
+        Plot("T5_FARM_TEASEL_SEED", "T5_TEASEL", 5, 0.14),
+        Plot("T6_FARM_FOXGLOVE_SEED", "T6_FOXGLOVE", 6, 0.15),
+        Plot("T7_FARM_MULLEIN_SEED", "T7_MULLEIN", 7, 0.16),
+        Plot("T8_FARM_YARROW_SEED", "T8_YARROW", 8, 0.17),
+        Animal("T3_FARM_OX_BABY", "T3_FARM_OX_GROWN", 3, 300, false),
+        Animal("T4_FARM_OX_BABY", "T4_FARM_OX_GROWN", 4, 500, false),
+        Animal("T5_FARM_OX_BABY", "T5_FARM_OX_GROWN", 5, 800, false),
+        Animal("T6_FARM_OX_BABY", "T6_FARM_OX_GROWN", 6, 1300, false),
+        Animal("T7_FARM_OX_BABY", "T7_FARM_OX_GROWN", 7, 2100, false),
+        Animal("T8_FARM_OX_BABY", "T8_FARM_OX_GROWN", 8, 3400, false),
+        Animal("T3_FARM_HORSE_BABY", "T3_FARM_HORSE_GROWN", 3, 400, true),
+        Animal("T4_FARM_HORSE_BABY", "T4_FARM_HORSE_GROWN", 4, 650, true),
+        Animal("T5_FARM_HORSE_BABY", "T5_FARM_HORSE_GROWN", 5, 1000, true),
+        Animal("T6_FARM_HORSE_BABY", "T6_FARM_HORSE_GROWN", 6, 1700, true),
+        Animal("T7_FARM_HORSE_BABY", "T7_FARM_HORSE_GROWN", 7, 2700, true),
+        Animal("T8_FARM_HORSE_BABY", "T8_FARM_HORSE_GROWN", 8, 4400, true)
     ];
 
     public static IslandActivity? Find(string id) =>

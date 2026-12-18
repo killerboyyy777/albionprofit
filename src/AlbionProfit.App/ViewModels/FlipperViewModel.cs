@@ -94,9 +94,22 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
                 AppServices.FlipFilters, cancellationToken: default).ConfigureAwait(true);
 
             Rows.Clear();
-            foreach (var row in results.Where(row => row.IsAllowed)) Rows.Add(row);
+            var hidden = 0;
+            foreach (var row in results.Where(row => row.IsAllowed))
+            {
+                var candidate = new Opportunity("Flipper", "flip", row.ItemId, row.Route,
+                    row.NetProfit, row.RoiPercent, row.SilverPerHour, 1, 2, DateTimeOffset.UtcNow, 1,
+                    row.BuyPrice);
+                if (!AppServices.Doability.Evaluate(candidate, AppServices.ActiveCharacter ?? new Profile.CharacterProfile(), AppServices.ActiveCharacter?.Filters).Allowed)
+                {
+                    hidden++;
+                    continue;
+                }
+                Rows.Add(row);
+            }
             RowsView.Refresh();
-            Status = $"{Rows.Count} allowed flips · {results.Count - Rows.Count} filtered out";
+            Status = $"{Rows.Count} allowed flips · {results.Count - Rows.Count} filtered out"
+                     + (hidden > 0 ? $" · {hidden} hidden by doability" : "");
         }
         catch (Exception exception)
         {

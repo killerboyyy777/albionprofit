@@ -34,7 +34,8 @@
                 <DataGridTextColumn Header="ROI %" Binding="{Binding Opportunity.RoiPercent, StringFormat=F1}" Width="80" />
                 <DataGridTextColumn Header="Silver/h" Binding="{Binding Opportunity.SilverPerHour, StringFormat=N0}" Width="100" />
                 <DataGridTextColumn Header="Score" Binding="{Binding Score, StringFormat=F3}" Width="80" />
-                <DataGridTextColumn Header="Why" Binding="{Binding Reason}" Width="*" />
+                <DataGridTextColumn Header="Why" Binding="{Binding Reason}" Width="180" />
+                <DataGridTextColumn Header="Why not" Binding="{Binding DoabilityReason}" Width="*" />
             </DataGrid.Columns>
         </DataGrid>
     </DockPanel>

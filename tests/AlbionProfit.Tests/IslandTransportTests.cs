@@ -22,10 +22,10 @@ public sealed class IslandTransportTests
 
         Assert.True(result.PricesKnown);
         Assert.True(result.FocusAvailable);
-        Assert.Equal(12, result.FocusCost);
-        Assert.Equal(4.8, result.Yield, 6); // (3 + 1 watered) * (1 + 20 * 0.01)
-        Assert.Equal(4.8 * 200 - 100, result.ProfitPerCycle, 6);
-        Assert.Equal(result.ProfitPerCycle, result.ProfitPerDay, 6);
+        Assert.Equal(16, result.FocusCost);
+        Assert.Equal(4.5 * (1 + 20 * 0.02 + 0.10 + 0.59), result.Yield, 6);
+        Assert.Equal(result.Yield * 200 * (1 - 0.08 - 0.025) - 100 * (1 - 0.12), result.ProfitPerCycle, 6);
+        Assert.Equal(result.ProfitPerCycle * 24d / 22d, result.ProfitPerDay, 6);
         Assert.Equal(result.ProfitPerDay * 3, result.TotalIslandProfit, 6);
     }
 
@@ -42,7 +42,7 @@ public sealed class IslandTransportTests
             "T3_FARM_WHEAT_SEED", "Bridgewatch", true, 0, 1, 0, Prices));
         Assert.False(noFocus.FocusAvailable);
         Assert.Equal(0, noFocus.FocusCost);
-        Assert.Equal(3, noFocus.Yield);
+        Assert.Equal(4.5 * 1.10, noFocus.Yield, 6); // 10% planting bonus in the island city
     }
 
     [Fact]
@@ -53,9 +53,9 @@ public sealed class IslandTransportTests
             Plots: 1, FocusPool: 30_000, Prices));
 
         Assert.True(result.IsPasture);
-        Assert.Equal(0.25, result.CyclesPerDay);
-        Assert.Equal(2000, result.ProfitPerCycle);
-        Assert.Equal(500, result.ProfitPerDay);
+        Assert.Equal(24d / 22d, result.CyclesPerDay);
+        Assert.Equal(9 * 10000 * (1 - 0.08 - 0.025) - 500, result.ProfitPerCycle, 6);
+        Assert.Equal(result.ProfitPerCycle * result.CyclesPerDay, result.ProfitPerDay, 6);
     }
 
     private static TransportRoute Route(long buy = 100, long sell = 200, double weight = 2,

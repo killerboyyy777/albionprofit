@@ -5,6 +5,7 @@ using System.Windows.Input;
 using AlbionProfit.App.Calc;
 using AlbionProfit.App.Common;
 using AlbionProfit.App.Data;
+using AlbionProfit.App.Profile;
 using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.ViewModels;
@@ -151,6 +152,16 @@ public sealed class CraftViewModel : INotifyPropertyChanged
             Status = Result.MissingMaterial is not null
                 ? $"No price for {Result.MissingMaterial}; cost is incomplete."
                 : Result.FeeKnown ? "Cost uses exact station fee." : "Item value missing: station fee excluded.";
+
+            var candidate = new Opportunity(IsRefining ? "Refining" : "Crafting", "craft", ItemId, "Black Market",
+                Result.MarginBm, 0, Result.MarginBm / Math.Max(AppServices.TimePerFlip.TotalHours, 0.01),
+                1, 2, DateTimeOffset.UtcNow, 1, (long)Math.Max(0, Result.TotalSilverCost));
+            var verdict = AppServices.Doability.Evaluate(candidate, AppServices.ActiveCharacter ?? new CharacterProfile(), AppServices.ActiveCharacter?.Filters);
+            if (!verdict.Allowed)
+            {
+                Result = null;
+                Status = "Can't do: " + string.Join(", ", verdict.Reasons);
+            }
         }
         catch (Exception exception)
         {

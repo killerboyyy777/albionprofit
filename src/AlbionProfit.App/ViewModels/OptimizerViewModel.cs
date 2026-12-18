@@ -5,6 +5,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using AlbionProfit.App.Calc;
 using AlbionProfit.App.Common;
+using AlbionProfit.App.Profile;
 using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.ViewModels;
@@ -13,6 +14,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
 {
     private string _presetName = "Balanced";
     private string _status = "Recalculate to rank every module.";
+    private bool _showHidden;
 
     public OptimizerViewModel()
     {
@@ -20,6 +22,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
             AppServices.Account.Server, AppServices.ActiveCharacter?.Name ?? "").GetAwaiter().GetResult();
         RecalculateCommand = new RelayCommand(RecalculateAsync);
         SaveCommand = new RelayCommand(SaveAsync);
+        ToggleHiddenCommand = new RelayCommand(() => { ShowHidden = !ShowHidden; _ = RecalculateAsync(); });
         RowsView = CollectionViewSource.GetDefaultView(Rows);
     }
 
@@ -39,6 +42,14 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
 
     public ICommand SaveCommand { get; }
 
+    public ICommand ToggleHiddenCommand { get; }
+
+    public bool ShowHidden
+    {
+        get => _showHidden;
+        set => SetProperty(ref _showHidden, value);
+    }
+
     public string PresetName { get => _presetName; set => SetProperty(ref _presetName, value); }
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
@@ -49,11 +60,21 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
         try
         {
             var opportunities = await AppServices.Collector.CollectAsync().ConfigureAwait(true);
-            AllRanked = AppServices.Optimizer.Rank(opportunities, Weights, DateTimeOffset.UtcNow);
+            var profile = AppServices.ActiveCharacter ?? new CharacterProfile();
+            AllRanked = AppServices.Optimizer.Rank(opportunities, Weights, DateTimeOffset.UtcNow)
+                .Select(entry =>
+                {
+                    var verdict = AppServices.Doability.Evaluate(entry.Opportunity, profile, profile.Filters);
+                    return entry with { DoabilityReason = string.Join(", ", verdict.Reasons) };
+                })
+                .ToArray();
+            var hidden = AllRanked.Count(entry => entry.DoabilityReason.Length > 0);
             Rows.Clear();
-            foreach (var row in AllRanked) Rows.Add(row);
+            foreach (var row in AllRanked.Where(entry => ShowHidden || entry.DoabilityReason.Length == 0))
+                Rows.Add(row);
             RowsView.Refresh();
-            Status = $"{opportunities.Count} opportunities · {Rows.Count} ranked";
+            Status = $"{opportunities.Count} opportunities · {Rows.Count} ranked"
+                     + (hidden > 0 ? $" · {hidden} hidden by filter (Show hidden to undo)" : "");
         }
         catch (Exception exception)
         {

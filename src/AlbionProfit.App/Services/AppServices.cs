@@ -88,6 +88,12 @@ public static class AppServices
 
     public static string LastLifecycleMessage { get; private set; } = "";
 
+    public static DoabilityService Doability => new(id =>
+    {
+        var item = Catalog.Items.GetValueOrDefault(id);
+        return (item?.Tier ?? 0, item?.Enchantment ?? 0, item?.Category ?? "misc");
+    });
+
     /// <summary>Profile tier/enchant caps applied to every optimizer opportunity.</summary>
     public static Func<string, bool> ItemAllowed => id =>
     {
@@ -170,6 +176,10 @@ public static class AppServices
         var orderHandler = new MarketOrderHandler(Snapshots);
         CaptureBus.Subscribe<CharacterDetectedEvent>(domainEvent => _ = characterHandler.HandleAsync(domainEvent));
         CaptureBus.Subscribe<MarketOrderEvent>(domainEvent => _ = orderHandler.HandleAsync(domainEvent));
+        var walletHandler = new WalletHandler(Profiles, Journal, Sessions);
+        CaptureBus.Subscribe<WalletChangedEvent>(domainEvent => _ = walletHandler.HandleAsync(domainEvent)
+            .ContinueWith(_ => Application.Current?.Dispatcher.Invoke(() =>
+                (Application.Current.MainWindow?.DataContext as MainWindowViewModel)?.RefreshWallet())));
 
         SniperViewModel = new SniperViewModel();
         SettingsViewModel = new SettingsViewModel();

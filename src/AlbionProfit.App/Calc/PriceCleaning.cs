@@ -1,0 +1,98 @@
+namespace AlbionProfit.App.Calc;
+
+public sealed record DailyCityAverage(string City, DateTimeOffset Date, long AvgPrice, long ItemCount);
+
+public sealed record CleanPrice(
+    long Value,
+    long Normal,
+    double SpikePercent,
+    DateTimeOffset? AsOf,
+    bool Suspicious,
+    bool Capped,
+    string Source);
+
+public enum PriceKind
+{
+    CityAsk,
+    MaterialAsk,
+    BlackMarket
+}
+
+/// <summary>
+/// A single normal price per item/quality and hard caps around it, shared by every
+/// calculator. Manual overrides win; stale orders are ignored.
+/// </summary>
+public sealed class PriceCleaner
+{
+    public const double HardCapMultiple = 1.4;
+    public const double FloorMultiple = 0.5;
+    public const double MaterialTrustThreshold = 1.25;
+    public static readonly TimeSpan OrderMaxAge = TimeSpan.FromHours(24);
+    public static readonly TimeSpan ArtifactMaxAge = TimeSpan.FromHours(72);
+
+    public CleanPrice CleanAsk(
+        long ask,
+        long normal,
+        DateTimeOffset? asOf,
+        DateTimeOffset now,
+        PriceKind kind,
+        bool artifact = false,
+        long? manual = null)
+    {
+        if (manual.HasValue)
+            return new CleanPrice(manual.Value, normal, Spike(manual.Value, normal), asOf, false, false, "manual");
+
+        if (kind != PriceKind.BlackMarket && asOf.HasValue
+            && now - asOf.Value > (artifact ? ArtifactMaxAge : OrderMaxAge))
+            return new CleanPrice(0, normal, Spike(ask, normal), asOf, true, false, "stale");
+
+        var spike = Spike(ask, normal);
+        if (kind == PriceKind.MaterialAsk && normal > 0 && spike <= (MaterialTrustThreshold - 1) * 100)
+            return new CleanPrice(normal, normal, spike, asOf, false, false, "normal");
+
+        var cap = normal > 0 ? (long)Math.Floor(normal * HardCapMultiple) : long.MaxValue;
+        var capped = ask > cap;
+        var value = Math.Min(ask, cap);
+        var suspicious = normal > 0 && value < normal * FloorMultiple;
+        return new CleanPrice(value, normal, spike, asOf, suspicious, capped, kind.ToString());
+    }
+
+    /// <summary>Live buy order beats last daily average, then 7-day average; always capped.</summary>
+    public CleanPrice BlackMarket(long? liveBuy, long? lastDaily, long? avg7, long normal)
+    {
+        var (value, source) = liveBuy is > 0 ? (liveBuy.Value, "live")
+            : lastDaily is > 0 ? (lastDaily.Value, "daily")
+            : avg7 is > 0 ? (avg7.Value, "7d")
+            : (0L, "missing");
+        var cap = normal > 0 ? (long)Math.Floor(normal * HardCapMultiple) : long.MaxValue;
+        var capped = value > cap;
+        return new CleanPrice(Math.Min(value, cap), normal, Spike(value, normal), null, false, capped, $"bm-{source}");
+    }
+
+    /// <summary>Per-city daily averages → median across cities per day → median of the last 30 medians.</summary>
+    public static long MonthlyNormal(IReadOnlyList<DailyCityAverage> data, DateTimeOffset now)
+    {
+        var dailyMedians = data
+            .Where(point => point.Date >= now.AddDays(-30))
+            .GroupBy(point => point.Date.Date)
+            .Select(group => Median(group.Select(point => (double)point.AvgPrice).ToArray()))
+            .OrderByDescending(value => value)
+            .Take(30)
+            .ToArray();
+        return dailyMedians.Length < 3 ? 0 : (long)Math.Round(Median(dailyMedians));
+    }
+
+    public static double Volume7d(IReadOnlyList<DailyCityAverage> data, DateTimeOffset now) =>
+        data.Where(point => point.Date >= now.AddDays(-7)).Sum(point => point.ItemCount) / 7d;
+
+    private static double Spike(long value, long normal) =>
+        normal > 0 ? (value / (double)normal - 1d) * 100d : 0d;
+
+    private static double Median(IReadOnlyList<double> values)
+    {
+        if (values.Count == 0) return 0;
+        var sorted = values.OrderBy(value => value).ToArray();
+        var middle = sorted.Length / 2;
+        return sorted.Length % 2 == 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2d;
+    }
+}

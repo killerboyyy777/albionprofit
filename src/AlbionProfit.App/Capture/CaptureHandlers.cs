@@ -1,4 +1,5 @@
 using AlbionProfit.App.Data;
+using AlbionProfit.App.Journal;
 using AlbionProfit.App.Profile;
 
 namespace AlbionProfit.App.Capture;
@@ -16,6 +17,40 @@ public sealed class CharacterDetectionHandler
 }
 
 /// <summary>Live standing orders feed the freshness index; the live row wins over REST.</summary>
+/// <summary>Capture silver events update the active wallet and the journal in one step.</summary>
+public sealed class WalletHandler
+{
+    private readonly ProfileStore _profiles;
+    private readonly JournalStore _journal;
+    private readonly CharacterSessionTracker _tracker;
+
+    public WalletHandler(ProfileStore profiles, JournalStore journal, CharacterSessionTracker tracker)
+    {
+        _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
+        _journal = journal ?? throw new ArgumentNullException(nameof(journal));
+        _tracker = tracker ?? throw new ArgumentNullException(nameof(tracker));
+    }
+
+    public async Task HandleAsync(WalletChangedEvent domainEvent)
+    {
+        var state = await _profiles.LoadStateAsync().ConfigureAwait(false);
+        var character = state.Characters.FirstOrDefault(c =>
+            string.Equals(c.Name, domainEvent.Character, StringComparison.Ordinal));
+        if (character is null || character.WalletSilver == domainEvent.Silver) return;
+
+        var delta = domainEvent.Silver - character.WalletSilver;
+        character.WalletSilver = domainEvent.Silver;
+        await _profiles.SaveCharacterAsync(character).ConfigureAwait(false);
+
+        if (string.Equals(_tracker.CurrentCharacter, domainEvent.Character, StringComparison.Ordinal))
+        {
+            var entry = new NewJournalEntry(domainEvent.Timestamp, _tracker.CurrentSessionId, "Wallet",
+                "SILVER", ProfitBasis.Realized, 1, Math.Max(0, delta), Math.Max(0, -delta), "capture wallet");
+            await _journal.AddAsync(entry, domainEvent.Character, _tracker.CurrentSessionId).ConfigureAwait(false);
+        }
+    }
+}
+
 public sealed class MarketOrderHandler
 {
     private readonly SnapshotService _snapshots;

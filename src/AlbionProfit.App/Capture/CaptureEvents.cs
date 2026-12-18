@@ -18,6 +18,8 @@ public sealed record MarketOrderEvent(
     DateTimeOffset Timestamp,
     string Character);
 
+public sealed record WalletChangedEvent(string Character, long Silver, DateTimeOffset Timestamp);
+
 public sealed record CaptureStatusEvent(
     bool GameDataDetected,
     string Server,
