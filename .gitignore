@@ -9,6 +9,8 @@ obj/
 *.snupkg
 TestResults/
 artifacts/
+publish/
+*.zip
 
 ## Downloaded source datasets - fetched once by ItemCatalog, never committed
 data/*.json

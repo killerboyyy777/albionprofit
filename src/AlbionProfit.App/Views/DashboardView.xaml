@@ -9,8 +9,16 @@
                       ItemsSource="{Binding Modules}" SelectedItem="{Binding FilterModule}" />
             <Button Margin="14,0,0,0" Content="Refresh" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding RefreshCommand}" />
+            <Button Margin="8,0,0,0" Content="Dismiss note" Style="{StaticResource PrimaryButtonStyle}"
+                    Command="{Binding DismissFirstRunCommand}" />
             <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
                        Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock Foreground="{StaticResource SolidColorBrush.Accent.Yellow.1}"
+                       Text="{Binding OfflineText}" TextWrapping="Wrap" />
+            <TextBlock Foreground="{StaticResource SolidColorBrush.Accent.Blue.2}"
+                       Text="{Binding FirstRunNote}" TextWrapping="Wrap" />
         </StackPanel>
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
             <TextBlock Foreground="{StaticResource SolidColorBrush.Text.2}" Text="{Binding SnapshotAge}" />

@@ -128,6 +128,12 @@ public static class AppServices
 
     public static string LastLifecycleMessage { get; private set; } = "";
 
+    public static FirstRunService FirstRun { get; private set; } = null!;
+
+    public static bool IsOffline { get; private set; }
+
+    public static string OfflineMessage { get; private set; } = "";
+
     public static DoabilityService Doability => new(id =>
     {
         var item = Catalog.Items.GetValueOrDefault(id);
@@ -203,6 +209,22 @@ public static class AppServices
         ProfileViewModel = new ProfileViewModel(Profiles, ProfileState, identityResolver);
 
         Snapshots = new SnapshotService(Aodp, Market, time, new SnapshotOptions { Server = Account.Server });
+
+        var seeds = FirstRunService.SeedItems(new DatasetOptions().DataDirectory);
+        var bootstrapIds = seeds.Count > 0 ? seeds : Catalog.MarketableIds.Take(100).ToArray();
+        FirstRun = new FirstRunService(Path.Combine(StoreDirectory, "first-run.flag"),
+            token => Snapshots.RefreshBaselineAsync(bootstrapIds, token));
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            await FirstRun.BootstrapAsync(timeout.Token).ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            IsOffline = true;
+            OfflineMessage = $"Offline: using cached prices. {exception.Message}";
+        }
         Flipper = new FlipScanner(Market, Aodp, Catalog, time);
         BlackMarket = new BlackMarketScanner(Market, Aodp, Catalog, time);
         FlipperViewModel = new FlipperViewModel();

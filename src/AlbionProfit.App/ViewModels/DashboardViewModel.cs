@@ -20,6 +20,11 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     {
         Modules.Add("All");
         RefreshCommand = new RelayCommand(RefreshAsync);
+        DismissFirstRunCommand = new RelayCommand(() =>
+        {
+            AppServices.FirstRun.Dismiss();
+            OnPropertyChanged(nameof(FirstRunNote));
+        });
         RowsView = CollectionViewSource.GetDefaultView(Rows);
     }
 
@@ -32,6 +37,12 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public ICollectionView RowsView { get; }
 
     public ICommand RefreshCommand { get; }
+
+    public ICommand DismissFirstRunCommand { get; }
+
+    public string FirstRunNote => AppServices.FirstRun.IsFirstRun ? FirstRunService.Note : "";
+
+    public string OfflineText => AppServices.IsOffline ? AppServices.OfflineMessage : "";
 
     public string FilterModule { get => _filterModule; set => SetProperty(ref _filterModule, value); }
 
@@ -65,6 +76,9 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         CaptureState = capture.GameDataDetected ? "Capture live" : capture.IsRunning ? "Capture listening" : "Capture offline";
         Status = $"{Rows.Count} best opportunities now";
     }
+
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {

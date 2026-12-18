@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using AlbionProfit.App.Capture;
@@ -43,6 +44,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public ICommand SaveAlertsCommand { get; }
 
     public AlertSettings Alerts => AppServices.AlertSettings;
+
+    public string Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.1.0";
 
     private async void SaveAlerts()
     {

@@ -12,11 +12,11 @@ A local Windows tool that answers one question for a single Albion Online charac
 
 ## Current status
 
-The AODP data layer, snapshot pipeline, item catalogue, native WPF shell, capture foundation, all item calculators and the combined Optimizer/Dashboard are in place. The Profile, Flipper, Black Market, Sniper, Crafting, Refining, Cooking/Alchemy, Enchanting, Laborers/Journals, Island, Transport, Optimizer, Dashboard and Settings views are wired; the remaining tabs have skeleton views. Modules are built incrementally; see the tab list below for the intended shape.
+The AODP data layer, snapshot pipeline, item catalogue, native WPF shell, capture foundation, all item calculators, the combined Optimizer/Dashboard, Journal, deal scanner and alert center, and the captured trade/loot/storage/gathering handlers are in place. The shell is native WPF: `MainWindow.xaml`, `Styles/Colors.xaml`, `MainWindowStyles.xaml`, `TabControlStyles.xaml`, the window-button style and the window-chrome controller were ported or adapted from Statistics Analysis (GPL-3.0), keeping its borderless chrome, status header, collapsible left navigation, footer and dark blue-gray palette.
 
-Planned tabs: Flipper, Sniper, Black Market instant flips, Deal scanner, Crafting, Refining, Cooking/alchemy, Enchanting, Laborers/journals, Island (farming and pastures first), Transport, Optimizer, Journal, Profile.
+Tabs: Alerts, Watchlist, Dashboard, Flipper, Black Market, Sniper, Crafting, Refining, Cooking/Alchemy, Enchanting, Laborers/Journals, Island, Transport, Optimizer, Journal, Trade Monitor, Storage History, Gathering, Loot Log, Profile, Settings.
 
-Later phases also add ported trade monitoring, item search, storage and gathering history, loot logging (with a 120-second dedup window and player reconciliation), and Journal views for session, month, year and all-time. The shell is native WPF: `MainWindow.xaml`, `Styles/Colors.xaml`, `MainWindowStyles.xaml`, `TabControlStyles.xaml`, the window-button style and the window-chrome controller were ported or adapted from Statistics Analysis (GPL-3.0), keeping its borderless chrome, status header, collapsible left navigation, footer and dark blue-gray palette.
+Live capture operation codes and synthetic payload extension keys still need validation with the game running; everything is testable headless until then.
 
 ## Layout
 
@@ -31,14 +31,25 @@ cache/                   disposable market snapshots (SQLite, gitignored)
 store/                   durable user data: journal, profile (SQLite, gitignored)
 ```
 
-## Build and test
+## Install and run
+
+Download the `win-x64` zip from a release, unzip it, and run `AlbionProfit.App.exe`. It is self-contained: no .NET runtime installation is needed. The first start downloads the reference datasets and bootstraps a small price snapshot; if the data feed is unavailable the app says so and uses cached prices. Live capture, game-lifecycle automation and login startup are off by default and can be enabled in Settings.
+
+## Build, test and publish (development)
 
 Requires the .NET 8 SDK.
 
 ```bash
 dotnet build AlbionProfit.sln
 dotnet test AlbionProfit.sln
+dotnet publish src/AlbionProfit.App/AlbionProfit.App.csproj -c Release -p:PublishProfile=win-x64 -o publish
 ```
+
+The publish profile produces a self-contained, compressed single-file Windows executable with trimming disabled (WPF is not trim-safe). Tagging a commit `v*` triggers the release workflow, which publishes, zips and attaches the build to a GitHub release.
+
+## Data notes
+
+`data/ATTRIBUTION.md` lists dataset sources and licenses. The full JSON datasets are downloaded once on demand and are not committed; a small seed item list ships with the app so the first snapshot can run before the full catalogue is available. Runtime SQLite files live in the app's `cache/` and `store/` directories and are disposable (except that the store holds profiles, journal and settings).
 
 ## Data sources
 
@@ -54,8 +65,6 @@ AODP prices are aggregated orders and can be stale or manipulated. The app shows
 `SnapshotService` owns the rhythm: a full baseline of every marketable item across the eight European locations twice a day (06:00 and 18:00 UTC), a hot-set refresh every five minutes for profile-relevant items, the watchlist and open views, and coalesced on-demand reads. `AodpClient` handles batching, compression, rate limits and retries; `ItemCatalog` supplies the marketable universe, item values and recipes.
 
 Quotes are stored in SQLite with a separate freshness index. A live observation marks its item/location/quality key fresh and the REST layer skips that key until the window expires. The ported Photon capture will feed the same `ObserveLiveOrderAsync` seam; it does not upload AODP data.
-
-`data/ATTRIBUTION.md` lists dataset sources and their licenses. Missing JSON files are downloaded once into `data/` on first use.
 
 ## Flip math
 

@@ -8,11 +8,18 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>AlbionProfit.App</RootNamespace>
+    <ApplicationIcon>AlbionProfit.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="AlbionProfit.ico" />
+    <Content Include="..\..\data\ATTRIBUTION.md" Link="data\ATTRIBUTION.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\data\seeds\bootstrap-items.json" Link="data\seeds\bootstrap-items.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

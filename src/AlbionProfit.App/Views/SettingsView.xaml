@@ -56,7 +56,9 @@
                       Foreground="{StaticResource SolidColorBrush.Text.1}" />
         </WrapPanel>
 
-        <TextBlock Margin="0,16,0,0" Foreground="{StaticResource SolidColorBrush.Accent.Green.3}"
+        <TextBlock Margin="0,16,0,0" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                   Text="{Binding Version, StringFormat='AlbionProfit {0}'}" />
+        <TextBlock Margin="0,8,0,0" Foreground="{StaticResource SolidColorBrush.Accent.Green.3}"
                    Text="{Binding Status}" TextWrapping="Wrap" />
     </StackPanel>
 </UserControl>

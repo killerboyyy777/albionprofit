@@ -10,6 +10,7 @@
         mc:Ignorable="d"
         d:DesignHeight="850" d:DesignWidth="1360"
         Title="AlbionProfit"
+        Icon="pack://application:,,,/AlbionProfit.ico"
         Style="{StaticResource MainWindowStyle}">
     <Grid Style="{StaticResource MainGridStyle}">
         <Grid.RowDefinitions>
