@@ -14,7 +14,7 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 ## Where things live
 
 - `src/AlbionProfit.App/Data/` — AODP client, rate limiter, SQLite market cache, snapshots, dataset downloader, item catalogue and watchlist.
-- `src/AlbionProfit.App/Calc/` — flip/sniper/craft/refining calculators, snapshot/Black Market scanners, craft catalog and history statistics.
+- `src/AlbionProfit.App/Calc/` — flip/sniper/craft/refining/cooking/enchant/labourer calculators, snapshot/Black Market scanners, craft catalog and history statistics.
 - `src/AlbionProfit.App/Capture/` — Photon parser/protocol ported from Statistics Analysis (GPL-3.0), event bus, host and handlers.
 - `src/AlbionProfit.App/Views/`, `Styles/`, `Common/` — native WPF shell ported or adapted from Statistics Analysis (GPL-3.0); each ported file carries an origin header.
 - `src/AlbionProfit.App/Profile/` — account settings, per-character profiles, gameinfo resolver and `CharacterSessionTracker`.

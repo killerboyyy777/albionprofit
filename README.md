@@ -12,7 +12,7 @@ A local Windows tool that answers one question for a single Albion Online charac
 
 ## Current status
 
-The AODP data layer, snapshot pipeline, item catalogue, native WPF shell, capture foundation and craft engine are in place. The Profile, Flipper, Black Market, Sniper, Crafting, Refining and Settings views are wired; the other tabs have skeleton views. Market modules and calculators are built incrementally; see the tab list below for the intended shape.
+The AODP data layer, snapshot pipeline, item catalogue, native WPF shell, capture foundation and all item calculators are in place. The Profile, Flipper, Black Market, Sniper, Crafting, Refining, Cooking/Alchemy, Enchanting, Laborers/Journals and Settings views are wired; the remaining tabs have skeleton views. Modules are built incrementally; see the tab list below for the intended shape.
 
 Planned tabs: Flipper, Sniper, Black Market instant flips, Deal scanner, Crafting, Refining, Cooking/alchemy, Enchanting, Laborers/journals, Island (farming and pastures first), Transport, Optimizer, Journal, Profile.
 
@@ -63,7 +63,7 @@ A flip buys at a city's lowest standing sell order and exits either by filling a
 
 ## Craft math
 
-`CraftingCalculator` resolves the full recipe tree, prices materials from the snapshot (refundable refined resources are multiplied by `1 - RRR`), and applies the production bonus `PB = 18 (or hideout) + daily + 59 focus + 15 specialty (40 refining)`, `RRR = PB / (100 + PB)`. Station fee is `item value × 0.1125 × fee-per-100-nutrition / 100`; focus cost halves every 10,000 efficiency points; journal profit comes from fame divided by journal capacity and the empty/full journal spread. `RefiningCalculator` uses the same engine with the refining specialty. Crafting and Refining views show the recipe, cost breakdown, margins against Black Market and city sell, and the cheapest craft city.
+`CraftingCalculator` resolves the full recipe tree, prices materials from the snapshot (refundable refined resources are multiplied by `1 - RRR`), and applies the production bonus `PB = 18 (or hideout) + daily + 59 focus + 15 specialty (40 refining)`, `RRR = PB / (100 + PB)`. Station fee is `item value × 0.1125 × fee-per-100-nutrition / 100`; focus cost halves every 10,000 efficiency points; journal profit comes from fame divided by journal capacity and the empty/full journal spread. `RefiningCalculator` uses the same engine with the refining specialty. `CookingCalculator` divides batch cost and nutrition per unit; `EnchantCalculator` prices rune/soul/relic steps and the @0→@3 chain; `LaborerCalculator` turns resources and fame per resource into filled journals and profit per labourer and house. Crafting, Refining, Cooking/Alchemy, Enchanting and Laborers views show the recipe or cost breakdown, margins against Black Market and city sell, and the cheapest city.
 
 ## Capture foundation
 

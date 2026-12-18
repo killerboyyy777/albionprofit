@@ -56,6 +56,12 @@ public static class AppServices
 
     public static CraftViewModel RefiningViewModel { get; private set; } = null!;
 
+    public static CookingViewModel CookingViewModel { get; private set; } = null!;
+
+    public static EnchantingViewModel EnchantingViewModel { get; private set; } = null!;
+
+    public static LaborersViewModel LaborersViewModel { get; private set; } = null!;
+
     public static IEventBus CaptureBus { get; private set; } = null!;
 
     public static CaptureReceiver CaptureReceiver { get; private set; } = null!;
@@ -132,6 +138,9 @@ public static class AppServices
         SettingsViewModel = new SettingsViewModel();
         CraftingViewModel = new CraftViewModel(refining: false);
         RefiningViewModel = new CraftViewModel(refining: true);
+        CookingViewModel = new CookingViewModel();
+        EnchantingViewModel = new EnchantingViewModel();
+        LaborersViewModel = new LaborersViewModel();
     }
 
     /// <summary>Adds an inspected row to the watchlist and folds it into the hot set.</summary>

@@ -75,9 +75,24 @@ public partial class MainWindow : Window
             Description = "Refining margins with the +40 refining specialization.",
             View = new CraftingView { DataContext = AppServices.RefiningViewModel }
         });
-        Add(viewModel, "Cooking / Alchemy", "⚗", "Batch meals and potions with nutrition and focus.");
-        Add(viewModel, "Enchanting", "✦", "Rune, soul and relic upgrade steps with quality kept.");
-        Add(viewModel, "Laborers / Journals", "▤", "Journal fill costs, fame per resource and labourer types.");
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Cooking / Alchemy", Glyph = "⚗",
+            Description = "Batch meals and potions with nutrition and focus.",
+            View = new CookingView { DataContext = AppServices.CookingViewModel }
+        });
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Enchanting", Glyph = "✦",
+            Description = "Rune, soul and relic upgrade steps with quality kept.",
+            View = new EnchantingView { DataContext = AppServices.EnchantingViewModel }
+        });
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Laborers / Journals", Glyph = "▤",
+            Description = "Journal fill costs, fame per resource and labourer types.",
+            View = new LaborersView { DataContext = AppServices.LaborersViewModel }
+        });
         Add(viewModel, "Island", "△", "Farming plots and pastures; processing buildings come later.");
         Add(viewModel, "Transport", "⛟", "Routes with carry weight, budget and tax.");
         Add(viewModel, "Optimizer", "∑", "Ranked opportunities with configurable weights.");

@@ -8,6 +8,8 @@ public sealed record MaterialLine(string Id, long Count, bool Refundable);
 
 public sealed record JournalTier(double Cap, double Npc);
 
+public sealed record EnchantRequirement(string ResourceId, long Count);
+
 /// <summary>Static craft metadata: recipe trees, item values, focus, stations and journals.</summary>
 public sealed class CraftCatalog
 {
@@ -28,7 +30,8 @@ public sealed class CraftCatalog
         IReadOnlyDictionary<int, double> famePerResource,
         IReadOnlyDictionary<string, double> journalMin,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> journalByCity,
-        IReadOnlyDictionary<string, string> journalBranchIds)
+        IReadOnlyDictionary<string, string> journalBranchIds,
+        IReadOnlyDictionary<string, EnchantRequirement> enchantRequirements)
     {
         Recipes = recipes;
         Batches = batches;
@@ -42,6 +45,7 @@ public sealed class CraftCatalog
         JournalMin = journalMin;
         JournalByCity = journalByCity;
         JournalBranchIds = journalBranchIds;
+        EnchantRequirements = enchantRequirements;
     }
 
     public IReadOnlyDictionary<string, IReadOnlyList<MaterialLine>> Recipes { get; }
@@ -67,6 +71,9 @@ public sealed class CraftCatalog
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> JournalByCity { get; }
 
     public IReadOnlyDictionary<string, string> JournalBranchIds { get; }
+
+    /// <summary>Runes, souls and relics needed to reach each enchanted key from the level below.</summary>
+    public IReadOnlyDictionary<string, EnchantRequirement> EnchantRequirements { get; }
 
     public static bool IsRefined(string itemId) => RefinedPattern.IsMatch(itemId);
 
@@ -157,13 +164,27 @@ public sealed class CraftCatalog
             }
         }
 
+        var enchantRequirements = new Dictionary<string, EnchantRequirement>(StringComparer.Ordinal);
+        if (metaDoc.RootElement.TryGetProperty("items", out var enchantItems))
+        {
+            foreach (var entry in enchantItems.EnumerateObject())
+            {
+                if (entry.Value.ValueKind != JsonValueKind.Object
+                    || !entry.Value.TryGetProperty("ur", out var upgrade)
+                    || upgrade.ValueKind != JsonValueKind.Array || upgrade.GetArrayLength() < 2) continue;
+                var resourceId = upgrade[0].GetString();
+                if (string.IsNullOrEmpty(resourceId)) continue;
+                enchantRequirements[entry.Name] = new EnchantRequirement(resourceId, ReadLong(upgrade[1]));
+            }
+        }
+
         var branchIds = new Dictionary<string, string>(StringComparer.Ordinal);
         if (journalDoc.RootElement.TryGetProperty("branches", out var branches))
             foreach (var entry in branches.EnumerateObject())
                 if (TryText(entry.Value, "id", out var id)) branchIds[entry.Name] = id;
 
         return new CraftCatalog(recipes, batches, values, focus, specialty, branch, fameFactor,
-            tiers, fame, journalMin, journalByCity, branchIds);
+            tiers, fame, journalMin, journalByCity, branchIds, enchantRequirements);
     }
 
     /// <summary>Expands a recipe into raw materials, accumulating quantities across branches.</summary>
