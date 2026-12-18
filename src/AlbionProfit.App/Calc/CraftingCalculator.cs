@@ -100,7 +100,10 @@ public static class CraftingCalculator
 
         var tax = input.Premium ? Math.Min(input.TaxRate, 0.04) : input.TaxRate;
         var marginBm = input.BmBuyPrice > 0 ? input.BmBuyPrice * (1d - tax) - perUnit : double.NegativeInfinity;
-        var marginCity = input.CitySellPrice > 0 ? input.CitySellPrice * (1d - tax) - perUnit : double.NegativeInfinity;
+        // A posted city sell pays the 2.5% setup fee; filled buy orders do not.
+        var marginCity = input.CitySellPrice > 0
+            ? input.CitySellPrice * (1d - tax - FlipCalculator.SetupFeeRate) - perUnit
+            : double.NegativeInfinity;
 
         return new CraftResult(
             input.ItemId, productionBonus, rrr, materialCost, stationFee, focusCost, journalProfit,

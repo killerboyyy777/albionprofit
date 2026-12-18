@@ -80,7 +80,8 @@ public sealed class BlackMarketViewModel : INotifyPropertyChanged
     private async Task AddToWatchlistAsync()
     {
         if (SelectedRow is null) return;
-        await AppServices.AddToWatchlistAsync(SelectedRow.ItemId).ConfigureAwait(true);
+        await AppServices.AddToWatchlistAsync(SelectedRow.ItemId, SelectedRow.BuyCity ?? "Caerleon", SelectedRow.Quality)
+            .ConfigureAwait(true);
         Status = $"{SelectedRow.ItemId} added to watchlist and hot set.";
     }
 

@@ -91,7 +91,7 @@ public sealed class RemainingCalculatorsTests
         Assert.Equal(320 * 0.1125 / 10d, result.NutritionPerUnit, 6);
         Assert.Equal(CraftingCalculator.Calculate(Input("T4_POTION_HEAL"), data).CostPerUnit, result.CostPerUnit, 6);
         Assert.Equal(3000 * 0.92 - result.CostPerUnit, result.MarginBm, 6);
-        Assert.Equal(2500 * 0.92 - result.CostPerUnit, result.MarginCity, 6);
+        Assert.Equal(2500 * (0.92 - FlipCalculator.SetupFeeRate) - result.CostPerUnit, result.MarginCity, 6);
     }
 
     [Fact]

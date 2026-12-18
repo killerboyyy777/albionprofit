@@ -20,6 +20,11 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
     {
         Weights = AppServices.OptimizerStore.LoadAsync(
             AppServices.Account.Server, AppServices.ActiveCharacter?.Name ?? "").GetAwaiter().GetResult();
+        AppServices.Sessions.CharacterSwitched += (_, _) => UiDispatch.BeginInvoke(() =>
+        {
+            ReloadWeights();
+            _ = RecalculateAsync();
+        });
         RecalculateCommand = new RelayCommand(RecalculateAsync);
         SaveCommand = new RelayCommand(SaveAsync);
         ToggleHiddenCommand = new RelayCommand(() => { ShowHidden = !ShowHidden; _ = RecalculateAsync(); });
@@ -97,6 +102,14 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
         CopyWeights(preset.Weights, Weights);
         await RecalculateAsync().ConfigureAwait(true);
         Status = $"Loaded preset {name}";
+    }
+
+    private void ReloadWeights()
+    {
+        var weights = AppServices.OptimizerStore.LoadAsync(
+            AppServices.Account.Server, AppServices.ActiveCharacter?.Name ?? "").GetAwaiter().GetResult();
+        CopyWeights(weights, Weights);
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Weights)));
     }
 
     private async Task SaveAsync()

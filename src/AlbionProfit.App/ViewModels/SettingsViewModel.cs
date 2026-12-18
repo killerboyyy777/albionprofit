@@ -18,7 +18,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     {
         StartCommand = new RelayCommand(Start);
         StopCommand = new RelayCommand(Stop);
-        SaveAlertsCommand = new RelayCommand(SaveAlerts);
+        SaveAlertsCommand = new RelayCommand(SaveAlertsAsync);
+        AppServices.AlertSettingsChanged += (_, _) => OnPropertyChanged(nameof(Alerts));
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -47,10 +48,17 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
     public string Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.1.0";
 
-    private async void SaveAlerts()
+    private async Task SaveAlertsAsync()
     {
-        await AppServices.SaveAlertSettingsAsync(Alerts).ConfigureAwait(true);
-        Status = "Alert thresholds and module toggles saved.";
+        try
+        {
+            await AppServices.SaveAlertSettingsAsync(Alerts).ConfigureAwait(true);
+            Status = "Alert thresholds and module toggles saved.";
+        }
+        catch (Exception exception)
+        {
+            Status = $"Could not save alert settings: {exception.Message}";
+        }
     }
 
     public bool StartWithGame
@@ -63,7 +71,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(CloseWithGame));
             OnPropertyChanged(nameof(IsCloseEnabled));
-            _ = SaveLifecycleAsync();
+            SaveLifecycle();
         }
     }
 
@@ -75,7 +83,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             if (!StartWithGame) return;
             AppServices.Lifecycle.CloseWithGame = value;
             OnPropertyChanged();
-            _ = SaveLifecycleAsync();
+            SaveLifecycle();
         }
     }
 
@@ -86,14 +94,25 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         {
             AppServices.Lifecycle.StartAtLogin = value;
             OnPropertyChanged();
-            _ = SaveLifecycleAsync();
+            SaveLifecycle();
         }
     }
 
     public bool IsCloseEnabled => StartWithGame;
 
-    private static async Task SaveLifecycleAsync() =>
-        await AppServices.SaveLifecycleSettingsAsync(AppServices.Lifecycle).ConfigureAwait(true);
+    private void SaveLifecycle() => _ = SaveLifecycleSafeAsync();
+
+    private async Task SaveLifecycleSafeAsync()
+    {
+        try
+        {
+            await AppServices.SaveLifecycleSettingsAsync(AppServices.Lifecycle).ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            Status = $"Could not save lifecycle settings: {exception.Message}";
+        }
+    }
 
     private void Start()
     {

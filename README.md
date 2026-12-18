@@ -33,7 +33,7 @@ store/                   durable user data: journal, profile (SQLite, gitignored
 
 ## Install and run
 
-Download the `win-x64` zip from a release, unzip it, and run `AlbionProfit.App.exe`. It is self-contained: no .NET runtime installation is needed. The first start downloads the reference datasets and bootstraps a small price snapshot; if the data feed is unavailable the app says so and uses cached prices. Live capture, game-lifecycle automation and login startup are off by default and can be enabled in Settings.
+Download the `win-x64` zip from a release, unzip it, and run `AlbionProfit.App.exe`. It is self-contained: no .NET runtime installation is needed. The first start needs network access to download the reference datasets and bootstrap a small price snapshot. Once those datasets are cached, a later data-feed failure is reported in-app and the app continues with cached prices. Live capture, game-lifecycle automation and login startup are off by default and can be enabled in Settings.
 
 ## Build, test and publish (development)
 

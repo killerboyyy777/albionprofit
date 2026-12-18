@@ -399,9 +399,18 @@ public static class Protocol18Deserializer
         return array;
     }
 
+    /// <summary>Bit-packed booleans need only ceil(count/8) bytes, not one byte each.</summary>
+    private static int ReadBitCount(ref Protocol18Reader input)
+    {
+        uint raw = ReadCompressedUInt32(ref input);
+        if (raw > MaxElements)
+            throw new InvalidDataException($"Declared element count {raw} exceeds the {MaxElements} cap.");
+        return (int) raw;
+    }
+
     private static bool[] DeserializeBooleanArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadElementCount(ref input);
+        int arrayLength = ReadBitCount(ref input);
         EnsureRemaining(ref input, (arrayLength + 7) / 8);
         var array = new bool[arrayLength];
         int fullByteCount = arrayLength / 8;

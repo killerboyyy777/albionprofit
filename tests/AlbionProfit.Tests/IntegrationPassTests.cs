@@ -151,7 +151,7 @@ public sealed class IntegrationPassTests
             await tracker.StartWithCharacterAsync("Alice");
 
             var bus = new EventBus();
-            var handler = new WalletHandler(profiles, journal, tracker);
+            var handler = new WalletHandler(profiles, state, journal, tracker);
             bus.Subscribe<WalletChangedEvent>(domainEvent => _ = handler.HandleAsync(domainEvent));
             await bus.PublishAsync(new WalletChangedEvent("Alice", 1500, Now));
 

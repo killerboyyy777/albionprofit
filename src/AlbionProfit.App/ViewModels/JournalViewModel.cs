@@ -1,10 +1,12 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Data;
 using System.Windows.Input;
 using AlbionProfit.App.Common;
 using AlbionProfit.App.Journal;
+using AlbionProfit.App.Profile;
 using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.ViewModels;
@@ -63,6 +65,8 @@ public sealed class JournalViewModel : INotifyPropertyChanged
     {
         Characters.Add("All characters");
         foreach (var character in AppServices.ProfileState.Characters) Characters.Add(character.Name);
+        if (AppServices.ProfileState.Characters is INotifyCollectionChanged live)
+            live.CollectionChanged += Characters_CollectionChanged;
         Periods = Enum.GetValues<JournalPeriod>();
         RefreshCommand = new RelayCommand(Refresh);
         AddCommand = new RelayCommand(Add);
@@ -125,6 +129,19 @@ public sealed class JournalViewModel : INotifyPropertyChanged
             if (value is null) return;
             Draft.CopyFrom(value);
         }
+    }
+
+    private void Characters_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        UiDispatch.BeginInvoke(() =>
+        {
+            if (e.NewItems is not null)
+                foreach (CharacterProfile character in e.NewItems)
+                    if (!Characters.Contains(character.Name)) Characters.Add(character.Name);
+            if (e.OldItems is not null)
+                foreach (CharacterProfile character in e.OldItems)
+                    Characters.Remove(character.Name);
+        });
     }
 
     private JournalFilter Filter() => new(

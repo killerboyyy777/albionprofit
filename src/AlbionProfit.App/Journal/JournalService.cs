@@ -106,20 +106,25 @@ public sealed class JournalService
             if (timestamp is null) continue;
 
             // A stable group id lets a re-import of the same row be recognised.
-            var groupId = string.IsNullOrWhiteSpace(fields[0])
-                ? StableGroupId(fields).ToString("N")
-                : fields[0].Trim();
+            var row = fields.Select(UnescapeFormula).ToArray();
+            var groupId = string.IsNullOrWhiteSpace(row[0])
+                ? StableGroupId(row).ToString("N")
+                : row[0].Trim();
             if (!seen.Add(groupId) || await _store.HasGroupAsync(groupId, cancellationToken).ConfigureAwait(false))
                 continue;
 
             await AddAsync(new JournalEntryInput(
-                fields[4], timestamp.Value, fields[2], fields[3], fields[5],
-                Parse(fields[6]), Parse(fields[7]), Parse(fields[8]), fields[9], groupId), cancellationToken)
+                row[4], timestamp.Value, row[2], row[3], row[5],
+                Parse(row[6]), Parse(row[7]), Parse(row[8]), row[9], groupId), cancellationToken)
                 .ConfigureAwait(false);
             imported++;
         }
         return imported;
     }
+
+    /// <summary>Removes the single quote CsvOut adds in front of formula-like values.</summary>
+    private static string UnescapeFormula(string value) =>
+        value.Length > 0 && value[0] == '\'' ? value[1..] : value;
 
     private static DateTimeOffset? ParseTimestamp(string value)
     {

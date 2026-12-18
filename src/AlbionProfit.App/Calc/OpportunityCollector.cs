@@ -32,11 +32,15 @@ public sealed class OpportunityCollector
     private static void Add(
         List<Opportunity> target, string module, string kind, string item, string destination,
         double profit, double roi, double silverPerHour, double risk, double effort,
-        DateTimeOffset now, double confidence)
+        DateTimeOffset now, double confidence,
+        long requiredSilver = 0, IReadOnlyList<string>? requiredMaterials = null,
+        IReadOnlyDictionary<string, long>? requiredMaterialQuantities = null,
+        double requiredWeight = 0, int requiredIslandSize = 0, int requiredLaborerSlots = 0)
     {
         if (profit <= 0) return;
         target.Add(new Opportunity(module, kind, item, destination, profit, roi, silverPerHour,
-            risk, effort, now, confidence));
+            risk, effort, now, confidence, requiredSilver, requiredMaterials, requiredWeight,
+            requiredIslandSize, requiredLaborerSlots, 1, destination, requiredMaterialQuantities));
     }
 
     private static CraftInput CraftInputFor(string id, IReadOnlyDictionary<string, long> prices,
@@ -56,7 +60,8 @@ public sealed class OpportunityCollector
                 account, profile, ExitGesture.FillBuyOrder, time, AppServices.FlipFilters, 10, ct).ConfigureAwait(false);
             foreach (var flip in flips.Where(flip => flip.IsAllowed))
                 Add(target, "Flipper", "city-flip", flip.ItemId, flip.Route, flip.NetProfit,
-                    flip.RoiPercent, flip.SilverPerHour, 1, 2, now, 0.85);
+                    flip.RoiPercent, flip.SilverPerHour, 1, 2, now, 0.85,
+                    requiredSilver: (long) Math.Max(0, flip.BuyPrice));
         }
         catch (Exception exception)
         {
@@ -69,7 +74,8 @@ public sealed class OpportunityCollector
                 time, TimeSpan.FromMinutes(10), AppServices.FlipFilters, ct).ConfigureAwait(false);
             foreach (var flip in instant.Where(flip => flip.IsAllowed))
                 Add(target, "Black Market", "instant-flip", flip.ItemId, "Black Market",
-                    flip.NetProfit, flip.RoiPercent, flip.SilverPerHour, 2, 1, now, 0.8);
+                    flip.NetProfit, flip.RoiPercent, flip.SilverPerHour, 2, 1, now, 0.8,
+                    requiredSilver: (long) Math.Max(0, flip.BuyPrice));
         }
         catch (Exception exception)
         {
@@ -85,7 +91,10 @@ public sealed class OpportunityCollector
         {
             try
             {
-                var materials = AppServices.CraftCatalog.ResolveTree(id).Select(line => line.Id).Distinct().ToArray();
+                var lines = AppServices.CraftCatalog.ResolveTree(id);
+                var materials = lines.Select(line => line.Id).Distinct().ToArray();
+                var quantities = lines.GroupBy(line => line.Id)
+                    .ToDictionary(group => group.Key, group => group.Sum(line => line.Count), StringComparer.Ordinal);
                 var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, materials, null, ct).ConfigureAwait(true);
                 var exits = await SnapshotPrices.LoadAsync(AppServices.Market, server, [id], null, ct).ConfigureAwait(true);
                 var bm = await SnapshotPrices.BuyOrderAsync(AppServices.Market, server, id, "Black Market", ct).ConfigureAwait(true);
@@ -96,7 +105,9 @@ public sealed class OpportunityCollector
                     exits.GetValueOrDefault(id), AppServices.Premium ? 0.04 : account.DefaultTaxRate);
                 Add(target, "Crafting", "craft", id, channel.Name, channel.NetProfit,
                     craft.CostPerUnit > 0 ? channel.NetProfit / craft.CostPerUnit * 100 : 0,
-                    channel.NetProfit / Math.Max(time.TotalHours, 0.01), 1, 3, now, craft.FeeKnown ? 0.9 : 0.6);
+                    channel.NetProfit / Math.Max(time.TotalHours, 0.01), 1, 3, now, craft.FeeKnown ? 0.9 : 0.6,
+                    requiredSilver: (long) Math.Max(0, craft.TotalSilverCost), requiredMaterials: materials,
+                    requiredMaterialQuantities: quantities);
             }
             catch (Exception exception)
             {
@@ -121,9 +132,14 @@ public sealed class OpportunityCollector
                 var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, priceIds, null, ct).ConfigureAwait(true);
                 var chain = EnchantCalculator.CalculateChain(id, prices, AppServices.CraftCatalog, account.Premium);
                 if (!chain.AllPricesKnown) continue; // incomplete chains must not reach the optimizer
+                var requirements = priceIds
+                    .Where(resource => AppServices.CraftCatalog.EnchantRequirements.TryGetValue(resource, out var need) && need.Count > 0)
+                    .ToDictionary(resource => resource,
+                        resource => AppServices.CraftCatalog.EnchantRequirements[resource].Count, StringComparer.Ordinal);
                 Add(target, "Enchanting", "enchant-chain", id, "@3", chain.TotalProfit,
                     chain.TotalCost > 0 ? chain.TotalProfit / chain.TotalCost * 100 : 0,
-                    chain.TotalProfit / Math.Max(time.TotalHours, 0.01), 2, 3, now, 0.7);
+                    chain.TotalProfit / Math.Max(time.TotalHours, 0.01), 2, 3, now, 0.7,
+                    requiredSilver: (long) Math.Max(0, chain.TotalCost), requiredMaterialQuantities: requirements);
             }
             catch (Exception exception)
             {
@@ -144,7 +160,9 @@ public sealed class OpportunityCollector
                     AppServices.CraftCatalog);
                 Add(target, "Laborers", "journals", branch, "journals", result.TotalProfit,
                     result.EmptyPrice > 0 ? result.TotalProfit / (result.EmptyPrice * result.BooksPerDay) * 100 : 0,
-                    result.TotalProfit / 24d, 1, 2, now, result.PricesKnown ? 0.85 : 0.5);
+                    result.TotalProfit / 24d, 1, 2, now, result.PricesKnown ? 0.85 : 0.5,
+                    requiredSilver: (long) Math.Max(0, result.EmptyPrice * result.BooksPerDay),
+                    requiredLaborerSlots: 4);
             }
             catch (Exception exception)
             {
@@ -169,7 +187,8 @@ public sealed class OpportunityCollector
                 Add(target, "Island", activity.IsPasture ? "pasture" : "plot", activity.Id, activity.OutputId,
                     result.TotalIslandProfit, result.SeedCost > 0 ? result.ProfitPerDay / result.SeedCost * 100 : 0,
                     result.ProfitPerDay / 24d, 1, activity.IsPasture ? 4 : 2, now,
-                    result.PricesKnown ? 0.8 : 0.4);
+                    result.PricesKnown ? 0.8 : 0.4,
+                    requiredSilver: (long) Math.Max(0, result.SeedCost), requiredIslandSize: 1);
             }
             catch (Exception exception)
             {
@@ -191,9 +210,11 @@ public sealed class OpportunityCollector
                     sell, 1, profile.CarryWeight, profile.Budget, AppServices.Premium, false,
                     TimeSpan.FromHours(1), 2);
                 var result = TransportCalculator.Calculate(route);
+                var capital = Math.Max(0, prices.GetValueOrDefault(id)); // quantity is 1 in this route
                 Add(target, "Transport", "haul", id, "Black Market", result.NetProfit,
-                    result.GrossProfit > 0 ? result.NetProfit / result.GrossProfit * 100 : 0,
-                    result.SilverPerHour, result.RiskWeight, 2, now, 0.8);
+                    capital > 0 ? result.NetProfit / capital * 100 : 0,
+                    result.SilverPerHour, result.RiskWeight, 2, now, 0.8,
+                    requiredSilver: (long) capital, requiredWeight: 1);
             }
             catch (Exception exception)
             {

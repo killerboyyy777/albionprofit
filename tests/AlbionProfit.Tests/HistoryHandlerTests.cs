@@ -36,7 +36,7 @@ public sealed class HistoryHandlerTests
             var viewModel = new ProfileViewModel(profiles, state);
             using var tracker = new CharacterSessionTracker(profiles, viewModel, journalStore, () => { });
             await tracker.StartWithCharacterAsync("Alice");
-            var handler = new StorageEventHandler(history, profiles, tracker);
+            var handler = new StorageEventHandler(history, profiles, state, tracker);
 
             var first = await handler.HandleAsync(new StorageChange("stale", "", Now,
                 "bank-guid", "Bridgewatch", "T4_WOOD", 10, 0));

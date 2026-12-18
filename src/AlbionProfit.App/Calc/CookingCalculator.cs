@@ -22,7 +22,8 @@ public static class CookingCalculator
         var itemValue = data.ItemValues.GetValueOrDefault(input.ItemId);
         var nutrition = itemValue * 0.1125;
         var tax = input.Premium ? Math.Min(input.TaxRate, 0.04) : input.TaxRate;
-        var marginCity = input.CitySellPrice > 0 ? input.CitySellPrice * (1d - tax) - craft.CostPerUnit : 0;
+        var marginCity = input.CitySellPrice > 0
+            ? input.CitySellPrice * (1d - tax - FlipCalculator.SetupFeeRate) - craft.CostPerUnit : 0;
         var marginBm = input.BmBuyPrice > 0 ? input.BmBuyPrice * (1d - tax) - craft.CostPerUnit : 0;
 
         return new CookingResult(

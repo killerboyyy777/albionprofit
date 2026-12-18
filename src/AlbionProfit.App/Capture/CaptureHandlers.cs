@@ -21,20 +21,23 @@ public sealed class CharacterDetectionHandler
 public sealed class WalletHandler
 {
     private readonly ProfileStore _profiles;
+    private readonly ProfileState _state;
     private readonly JournalStore _journal;
     private readonly CharacterSessionTracker _tracker;
 
-    public WalletHandler(ProfileStore profiles, JournalStore journal, CharacterSessionTracker tracker)
+    public WalletHandler(ProfileStore profiles, ProfileState state, JournalStore journal, CharacterSessionTracker tracker)
     {
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
+        _state = state ?? throw new ArgumentNullException(nameof(state));
         _journal = journal ?? throw new ArgumentNullException(nameof(journal));
         _tracker = tracker ?? throw new ArgumentNullException(nameof(tracker));
     }
 
     public async Task HandleAsync(WalletChangedEvent domainEvent)
     {
-        var state = await _profiles.LoadStateAsync().ConfigureAwait(false);
-        var character = state.Characters.FirstOrDefault(c =>
+        // Mutate the live graph AppServices/ProfileViewModel already hold, not a
+        // detached copy, so the header wallet and doability see captured silver.
+        var character = _state.Characters.FirstOrDefault(c =>
             string.Equals(c.Name, domainEvent.Character, StringComparison.Ordinal));
         if (character is null || character.WalletSilver == domainEvent.Silver) return;
 

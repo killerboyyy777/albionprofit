@@ -59,6 +59,14 @@ public sealed class DealScanner : IDisposable
         _timer = null;
     }
 
+    /// <summary>Re-arm the timer so a changed ScanIntervalSeconds is picked up without a restart.</summary>
+    public void ResetTimer()
+    {
+        if (_timer is null) return;
+        StopMonitoring();
+        StartMonitoring();
+    }
+
     public void Check() => _ = CheckAsync();
 
     public async Task CheckAsync(DateTimeOffset? now = null, CancellationToken cancellationToken = default)

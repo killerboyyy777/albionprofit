@@ -172,7 +172,24 @@ public sealed class WatchlistStore : IAsyncDisposable
             command.Parameters.AddWithValue("$item", itemId);
             command.Parameters.AddWithValue("$quality", quality);
             command.Parameters.AddWithValue("$city", city);
-            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+            var removed = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+            if (removed)
+            {
+                // The legacy watchlist row exists only while at least one rule uses the item.
+                await using var check = _connection.CreateCommand();
+                check.Transaction = command.Transaction;
+                check.CommandText = "SELECT 1 FROM watch_rules WHERE item_id = $item LIMIT 1;";
+                check.Parameters.AddWithValue("$item", itemId);
+                if (await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null)
+                {
+                    await using var legacy = _connection.CreateCommand();
+                    legacy.Transaction = command.Transaction;
+                    legacy.CommandText = "DELETE FROM watchlist WHERE item_id = $item;";
+                    legacy.Parameters.AddWithValue("$item", itemId);
+                    await legacy.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+            return removed;
         }
         finally
         {

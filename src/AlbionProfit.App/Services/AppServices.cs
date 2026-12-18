@@ -14,6 +14,9 @@ namespace AlbionProfit.App.Services;
 /// <summary>Simple in-process service locator: the WPF views call these services directly.</summary>
 public static class AppServices
 {
+    /// <summary>Raised when a server change swaps in a different AlertSettings instance.</summary>
+    public static event EventHandler? AlertSettingsChanged;
+
     private static IReadOnlyList<string> _hotSet = [];
     private static IReadOnlyList<string> _watchlistIds = [];
     private static CancellationTokenSource? _snapshotCts;
@@ -187,7 +190,10 @@ public static class AppServices
         if (AodpOptions is not null) AodpOptions.Server = target;
         if (Snapshots is not null) Snapshots.Server = target;
         if (AlertSettingsStore is not null)
+        {
             AlertSettings = await AlertSettingsStore.LoadAsync(target, cancellationToken).ConfigureAwait(false);
+            AlertSettingsChanged?.Invoke(null, EventArgs.Empty);
+        }
         Capture?.UpdateIdentity(target, Sessions?.CurrentCharacter ?? "");
     }
 
@@ -235,10 +241,12 @@ public static class AppServices
 
         var datasets = new DatasetRepository(new HttpClient());
         // The ~23 MB item dump is parsed on a worker, not the startup UI thread.
+        // The parse runs on a worker, but the continuation must return to the UI
+        // dispatcher: every ICollectionView created below is DispatcherObject-affine.
         Catalog = await Task.Run(() => ItemCatalog.LoadAsync(datasets, cancellationToken), cancellationToken)
-            .ConfigureAwait(false);
+            .ConfigureAwait(true);
         CraftCatalog = await Task.Run(() => CraftCatalog.LoadAsync(datasets, Catalog, cancellationToken), cancellationToken)
-            .ConfigureAwait(false);
+            .ConfigureAwait(true);
 
         Snapshots = new SnapshotService(Aodp, Market, time, new SnapshotOptions { Server = Account.Server });
 
@@ -250,7 +258,7 @@ public static class AppServices
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
-            await FirstRun.BootstrapAsync(timeout.Token).ConfigureAwait(false);
+            await FirstRun.BootstrapAsync(timeout.Token).ConfigureAwait(true);
         }
         catch (Exception exception)
         {
@@ -276,7 +284,7 @@ public static class AppServices
                 (double) task.Result.GetValueOrDefault(itemId), TaskScheduler.Default));
 
         History = new HistoryStore(Path.Combine(StoreDirectory, "history.db"));
-        StorageEvents = new StorageEventHandler(History, Profiles, Sessions);
+        StorageEvents = new StorageEventHandler(History, Profiles, ProfileState, Sessions);
         GatheringEvents = new GatheringEventHandler(History, JournalService, Sessions, itemId =>
             SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
                 (double) task.Result.GetValueOrDefault(itemId), TaskScheduler.Default));
@@ -299,7 +307,7 @@ public static class AppServices
         CaptureBus.Subscribe<LootEvent>(domainEvent => LootEvents.HandleAsync(domainEvent));
         CaptureBus.Subscribe<StorageChange>(domainEvent => StorageEvents.HandleAsync(domainEvent));
         CaptureBus.Subscribe<GatheringRecord>(domainEvent => GatheringEvents.HandleAsync(domainEvent));
-        var walletHandler = new WalletHandler(Profiles, Journal, Sessions);
+        var walletHandler = new WalletHandler(Profiles, ProfileState, Journal, Sessions);
         CaptureBus.Subscribe<WalletChangedEvent>(async domainEvent =>
         {
             await walletHandler.HandleAsync(domainEvent).ConfigureAwait(false);
@@ -375,6 +383,8 @@ public static class AppServices
     {
         await AlertSettingsStore.SaveAsync(Account.Server, settings, cancellationToken).ConfigureAwait(true);
         AlertSettings = settings;
+        AlertSettingsChanged?.Invoke(null, EventArgs.Empty);
+        Scanner?.ResetTimer(); // a changed scan interval takes effect immediately
     }
 
     public static void StartBackgroundServices()

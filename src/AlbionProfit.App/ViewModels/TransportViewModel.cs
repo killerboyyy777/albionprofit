@@ -104,9 +104,11 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         var hidden = 0;
         foreach (var result in results.OrderByDescending(result => result.NetProfit))
         {
+            var capital = result.Quantity * (double) buyPrice;
             var candidate = new Opportunity("Transport", "haul", result.ItemId, result.To,
-                result.NetProfit, 0, result.SilverPerHour, result.RiskWeight, 2, DateTimeOffset.UtcNow, 1,
-                result.Quantity, RequiredWeight: result.Quantity);
+                result.NetProfit, capital > 0 ? result.NetProfit / capital * 100 : 0,
+                result.SilverPerHour, result.RiskWeight, 2, DateTimeOffset.UtcNow, 1,
+                (long) Math.Max(0, capital), RequiredWeight: result.Quantity);
             if (!AppServices.Doability.Evaluate(candidate, AppServices.ActiveCharacter ?? new CharacterProfile(), AppServices.ActiveCharacter?.Filters).Allowed)
             {
                 hidden++;

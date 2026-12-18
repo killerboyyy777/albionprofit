@@ -8,12 +8,15 @@ public sealed class StorageEventHandler
 {
     private readonly HistoryStore _store;
     private readonly ProfileStore _profiles;
+    private readonly ProfileState _state;
     private readonly CharacterSessionTracker _sessions;
 
-    public StorageEventHandler(HistoryStore store, ProfileStore profiles, CharacterSessionTracker sessions)
+    public StorageEventHandler(HistoryStore store, ProfileStore profiles, ProfileState state,
+        CharacterSessionTracker sessions)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
+        _state = state ?? throw new ArgumentNullException(nameof(state));
         _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
     }
 
@@ -28,8 +31,7 @@ public sealed class StorageEventHandler
         };
         await _store.AddStorageAsync(stamped, cancellationToken).ConfigureAwait(false);
 
-        var state = await _profiles.LoadStateAsync(cancellationToken).ConfigureAwait(false);
-        var character = state.Characters.FirstOrDefault(c =>
+        var character = _state.Characters.FirstOrDefault(c =>
             string.Equals(c.Name, stamped.Character, StringComparison.Ordinal));
         if (character is not null)
         {

@@ -28,7 +28,8 @@ public sealed class AlertCenterViewModel : INotifyPropertyChanged
         JumpCommand = new RelayCommand(() =>
         {
             if (Selected is null) return;
-            _ = AppServices.AddToWatchlistAsync(Selected.ItemId, Selected.Route);
+            var city = Selected.Route.Split('→', '|', '-')[0].Trim();
+            _ = AppServices.AddToWatchlistAsync(Selected.ItemId, city);
             if (Application.Current?.MainWindow?.DataContext is MainWindowViewModel main)
                 main.SelectedModule = main.Modules.FirstOrDefault(module => module.Title == "Flipper");
         }, _ => Selected is not null);

@@ -9,6 +9,9 @@ namespace AlbionProfit.App.Capture;
 /// <summary>SQLite store for storage changes and gathering records.</summary>
 public sealed class HistoryStore : IAsyncDisposable
 {
+    /// <summary>Grid queries return at most this many recent rows; exports need a full SQL reader.</summary>
+    public const int GridRowLimit = 500;
+
     private readonly SqliteConnection _connection;
     private readonly SemaphoreSlim _gate = new(1, 1);
 

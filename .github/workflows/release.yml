@@ -10,6 +10,8 @@ permissions:
 
 jobs:
   release:
+    permissions:
+      contents: write
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -30,8 +32,6 @@ jobs:
         run: Compress-Archive -Path publish/* -DestinationPath AlbionProfit-win-x64.zip
 
       - name: Create GitHub release
-        permissions:
-          contents: write
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
