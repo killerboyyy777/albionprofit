@@ -1,0 +1,209 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using AlbionProfit.App.Data;
+
+namespace AlbionProfit.App.Calc;
+
+public sealed record MaterialLine(string Id, long Count, bool Refundable);
+
+public sealed record JournalTier(double Cap, double Npc);
+
+/// <summary>Static craft metadata: recipe trees, item values, focus, stations and journals.</summary>
+public sealed class CraftCatalog
+{
+    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+    private static readonly Regex RefinedPattern = new(
+        @"^T\d_(METALBAR|PLANKS|LEATHER|CLOTH|STONEBLOCK)(?:_LEVEL\d)?(?:@\d)?$",
+        RegexOptions.Compiled);
+
+    private CraftCatalog(
+        IReadOnlyDictionary<string, IReadOnlyList<MaterialLine>> recipes,
+        IReadOnlyDictionary<string, int> batches,
+        IReadOnlyDictionary<string, double> itemValues,
+        IReadOnlyDictionary<string, double> focusBase,
+        IReadOnlyDictionary<string, string> specialtyCity,
+        IReadOnlyDictionary<string, string> journalBranch,
+        IReadOnlyDictionary<string, double> fameFactor,
+        IReadOnlyDictionary<int, JournalTier> journalTiers,
+        IReadOnlyDictionary<int, double> famePerResource,
+        IReadOnlyDictionary<string, double> journalMin,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> journalByCity,
+        IReadOnlyDictionary<string, string> journalBranchIds)
+    {
+        Recipes = recipes;
+        Batches = batches;
+        ItemValues = itemValues;
+        FocusBase = focusBase;
+        SpecialtyCity = specialtyCity;
+        JournalBranch = journalBranch;
+        FameFactor = fameFactor;
+        JournalTiers = journalTiers;
+        FamePerResource = famePerResource;
+        JournalMin = journalMin;
+        JournalByCity = journalByCity;
+        JournalBranchIds = journalBranchIds;
+    }
+
+    public IReadOnlyDictionary<string, IReadOnlyList<MaterialLine>> Recipes { get; }
+
+    public IReadOnlyDictionary<string, int> Batches { get; }
+
+    public IReadOnlyDictionary<string, double> ItemValues { get; }
+
+    public IReadOnlyDictionary<string, double> FocusBase { get; }
+
+    public IReadOnlyDictionary<string, string> SpecialtyCity { get; }
+
+    public IReadOnlyDictionary<string, string> JournalBranch { get; }
+
+    public IReadOnlyDictionary<string, double> FameFactor { get; }
+
+    public IReadOnlyDictionary<int, JournalTier> JournalTiers { get; }
+
+    public IReadOnlyDictionary<int, double> FamePerResource { get; }
+
+    public IReadOnlyDictionary<string, double> JournalMin { get; }
+
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> JournalByCity { get; }
+
+    public IReadOnlyDictionary<string, string> JournalBranchIds { get; }
+
+    public static bool IsRefined(string itemId) => RefinedPattern.IsMatch(itemId);
+
+    public static async Task<CraftCatalog> LoadAsync(
+        DatasetRepository repository, ItemCatalog items, CancellationToken cancellationToken = default)
+    {
+        var recipePath = await repository.GetPathAsync(DatasetNames.Recipes, cancellationToken).ConfigureAwait(false);
+        var metaPath = await repository.GetPathAsync(DatasetNames.CraftMeta, cancellationToken).ConfigureAwait(false);
+        var journalPath = await repository.GetPathAsync(DatasetNames.Journals, cancellationToken).ConfigureAwait(false);
+
+        using var recipeDoc = JsonDocument.Parse(
+            await File.ReadAllTextAsync(recipePath, cancellationToken).ConfigureAwait(false));
+        using var metaDoc = JsonDocument.Parse(
+            await File.ReadAllTextAsync(metaPath, cancellationToken).ConfigureAwait(false));
+        using var journalDoc = JsonDocument.Parse(
+            await File.ReadAllTextAsync(journalPath, cancellationToken).ConfigureAwait(false));
+
+        var recipes = new Dictionary<string, IReadOnlyList<MaterialLine>>(StringComparer.Ordinal);
+        if (recipeDoc.RootElement.TryGetProperty("items", out var recipeItems))
+        {
+            foreach (var entry in recipeItems.EnumerateObject())
+            {
+                var materials = new List<MaterialLine>();
+                if (entry.Value.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var material in entry.Value.EnumerateArray())
+                    {
+                        if (material.ValueKind != JsonValueKind.Array || material.GetArrayLength() < 2) continue;
+                        var id = material[0].GetString();
+                        if (string.IsNullOrEmpty(id)) continue;
+                        materials.Add(new MaterialLine(id, ReadLong(material[1]), IsRefined(id)));
+                    }
+                }
+                recipes[entry.Name] = materials;
+            }
+        }
+
+        var batches = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (recipeDoc.RootElement.TryGetProperty("batch", out var batchObject))
+            foreach (var entry in batchObject.EnumerateObject()) batches[entry.Name] = (int)ReadLong(entry.Value);
+
+        var values = new Dictionary<string, double>(items.ItemValues, StringComparer.Ordinal);
+        var focus = new Dictionary<string, double>(StringComparer.Ordinal);
+        var specialty = new Dictionary<string, string>(StringComparer.Ordinal);
+        var branch = new Dictionary<string, string>(StringComparer.Ordinal);
+        var fameFactor = new Dictionary<string, double>(StringComparer.Ordinal);
+        if (metaDoc.RootElement.TryGetProperty("items", out var metaItems))
+        {
+            foreach (var entry in metaItems.EnumerateObject())
+            {
+                if (entry.Value.ValueKind != JsonValueKind.Object) continue;
+                if (TryDouble(entry.Value, "iv", out var iv)) values[entry.Name] = iv;
+                if (TryDouble(entry.Value, "fc", out var fc)) focus[entry.Name] = fc;
+                if (TryText(entry.Value, "bc", out var city)) specialty[entry.Name] = city;
+                if (TryText(entry.Value, "jb", out var journal)) branch[entry.Name] = journal;
+                if (TryDouble(entry.Value, "ff", out var factor)) fameFactor[entry.Name] = factor;
+            }
+        }
+
+        var tiers = new Dictionary<int, JournalTier>();
+        if (journalDoc.RootElement.TryGetProperty("tiers", out var tierObject))
+            foreach (var entry in tierObject.EnumerateObject())
+                if (int.TryParse(entry.Name, out var tier) && entry.Value.ValueKind == JsonValueKind.Object)
+                    tiers[tier] = new JournalTier(
+                        TryDouble(entry.Value, "cap", out var cap) ? cap : 0,
+                        TryDouble(entry.Value, "npc", out var npc) ? npc : 0);
+
+        var fame = new Dictionary<int, double>();
+        if (journalDoc.RootElement.TryGetProperty("fpr", out var fprObject))
+            foreach (var entry in fprObject.EnumerateObject())
+                if (int.TryParse(entry.Name, out var tier) && entry.Value.TryGetDouble(out var value))
+                    fame[tier] = value;
+
+        var journalMin = new Dictionary<string, double>(StringComparer.Ordinal);
+        var journalByCity = new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.Ordinal);
+        if (journalDoc.RootElement.TryGetProperty("prices", out var prices))
+        {
+            foreach (var entry in prices.EnumerateObject())
+            {
+                if (TryDouble(entry.Value, "min", out var min)) journalMin[entry.Name] = min;
+                if (entry.Value.TryGetProperty("by", out var by) && by.ValueKind == JsonValueKind.Object)
+                {
+                    var perCity = new Dictionary<string, double>(StringComparer.Ordinal);
+                    foreach (var city in by.EnumerateObject())
+                        if (city.Value.TryGetDouble(out var price)) perCity[city.Name] = price;
+                    journalByCity[entry.Name] = perCity;
+                }
+            }
+        }
+
+        var branchIds = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (journalDoc.RootElement.TryGetProperty("branches", out var branches))
+            foreach (var entry in branches.EnumerateObject())
+                if (TryText(entry.Value, "id", out var id)) branchIds[entry.Name] = id;
+
+        return new CraftCatalog(recipes, batches, values, focus, specialty, branch, fameFactor,
+            tiers, fame, journalMin, journalByCity, branchIds);
+    }
+
+    /// <summary>Expands a recipe into raw materials, accumulating quantities across branches.</summary>
+    public IReadOnlyList<MaterialLine> ResolveTree(string itemId)
+    {
+        var totals = new Dictionary<string, long>(StringComparer.Ordinal);
+        var stack = new HashSet<string>(StringComparer.Ordinal);
+
+        void Visit(string id, long multiplier)
+        {
+            if (multiplier <= 0 || !stack.Add(id)) return;
+            if (Recipes.TryGetValue(id, out var materials) && materials.Count > 0)
+                foreach (var material in materials) Visit(material.Id, checked(multiplier * material.Count));
+            else
+                totals[id] = totals.GetValueOrDefault(id) + multiplier;
+            stack.Remove(id);
+        }
+
+        Visit(itemId, 1);
+        return totals.Select(entry => new MaterialLine(entry.Key, entry.Value, IsRefined(entry.Key))).ToArray();
+    }
+
+    private static long ReadLong(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Number when element.TryGetInt64(out var value) => value,
+        JsonValueKind.String when long.TryParse(element.GetString(), out var value) => value,
+        _ => 0
+    };
+
+    private static bool TryDouble(JsonElement element, string name, out double value)
+    {
+        value = 0;
+        return element.TryGetProperty(name, out var raw) && raw.ValueKind == JsonValueKind.Number && raw.TryGetDouble(out value);
+    }
+
+    private static bool TryText(JsonElement element, string name, out string value)
+    {
+        value = "";
+        if (element.TryGetProperty(name, out var raw) && raw.ValueKind == JsonValueKind.String)
+            value = raw.GetString() ?? "";
+        return value.Length > 0;
+    }
+}

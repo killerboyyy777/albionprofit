@@ -61,8 +61,20 @@ public partial class MainWindow : Window
             Description = "Cheap live sell orders with Black Market resale margin.",
             View = new SniperView { DataContext = AppServices.SniperViewModel }
         });
-        Add(viewModel, "Crafting", "⚒", "Full recipe tree with station fee, return rate and focus.");
-        Add(viewModel, "Refining", "◈", "Refining margins with the +40 refining specialization.");
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Crafting",
+            Glyph = "⚒",
+            Description = "Full recipe tree with station fee, return rate and focus.",
+            View = new CraftingView { DataContext = AppServices.CraftingViewModel }
+        });
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Refining",
+            Glyph = "◈",
+            Description = "Refining margins with the +40 refining specialization.",
+            View = new CraftingView { DataContext = AppServices.RefiningViewModel }
+        });
         Add(viewModel, "Cooking / Alchemy", "⚗", "Batch meals and potions with nutrition and focus.");
         Add(viewModel, "Enchanting", "✦", "Rune, soul and relic upgrade steps with quality kept.");
         Add(viewModel, "Laborers / Journals", "▤", "Journal fill costs, fame per resource and labourer types.");

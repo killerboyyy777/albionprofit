@@ -26,6 +26,8 @@ public static class AppServices
 
     public static ItemCatalog Catalog { get; private set; } = null!;
 
+    public static CraftCatalog CraftCatalog { get; private set; } = null!;
+
     public static ProfileStore Profiles { get; private set; } = null!;
 
     public static JournalStore Journal { get; private set; } = null!;
@@ -49,6 +51,10 @@ public static class AppServices
     public static SniperViewModel SniperViewModel { get; private set; } = null!;
 
     public static SettingsViewModel SettingsViewModel { get; private set; } = null!;
+
+    public static CraftViewModel CraftingViewModel { get; private set; } = null!;
+
+    public static CraftViewModel RefiningViewModel { get; private set; } = null!;
 
     public static IEventBus CaptureBus { get; private set; } = null!;
 
@@ -91,8 +97,9 @@ public static class AppServices
             time,
             aodpOptions);
 
-        Catalog = await ItemCatalog.LoadAsync(new DatasetRepository(new HttpClient()), cancellationToken)
-            .ConfigureAwait(true);
+        var datasets = new DatasetRepository(new HttpClient());
+        Catalog = await ItemCatalog.LoadAsync(datasets, cancellationToken).ConfigureAwait(true);
+        CraftCatalog = await CraftCatalog.LoadAsync(datasets, Catalog, cancellationToken).ConfigureAwait(true);
 
         Profiles = new ProfileStore(Path.Combine(StoreDirectory, "profile.db"));
         ProfileState = await Profiles.LoadStateAsync(cancellationToken).ConfigureAwait(true);
@@ -123,6 +130,8 @@ public static class AppServices
 
         SniperViewModel = new SniperViewModel();
         SettingsViewModel = new SettingsViewModel();
+        CraftingViewModel = new CraftViewModel(refining: false);
+        RefiningViewModel = new CraftViewModel(refining: true);
     }
 
     /// <summary>Adds an inspected row to the watchlist and folds it into the hot set.</summary>

@@ -7,6 +7,9 @@ public static class DatasetNames
     public const string Items = "ao-items.json";
     public const string World = "ao-world.json";
     public const string JournalItems = "journal-items.json";
+    public const string Recipes = "recipes.json";
+    public const string CraftMeta = "craftmeta.json";
+    public const string Journals = "journals.json";
 }
 
 /// <summary>Local cache of the static datasets. Missing files are downloaded once.</summary>
@@ -21,7 +24,10 @@ public sealed class DatasetOptions
         [DatasetNames.World] =
             "https://raw.githubusercontent.com/ao-data/ao-bin-dumps/master/formatted/world.json",
         [DatasetNames.JournalItems] =
-            "https://raw.githubusercontent.com/VAnatoliyV/albion-craft-profit/master/items.json"
+            "https://raw.githubusercontent.com/VAnatoliyV/albion-craft-profit/master/items.json",
+        [DatasetNames.Recipes] = "https://albionsnipe.com/feed/recipes.json",
+        [DatasetNames.CraftMeta] = "https://albionsnipe.com/feed/craftmeta.json",
+        [DatasetNames.Journals] = "https://albionsnipe.com/feed/journals.json"
     };
 
     private static string ResolveDataDirectory()

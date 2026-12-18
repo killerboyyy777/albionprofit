@@ -1,0 +1,83 @@
+<UserControl x:Class="AlbionProfit.App.Views.CraftingView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel Margin="20">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="{Binding Title}" Style="{StaticResource ModuleTitleStyle}" />
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                <Label Content="Item" Style="{StaticResource FormLabelStyle}" />
+                <ComboBox Width="210" Style="{StaticResource FormComboBoxStyle}"
+                          ItemsSource="{Binding Items}" SelectedItem="{Binding ItemId}" />
+                <Label Content="City" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
+                <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"
+                          ItemsSource="{Binding Cities}" SelectedItem="{Binding City}" />
+                <CheckBox Margin="14,0,0,0" VerticalAlignment="Center" Content="Specialty"
+                          IsChecked="{Binding Specialty}" Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                <CheckBox Margin="12,0,0,0" VerticalAlignment="Center" Content="Focus"
+                          IsChecked="{Binding Focus}" Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                <Button Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
+                        Command="{Binding CalculateCommand}" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Label Content="Daily %" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding DailyBonus}" />
+                <Label Content="Hideout %" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding HideoutBonus}" />
+                <Label Content="Fee/100 nutrition" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding FeePer100Nutrition}" />
+                <Label Content="Spec level" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding SpecLevel}" />
+            </StackPanel>
+            <TextBlock Margin="0,8,0,0" Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+        </StackPanel>
+
+        <Grid Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.2*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <DataGrid Grid.Column="0" ItemsSource="{Binding Result.Materials}" AutoGenerateColumns="False"
+                      IsReadOnly="True" CanUserSortColumns="True"
+                      Background="{StaticResource SolidColorBrush.Background.7}"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}"
+                      RowBackground="{StaticResource SolidColorBrush.Background.2}"
+                      GridLinesVisibility="Horizontal"
+                      HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
+                      BorderBrush="{StaticResource SolidColorBrush.Text.7}">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Material" Binding="{Binding Id}" Width="*" />
+                    <DataGridTextColumn Header="Count" Binding="{Binding Count}" Width="80" />
+                    <DataGridCheckBoxColumn Header="Refundable" Binding="{Binding Refundable}" Width="90" />
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <StackPanel Grid.Column="1" Margin="16,0,0,0">
+                <TextBlock Foreground="{StaticResource SolidColorBrush.Accent.Blue.2}"
+                           Text="{Binding Result.ItemId, StringFormat='Result: {0}', FallbackValue='No result'}" />
+                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                           Text="{Binding Result.Rrr, StringFormat='Return rate: {0:P1}'}" />
+                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                           Text="{Binding Result.ProductionBonus, StringFormat='Production bonus: {0:0.#}'}" />
+                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                           Text="{Binding Result.MaterialCost, StringFormat='Materials: {0:N0}'}" />
+                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                           Text="{Binding Result.StationFee, StringFormat='Station fee: {0:N0}'}" />
+                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                           Text="{Binding Result.FocusCost, StringFormat='Focus: {0:N0}'}" />
+                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                           Text="{Binding Result.JournalProfit, StringFormat='Journal profit: {0:N0}'}" />
+                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                           Text="{Binding Result.TotalSilverCost, StringFormat='Total silver cost: {0:N0}'}" />
+                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                           Text="{Binding Result.CostPerUnit, StringFormat='Per unit: {0:N0}'}" />
+                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                           Text="{Binding Result.MarginBm, StringFormat='Margin @ BM: {0:N0}'}" />
+                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                           Text="{Binding Result.MarginCity, StringFormat='Margin @ city: {0:N0}'}" />
+                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                           Text="{Binding CheapestCity, StringFormat='Cheapest craft city: {0}'}" />
+            </StackPanel>
+        </Grid>
+    </DockPanel>
+</UserControl>

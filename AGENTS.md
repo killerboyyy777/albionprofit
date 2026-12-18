@@ -14,7 +14,7 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 ## Where things live
 
 - `src/AlbionProfit.App/Data/` — AODP client, rate limiter, SQLite market cache, snapshots, dataset downloader, item catalogue and watchlist.
-- `src/AlbionProfit.App/Calc/` — flip calculator, snapshot/Black Market scanners, sniper math and history statistics.
+- `src/AlbionProfit.App/Calc/` — flip/sniper/craft/refining calculators, snapshot/Black Market scanners, craft catalog and history statistics.
 - `src/AlbionProfit.App/Capture/` — Photon parser/protocol ported from Statistics Analysis (GPL-3.0), event bus, host and handlers.
 - `src/AlbionProfit.App/Views/`, `Styles/`, `Common/` — native WPF shell ported or adapted from Statistics Analysis (GPL-3.0); each ported file carries an origin header.
 - `src/AlbionProfit.App/Profile/` — account settings, per-character profiles, gameinfo resolver and `CharacterSessionTracker`.
@@ -24,6 +24,10 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 ## Capture invariants
 
 `CaptureReceiver` is the only producer of character and market-order domain events; handlers go through `EventBus`. Character detection auto-switches the active session; manual selection still works when no capture is running. Market orders feed `ObserveLiveOrderAsync` with the character active at the time. Capture backends are injected through `ICaptureBackend` — the Npcap/raw-socket implementations still need the SA packet libraries and in-game verification. Every ported file keeps its GPL-3.0 origin header.
+
+## Craft math invariants
+
+`CraftingCalculator` owns all craft/refining math; `RefiningCalculator` only sets the refining flag. `PB` is 18 or the hideout bonus, plus daily, plus 59 for focus, plus 15 specialty (40 for refining) only outside a hideout; `RRR = PB / (100 + PB)`. Only refined resources get the RRR refund. Station fee uses item value × 0.1125 × fee per 100 nutrition / 100; focus cost uses base focus / 2^(efficiency/10000). Missing item values mean the fee is excluded and labelled, never fabricated.
 
 ## Market math invariants
 

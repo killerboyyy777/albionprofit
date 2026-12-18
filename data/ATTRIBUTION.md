@@ -7,6 +7,9 @@ Datasets in this directory are downloaded on demand and are not committed. `Item
 | `ao-items.json` | [ao-bin-dumps](https://github.com/ao-data/ao-bin-dumps) `formatted/items.json` | Public game data |
 | `ao-world.json` | [ao-bin-dumps](https://github.com/ao-data/ao-bin-dumps) `formatted/world.json` | Public game data |
 | `journal-items.json` | [Albion Journal](https://github.com/VAnatoliyV/albion-craft-profit) `items.json` | MIT |
+| `recipes.json`, `craftmeta.json`, `journals.json` | AlbionSnipe public AODP-derived dataset feed | Free public data |
+
+Recipe trees, item values, focus and journal metadata in `recipes.json`, `craftmeta.json` and `journals.json` are reused from the AlbionSnipe dataset feed with attribution; its craft formulas were cross-checked against the sources above.
 
 `journal-items.json` supplies item values (`iv`), recipes (`mats`), refined resource values (`resval`) and the marketable id set. It is reused with attribution under the MIT license below.
 

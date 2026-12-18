@@ -12,7 +12,7 @@ A local Windows tool that answers one question for a single Albion Online charac
 
 ## Current status
 
-The AODP data layer, snapshot pipeline, item catalogue, native WPF shell and capture foundation are in place. The Profile, Flipper, Black Market, Sniper and Settings views are wired; the other tabs have skeleton views. Market modules and calculators are built incrementally; see the tab list below for the intended shape.
+The AODP data layer, snapshot pipeline, item catalogue, native WPF shell, capture foundation and craft engine are in place. The Profile, Flipper, Black Market, Sniper, Crafting, Refining and Settings views are wired; the other tabs have skeleton views. Market modules and calculators are built incrementally; see the tab list below for the intended shape.
 
 Planned tabs: Flipper, Sniper, Black Market instant flips, Deal scanner, Crafting, Refining, Cooking/alchemy, Enchanting, Laborers/journals, Island (farming and pastures first), Transport, Optimizer, Journal, Profile.
 
@@ -60,6 +60,10 @@ Quotes are stored in SQLite with a separate freshness index. A live observation 
 ## Flip math
 
 A flip buys at a city's lowest standing sell order and exits either by filling a buy order (sales tax only: 8%, or 4% with premium) or by posting a sell order (sales tax plus a 2.5% setup fee). Results show net profit, ROI and silver/hour from a configurable round-trip time. Filters use 7-day volume, order age, the active character's tier/enchant caps and a troll-order cutoff at a configurable multiple of the 7-day median. Black Market instant flips fall back to the orderbook endpoint when the snapshot is old.
+
+## Craft math
+
+`CraftingCalculator` resolves the full recipe tree, prices materials from the snapshot (refundable refined resources are multiplied by `1 - RRR`), and applies the production bonus `PB = 18 (or hideout) + daily + 59 focus + 15 specialty (40 refining)`, `RRR = PB / (100 + PB)`. Station fee is `item value × 0.1125 × fee-per-100-nutrition / 100`; focus cost halves every 10,000 efficiency points; journal profit comes from fame divided by journal capacity and the empty/full journal spread. `RefiningCalculator` uses the same engine with the refining specialty. Crafting and Refining views show the recipe, cost breakdown, margins against Black Market and city sell, and the cheapest craft city.
 
 ## Capture foundation
 

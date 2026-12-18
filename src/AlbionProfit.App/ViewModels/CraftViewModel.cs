@@ -1,0 +1,215 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows.Input;
+using AlbionProfit.App.Calc;
+using AlbionProfit.App.Common;
+using AlbionProfit.App.Data;
+using AlbionProfit.App.Services;
+
+namespace AlbionProfit.App.ViewModels;
+
+public sealed class CraftViewModel : INotifyPropertyChanged
+{
+    private string _itemId = "";
+    private string _city = "Bridgewatch";
+    private bool _specialty = true;
+    private bool _focus;
+    private double _dailyBonus;
+    private double? _hideoutBonus;
+    private double _feePer100Nutrition = 8;
+    private int _specLevel;
+    private CraftResult? _result;
+    private string _cheapestCity = "";
+    private string _status = "Pick an item and calculate.";
+
+    public CraftViewModel(bool refining)
+    {
+        IsRefining = refining;
+        Title = refining ? "Refining" : "Crafting";
+        foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
+        foreach (var id in AppServices.CraftCatalog.Recipes.Keys.OrderBy(id => id, StringComparer.Ordinal)) Items.Add(id);
+        ItemId = Items.FirstOrDefault() ?? "";
+        CalculateCommand = new RelayCommand(CalculateAsync);
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public bool IsRefining { get; }
+
+    public string Title { get; }
+
+    public ObservableCollection<string> Items { get; } = [];
+
+    public ObservableCollection<string> Cities { get; } = [];
+
+    public ICommand CalculateCommand { get; }
+
+    public string ItemId
+    {
+        get => _itemId;
+        set => SetProperty(ref _itemId, value);
+    }
+
+    public string City
+    {
+        get => _city;
+        set => SetProperty(ref _city, value);
+    }
+
+    public bool Specialty
+    {
+        get => _specialty;
+        set => SetProperty(ref _specialty, value);
+    }
+
+    public bool Focus
+    {
+        get => _focus;
+        set => SetProperty(ref _focus, value);
+    }
+
+    public double DailyBonus
+    {
+        get => _dailyBonus;
+        set => SetProperty(ref _dailyBonus, value);
+    }
+
+    public double? HideoutBonus
+    {
+        get => _hideoutBonus;
+        set => SetProperty(ref _hideoutBonus, value);
+    }
+
+    public double FeePer100Nutrition
+    {
+        get => _feePer100Nutrition;
+        set => SetProperty(ref _feePer100Nutrition, value);
+    }
+
+    public int SpecLevel
+    {
+        get => _specLevel;
+        set => SetProperty(ref _specLevel, value);
+    }
+
+    public CraftResult? Result
+    {
+        get => _result;
+        set => SetProperty(ref _result, value);
+    }
+
+    public string CheapestCity
+    {
+        get => _cheapestCity;
+        set => SetProperty(ref _cheapestCity, value);
+    }
+
+    public string Status
+    {
+        get => _status;
+        set => SetProperty(ref _status, value);
+    }
+
+    private async Task CalculateAsync()
+    {
+        if (string.IsNullOrWhiteSpace(ItemId)) return;
+        Status = "Calculating…";
+        try
+        {
+            var materials = AppServices.CraftCatalog.ResolveTree(ItemId).Select(line => line.Id).Distinct().ToArray();
+            var prices = await PricesAsync(materials, City).ConfigureAwait(true);
+            var exits = await PricesAsync([ItemId], null).ConfigureAwait(true);
+            var bmPrice = await BmPriceAsync(ItemId).ConfigureAwait(true);
+            var profile = AppServices.ActiveCharacter;
+            var category = AppServices.Catalog.Items.GetValueOrDefault(ItemId)?.Category ?? "misc";
+            var spec = SpecLevel > 0 ? SpecLevel : profile?.SpecLevels.GetValueOrDefault(category, 0) ?? 0;
+
+            var input = new CraftInput
+            {
+                ItemId = ItemId,
+                Specialty = Specialty,
+                Focus = Focus,
+                DailyBonus = DailyBonus,
+                HideoutBonus = HideoutBonus,
+                FeePer100Nutrition = FeePer100Nutrition,
+                SpecLevel = spec,
+                Premium = AppServices.Account.Premium,
+                TaxRate = AppServices.Account.Premium ? Math.Min(AppServices.Account.DefaultTaxRate, 0.04)
+                    : AppServices.Account.DefaultTaxRate,
+                Refining = IsRefining,
+                MaterialPrices = prices,
+                BmBuyPrice = bmPrice,
+                CitySellPrice = exits.GetValueOrDefault(ItemId)
+            };
+
+            Result = IsRefining
+                ? RefiningCalculator.Calculate(input, AppServices.CraftCatalog)
+                : CraftingCalculator.Calculate(input, AppServices.CraftCatalog);
+
+            CheapestCity = await FindCheapestCityAsync(materials).ConfigureAwait(true);
+            Status = Result.MissingMaterial is not null
+                ? $"No price for {Result.MissingMaterial}; cost is incomplete."
+                : Result.FeeKnown ? "Cost uses exact station fee." : "Item value missing: station fee excluded.";
+        }
+        catch (Exception exception)
+        {
+            Status = exception.Message;
+        }
+    }
+
+    private async Task<IReadOnlyDictionary<string, long>> PricesAsync(string[] ids, string? city)
+    {
+        if (ids.Length == 0) return new Dictionary<string, long>(StringComparer.Ordinal);
+        var quotes = await AppServices.Market.GetQuotesAsync(
+            AppServices.Account.Server, ids, AodpOptions.DefaultLocations, [1]).ConfigureAwait(true);
+        return quotes.Where(quote => quote.SellPriceMin > 0)
+            .GroupBy(quote => quote.ItemId, StringComparer.Ordinal)
+            .ToDictionary(
+                group => group.Key,
+                group => city is null
+                    ? group.Min(quote => quote.SellPriceMin)
+                    : group.FirstOrDefault(quote => string.Equals(quote.Location, city, StringComparison.Ordinal))?.SellPriceMin
+                      ?? group.Min(quote => quote.SellPriceMin),
+                StringComparer.Ordinal);
+    }
+
+    private async Task<long> BmPriceAsync(string itemId)
+    {
+        var quotes = await AppServices.Market.GetQuotesAsync(
+            AppServices.Account.Server, [itemId], ["Black Market"], [1]).ConfigureAwait(true);
+        return quotes.Where(quote => quote.BuyPriceMax > 0).Select(quote => quote.BuyPriceMax).DefaultIfEmpty(0).Max();
+    }
+
+    private async Task<string> FindCheapestCityAsync(string[] materials)
+    {
+        var best = double.MaxValue;
+        var bestCity = "";
+        foreach (var city in Cities)
+        {
+            var prices = await PricesAsync(materials, city).ConfigureAwait(true);
+            var input = new CraftInput
+            {
+                ItemId = ItemId, Specialty = Specialty, Focus = Focus, DailyBonus = DailyBonus,
+                HideoutBonus = HideoutBonus, FeePer100Nutrition = FeePer100Nutrition,
+                SpecLevel = SpecLevel, Premium = AppServices.Account.Premium, Refining = IsRefining,
+                MaterialPrices = prices
+            };
+            var cost = CraftingCalculator.Calculate(input, AppServices.CraftCatalog).TotalSilverCost;
+            if (cost < best)
+            {
+                best = cost;
+                bestCity = city;
+            }
+        }
+        return bestCity;
+    }
+
+    private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return false;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        return true;
+    }
+}
