@@ -66,6 +66,27 @@ public static class AppServices
 
     public static TransportViewModel TransportViewModel { get; private set; } = null!;
 
+    public static OptimizerStore OptimizerStore { get; private set; } = null!;
+
+    public static OpportunityCollector Collector { get; private set; } = null!;
+
+    public static OptimizerService Optimizer { get; private set; } = null!;
+
+    public static OptimizerViewModel OptimizerViewModel { get; private set; } = null!;
+
+    public static DashboardViewModel DashboardViewModel { get; private set; } = null!;
+
+    /// <summary>Profile tier/enchant caps applied to every optimizer opportunity.</summary>
+    public static Func<string, bool> ItemAllowed => id =>
+    {
+        var item = Catalog.Items.GetValueOrDefault(id);
+        var profile = ActiveCharacter;
+        if (item is null || profile is null) return true;
+        var category = item.Category ?? "misc";
+        return item.Tier <= profile.TierCaps.GetValueOrDefault(category, 8)
+               && item.Enchantment <= profile.EnchantCaps.GetValueOrDefault(category, 3);
+    };
+
     public static IEventBus CaptureBus { get; private set; } = null!;
 
     public static CaptureReceiver CaptureReceiver { get; private set; } = null!;
@@ -147,6 +168,13 @@ public static class AppServices
         LaborersViewModel = new LaborersViewModel();
         IslandViewModel = new IslandViewModel();
         TransportViewModel = new TransportViewModel();
+
+        OptimizerStore = new OptimizerStore(Path.Combine(StoreDirectory, "optimizer.db"));
+        Collector = new OpportunityCollector();
+        Optimizer = new OptimizerService(ItemAllowed);
+        OptimizerViewModel = new OptimizerViewModel();
+        DashboardViewModel = new DashboardViewModel();
+        await OptimizerViewModel.RefreshPresetsAsync().ConfigureAwait(true);
     }
 
     /// <summary>Adds an inspected row to the watchlist and folds it into the hot set.</summary>

@@ -12,7 +12,7 @@ A local Windows tool that answers one question for a single Albion Online charac
 
 ## Current status
 
-The AODP data layer, snapshot pipeline, item catalogue, native WPF shell, capture foundation and all item calculators are in place. The Profile, Flipper, Black Market, Sniper, Crafting, Refining, Cooking/Alchemy, Enchanting, Laborers/Journals, Island, Transport and Settings views are wired; the remaining tabs have skeleton views. Modules are built incrementally; see the tab list below for the intended shape.
+The AODP data layer, snapshot pipeline, item catalogue, native WPF shell, capture foundation, all item calculators and the combined Optimizer/Dashboard are in place. The Profile, Flipper, Black Market, Sniper, Crafting, Refining, Cooking/Alchemy, Enchanting, Laborers/Journals, Island, Transport, Optimizer, Dashboard and Settings views are wired; the remaining tabs have skeleton views. Modules are built incrementally; see the tab list below for the intended shape.
 
 Planned tabs: Flipper, Sniper, Black Market instant flips, Deal scanner, Crafting, Refining, Cooking/alchemy, Enchanting, Laborers/journals, Island (farming and pastures first), Transport, Optimizer, Journal, Profile.
 
@@ -64,6 +64,10 @@ A flip buys at a city's lowest standing sell order and exits either by filling a
 ## Craft math
 
 `CraftingCalculator` resolves the full recipe tree, prices materials from the snapshot (refundable refined resources are multiplied by `1 - RRR`), and applies the production bonus `PB = 18 (or hideout) + daily + 59 focus + 15 specialty (40 refining)`, `RRR = PB / (100 + PB)`. Station fee is `item value × 0.1125 × fee-per-100-nutrition / 100`; focus cost halves every 10,000 efficiency points; journal profit comes from fame divided by journal capacity and the empty/full journal spread. `RefiningCalculator` uses the same engine with the refining specialty. `CookingCalculator` divides batch cost and nutrition per unit; `EnchantCalculator` prices rune/soul/relic steps and the @0→@3 chain; `LaborerCalculator` turns resources and fame per resource into filled journals and profit per labourer and house. Crafting, Refining, Cooking/Alchemy, Enchanting and Laborers views show the recipe or cost breakdown, margins against Black Market and city sell, and the cheapest city.
+
+## Optimizer and Dashboard
+
+Every module emits one `Opportunity` shape (module, kind, item, target, expected profit, ROI, silver/hour, risk, effort, data age and confidence). `OptimizerService` normalizes each metric to [0,1], applies configurable weights (risk and effort are penalties), discounts stale or low-confidence data and enforces the active character's tier/enchant caps. Weights and named presets persist per account and character. The Dashboard shows the ranked "best opportunity now" list with a reason per row plus snapshot age and capture state; the Optimizer view edits weights live.
 
 ## Island and transport
 

@@ -14,7 +14,7 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 ## Where things live
 
 - `src/AlbionProfit.App/Data/` — AODP client, rate limiter, SQLite market cache, snapshots, dataset downloader, item catalogue and watchlist.
-- `src/AlbionProfit.App/Calc/` — flip/sniper/craft/refining/cooking/enchant/labourer/island/transport calculators, snapshot/Black Market scanners, craft and island catalogs, history statistics.
+- `src/AlbionProfit.App/Calc/` — flip/sniper/craft/refining/cooking/enchant/labourer/island/transport calculators, opportunity collector, optimizer and store, snapshot/Black Market scanners, craft and island catalogs, history statistics.
 - `src/AlbionProfit.App/Capture/` — Photon parser/protocol ported from Statistics Analysis (GPL-3.0), event bus, host and handlers.
 - `src/AlbionProfit.App/Views/`, `Styles/`, `Common/` — native WPF shell ported or adapted from Statistics Analysis (GPL-3.0); each ported file carries an origin header.
 - `src/AlbionProfit.App/Profile/` — account settings, per-character profiles, gameinfo resolver and `CharacterSessionTracker`.
@@ -24,6 +24,10 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 ## Capture invariants
 
 `CaptureReceiver` is the only producer of character and market-order domain events; handlers go through `EventBus`. Character detection auto-switches the active session; manual selection still works when no capture is running. Market orders feed `ObserveLiveOrderAsync` with the character active at the time. Capture backends are injected through `ICaptureBackend` — the Npcap/raw-socket implementations still need the SA packet libraries and in-game verification. Every ported file keeps its GPL-3.0 origin header.
+
+## Optimizer invariants
+
+Modules emit `Opportunity`, never their own result types, to the collector. `OptimizerService` alone normalizes and scores; risk and effort reduce a score, confidence and data age discount it, and the active profile's tier/enchant caps filter items before scoring. Weights live per account and character in `OptimizerStore`; presets are named snapshots of those weights.
 
 ## Craft math invariants
 

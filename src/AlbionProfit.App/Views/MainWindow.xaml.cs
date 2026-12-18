@@ -39,7 +39,12 @@ public partial class MainWindow : Window
 
     private static void AddModules(MainWindowViewModel viewModel)
     {
-        Add(viewModel, "Dashboard", "▣", "Session overview: P&L, hot-set coverage and market freshness.");
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Dashboard", Glyph = "▣",
+            Description = "Best opportunities now, snapshot age and capture state.",
+            View = new DashboardView { DataContext = AppServices.DashboardViewModel }
+        });
         viewModel.Modules.Add(new ModuleItem
         {
             Title = "Flipper",
@@ -105,7 +110,12 @@ public partial class MainWindow : Window
             Description = "Routes with carry weight, budget and tax.",
             View = new TransportView { DataContext = AppServices.TransportViewModel }
         });
-        Add(viewModel, "Optimizer", "∑", "Ranked opportunities with configurable weights.");
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Optimizer", Glyph = "∑",
+            Description = "Ranked opportunities with configurable weights and presets.",
+            View = new OptimizerView { DataContext = AppServices.OptimizerViewModel }
+        });
         Add(viewModel, "Journal", "▦", "Session, month, year and all-time P&L with CSV export.");
         Add(viewModel, "Trade Monitor", "⇅", "Ported trade monitoring from live capture (later phase).");
         Add(viewModel, "Storage / Gathering", "▥", "Storage and gathering history (later phase).");

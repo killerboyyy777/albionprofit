@@ -1,0 +1,200 @@
+using AlbionProfit.App.Capture;
+using AlbionProfit.App.Data;
+using AlbionProfit.App.Profile;
+using AlbionProfit.App.Services;
+
+namespace AlbionProfit.App.Calc;
+
+/// <summary>Turns each module's results into the common opportunity shape.</summary>
+public sealed class OpportunityCollector
+{
+    public async Task<IReadOnlyList<Opportunity>> CollectAsync(CancellationToken cancellationToken = default)
+    {
+        var opportunities = new List<Opportunity>();
+        var now = DateTimeOffset.UtcNow;
+        var ids = AppServices.CurrentHotSet.Take(20).ToArray();
+        if (ids.Length == 0) return opportunities;
+
+        var account = AppServices.Account;
+        var profile = AppServices.ActiveCharacter ?? new CharacterProfile();
+        var server = account.Server;
+        var time = AppServices.TimePerFlip;
+
+        await AddFlipsAsync(opportunities, now, ids, account, profile, server, time, cancellationToken).ConfigureAwait(false);
+        await AddCraftsAsync(opportunities, now, account, server, time, cancellationToken).ConfigureAwait(false);
+        await AddEnchantsAsync(opportunities, now, account, server, time, cancellationToken).ConfigureAwait(false);
+        await AddLabourersAsync(opportunities, now, account, cancellationToken).ConfigureAwait(false);
+        await AddIslandAsync(opportunities, now, account, server, cancellationToken).ConfigureAwait(false);
+        await AddTransportAsync(opportunities, now, ids, account, profile, server, cancellationToken).ConfigureAwait(false);
+        return opportunities;
+    }
+
+    private static void Add(
+        List<Opportunity> target, string module, string kind, string item, string destination,
+        double profit, double roi, double silverPerHour, double risk, double effort,
+        DateTimeOffset now, double confidence)
+    {
+        if (profit <= 0) return;
+        target.Add(new Opportunity(module, kind, item, destination, profit, roi, silverPerHour,
+            risk, effort, now, confidence));
+    }
+
+    private static CraftInput CraftInputFor(string id, IReadOnlyDictionary<string, long> prices,
+        AccountSettings account) => new()
+    {
+        ItemId = id, Specialty = true, Focus = false, FeePer100Nutrition = 8,
+        Premium = account.Premium, TaxRate = account.Premium ? 0.04 : account.DefaultTaxRate,
+        MaterialPrices = prices
+    };
+
+    private async Task AddFlipsAsync(List<Opportunity> target, DateTimeOffset now, string[] ids,
+        AccountSettings account, CharacterProfile profile, string server, TimeSpan time, CancellationToken ct)
+    {
+        try
+        {
+            var flips = await AppServices.Flipper.ScanAsync(server, ids, ["Bridgewatch"], ["Black Market"],
+                account, profile, ExitGesture.FillBuyOrder, time, AppServices.FlipFilters, 10, ct).ConfigureAwait(false);
+            foreach (var flip in flips.Where(flip => flip.IsAllowed))
+                Add(target, "Flipper", "city-flip", flip.ItemId, flip.Route, flip.NetProfit,
+                    flip.RoiPercent, flip.SilverPerHour, 1, 2, now, 0.85);
+        }
+        catch (Exception exception)
+        {
+            CaptureLog.WriteWarn(typeof(OpportunityCollector), $"Flipper: {exception.Message}");
+        }
+
+        try
+        {
+            var instant = await AppServices.BlackMarket.ScanAsync(server, ids, account, profile,
+                time, TimeSpan.FromMinutes(10), AppServices.FlipFilters, ct).ConfigureAwait(false);
+            foreach (var flip in instant.Where(flip => flip.IsAllowed))
+                Add(target, "Black Market", "instant-flip", flip.ItemId, "Black Market",
+                    flip.NetProfit, flip.RoiPercent, flip.SilverPerHour, 2, 1, now, 0.8);
+        }
+        catch (Exception exception)
+        {
+            CaptureLog.WriteWarn(typeof(OpportunityCollector), $"Black Market: {exception.Message}");
+        }
+    }
+
+    private async Task AddCraftsAsync(List<Opportunity> target, DateTimeOffset now,
+        AccountSettings account, string server, TimeSpan time, CancellationToken ct)
+    {
+        var samples = AppServices.CraftCatalog.Recipes.Keys.Take(5).ToArray();
+        foreach (var id in samples)
+        {
+            try
+            {
+                var materials = AppServices.CraftCatalog.ResolveTree(id).Select(line => line.Id).Distinct().ToArray();
+                var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, materials, null, ct).ConfigureAwait(true);
+                var exits = await SnapshotPrices.LoadAsync(AppServices.Market, server, [id], null, ct).ConfigureAwait(true);
+                var bm = await SnapshotPrices.BuyOrderAsync(AppServices.Market, server, id, "Black Market", ct).ConfigureAwait(true);
+                var input = CraftInputFor(id, prices, account) with { BmBuyPrice = bm, CitySellPrice = exits.GetValueOrDefault(id) };
+                var craft = CraftingCalculator.Calculate(input, AppServices.CraftCatalog);
+                Add(target, "Crafting", "craft", id, "Black Market", craft.MarginBm,
+                    craft.CostPerUnit > 0 ? craft.MarginBm / craft.CostPerUnit * 100 : 0,
+                    craft.MarginBm / Math.Max(time.TotalHours, 0.01), 1, 3, now, craft.FeeKnown ? 0.9 : 0.6);
+            }
+            catch (Exception exception)
+            {
+                CaptureLog.WriteWarn(typeof(OpportunityCollector), $"Crafting {id}: {exception.Message}");
+            }
+        }
+    }
+
+    private async Task AddEnchantsAsync(List<Opportunity> target, DateTimeOffset now,
+        AccountSettings account, string server, TimeSpan time, CancellationToken ct)
+    {
+        var bases = AppServices.CraftCatalog.EnchantRequirements.Keys
+            .Where(key => key.Contains('@', StringComparison.Ordinal))
+            .Select(key => key.Split('@')[0]).Distinct().Take(5).ToArray();
+        foreach (var id in bases)
+        {
+            try
+            {
+                var priceIds = Enumerable.Range(0, 4).Select(level => level == 0 ? id : $"{id}@{level}")
+                    .Concat(AppServices.CraftCatalog.EnchantRequirements.Values.Select(requirement => requirement.ResourceId))
+                    .Distinct().ToArray();
+                var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, priceIds, null, ct).ConfigureAwait(true);
+                var chain = EnchantCalculator.CalculateChain(id, prices, AppServices.CraftCatalog, account.Premium);
+                Add(target, "Enchanting", "enchant-chain", id, "@3", chain.TotalProfit,
+                    chain.TotalCost > 0 ? chain.TotalProfit / chain.TotalCost * 100 : 0,
+                    chain.TotalProfit / Math.Max(time.TotalHours, 0.01), 2, 3, now, 0.7);
+            }
+            catch (Exception exception)
+            {
+                CaptureLog.WriteWarn(typeof(OpportunityCollector), $"Enchanting {id}: {exception.Message}");
+            }
+        }
+    }
+
+    private Task AddLabourersAsync(List<Opportunity> target, DateTimeOffset now,
+        AccountSettings account, CancellationToken ct)
+    {
+        foreach (var branch in AppServices.CraftCatalog.JournalBranchIds.Values)
+        {
+            try
+            {
+                var result = LaborerCalculator.Calculate(new LaborerInput(
+                    branch, 4, 500, 4, 2, 100, "Bridgewatch"),
+                    AppServices.CraftCatalog);
+                Add(target, "Laborers", "journals", branch, "journals", result.TotalProfit,
+                    result.EmptyPrice > 0 ? result.TotalProfit / (result.EmptyPrice * result.BooksPerDay) * 100 : 0,
+                    result.TotalProfit / 24d, 1, 2, now, result.PricesKnown ? 0.85 : 0.5);
+            }
+            catch (Exception exception)
+            {
+                CaptureLog.WriteWarn(typeof(OpportunityCollector), $"Labourers {branch}: {exception.Message}");
+            }
+        }
+        return Task.CompletedTask;
+    }
+
+    private async Task AddIslandAsync(List<Opportunity> target, DateTimeOffset now,
+        AccountSettings account, string server, CancellationToken ct)
+    {
+        var ids = IslandCatalog.Activities.SelectMany(activity => new[] { activity.Id, activity.OutputId })
+            .Distinct(StringComparer.Ordinal).ToArray();
+        var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, ids, "Bridgewatch", ct).ConfigureAwait(true);
+        foreach (var activity in IslandCatalog.Activities)
+        {
+            try
+            {
+                var result = IslandCalculator.Calculate(new IslandInput(activity.Id, "Bridgewatch",
+                    true, 20, 1, 30_000, prices));
+                Add(target, "Island", activity.IsPasture ? "pasture" : "plot", activity.Id, activity.OutputId,
+                    result.TotalIslandProfit, result.SeedCost > 0 ? result.ProfitPerDay / result.SeedCost * 100 : 0,
+                    result.ProfitPerDay / 24d, 1, activity.IsPasture ? 4 : 2, now,
+                    result.PricesKnown ? 0.8 : 0.4);
+            }
+            catch (Exception exception)
+            {
+                CaptureLog.WriteWarn(typeof(OpportunityCollector), $"Island {activity.Id}: {exception.Message}");
+            }
+        }
+    }
+
+    private async Task AddTransportAsync(List<Opportunity> target, DateTimeOffset now, string[] ids,
+        AccountSettings account, CharacterProfile profile, string server, CancellationToken ct)
+    {
+        foreach (var id in ids.Take(5))
+        {
+            try
+            {
+                var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, [id], "Bridgewatch", ct).ConfigureAwait(true);
+                var sell = await SnapshotPrices.BuyOrderAsync(AppServices.Market, server, id, "Black Market", ct).ConfigureAwait(true);
+                var route = new TransportRoute("Bridgewatch", "Black Market", id, prices.GetValueOrDefault(id),
+                    sell, 1, profile.CarryWeight, profile.Budget, account.Premium, false,
+                    TimeSpan.FromHours(1), 2);
+                var result = TransportCalculator.Calculate(route);
+                Add(target, "Transport", "haul", id, "Black Market", result.NetProfit,
+                    result.GrossProfit > 0 ? result.NetProfit / result.GrossProfit * 100 : 0,
+                    result.SilverPerHour, result.RiskWeight, 2, now, 0.8);
+            }
+            catch (Exception exception)
+            {
+                CaptureLog.WriteWarn(typeof(OpportunityCollector), $"Transport {id}: {exception.Message}");
+            }
+        }
+    }
+}

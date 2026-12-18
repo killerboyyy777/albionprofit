@@ -1,0 +1,50 @@
+namespace AlbionProfit.App.Calc;
+
+/// <summary>Common shape every module emits so the optimizer can compare unlike opportunities.</summary>
+public sealed record Opportunity(
+    string Module,
+    string Kind,
+    string ItemId,
+    string Target,
+    double ExpectedProfit,
+    double RoiPercent,
+    double SilverPerHour,
+    double Risk,
+    double Effort,
+    DateTimeOffset DataAsOf,
+    double Confidence)
+{
+    public double AgeHours(DateTimeOffset now) => Math.Max(0, (now - DataAsOf).TotalHours);
+}
+
+public sealed record RankedOpportunity(
+    Opportunity Opportunity,
+    double Score,
+    string Reason);
+
+public sealed class OptimizerWeights
+{
+    public double SilverPerHour { get; set; } = 0.35;
+
+    public double Roi { get; set; } = 0.25;
+
+    public double AbsoluteProfit { get; set; } = 0.2;
+
+    public double Risk { get; set; } = 0.1;
+
+    public double Effort { get; set; } = 0.1;
+
+    public int TopN { get; set; } = 20;
+
+    public OptimizerWeights Clone() => new()
+    {
+        SilverPerHour = SilverPerHour,
+        Roi = Roi,
+        AbsoluteProfit = AbsoluteProfit,
+        Risk = Risk,
+        Effort = Effort,
+        TopN = TopN
+    };
+}
+
+public sealed record OptimizerPreset(string Name, OptimizerWeights Weights);

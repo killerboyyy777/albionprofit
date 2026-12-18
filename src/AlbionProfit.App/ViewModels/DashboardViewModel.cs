@@ -1,0 +1,76 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows.Data;
+using System.Windows.Input;
+using AlbionProfit.App.Calc;
+using AlbionProfit.App.Common;
+using AlbionProfit.App.Services;
+
+namespace AlbionProfit.App.ViewModels;
+
+public sealed class DashboardViewModel : INotifyPropertyChanged
+{
+    private string _filterModule = "All";
+    private string _snapshotAge = "No baseline yet";
+    private string _captureState = "Capture offline";
+    private string _status = "Refresh to rank opportunities.";
+
+    public DashboardViewModel()
+    {
+        Modules.Add("All");
+        RefreshCommand = new RelayCommand(RefreshAsync);
+        RowsView = CollectionViewSource.GetDefaultView(Rows);
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public ObservableCollection<string> Modules { get; } = [];
+
+    public ObservableCollection<RankedOpportunity> Rows { get; } = [];
+
+    public ICollectionView RowsView { get; }
+
+    public ICommand RefreshCommand { get; }
+
+    public string FilterModule { get => _filterModule; set => SetProperty(ref _filterModule, value); }
+
+    public string SnapshotAge { get => _snapshotAge; set => SetProperty(ref _snapshotAge, value); }
+
+    public string CaptureState { get => _captureState; set => SetProperty(ref _captureState, value); }
+
+    public string Status { get => _status; set => SetProperty(ref _status, value); }
+
+    public async Task RefreshAsync()
+    {
+        await AppServices.OptimizerViewModel.RecalculateAsync().ConfigureAwait(true);
+        var ranked = AppServices.OptimizerViewModel.AllRanked;
+        foreach (var module in ranked.Select(entry => entry.Opportunity.Module).Distinct(StringComparer.Ordinal))
+            if (!Modules.Contains(module)) Modules.Add(module);
+
+        var shown = string.Equals(FilterModule, "All", StringComparison.Ordinal)
+            ? ranked
+            : ranked.Where(entry => string.Equals(entry.Opportunity.Module, FilterModule, StringComparison.Ordinal)).ToArray();
+
+        Rows.Clear();
+        foreach (var row in shown.Take(20)) Rows.Add(row);
+        RowsView.Refresh();
+
+        var last = await AppServices.Market.GetLastRefreshAsync(
+            AppServices.Account.Server, "baseline").ConfigureAwait(true);
+        SnapshotAge = last is null
+            ? "No baseline yet"
+            : $"Snapshot age: {(DateTimeOffset.UtcNow - last.Value).TotalMinutes:N0} min";
+        var capture = AppServices.Capture.PublishStatus();
+        CaptureState = capture.GameDataDetected ? "Capture live" : capture.IsRunning ? "Capture listening" : "Capture offline";
+        Status = $"{Rows.Count} best opportunities now";
+    }
+
+    private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return false;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        return true;
+    }
+}
