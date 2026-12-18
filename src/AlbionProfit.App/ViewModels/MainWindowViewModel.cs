@@ -57,7 +57,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         if (!string.IsNullOrWhiteSpace(status.Character)) CharacterStatusText = status.Character;
     }
 
-    private void Capture_StatusChanged(object? sender, CaptureStatusEvent status) => ApplyCaptureStatus(status);
+    private void Capture_StatusChanged(object? sender, CaptureStatusEvent status) =>
+        UiDispatch.Invoke(() => ApplyCaptureStatus(status));
 
     public int AlertCount => AppServices.Alerts.Visible(DateTimeOffset.UtcNow).Count;
 
@@ -71,7 +72,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         }
     });
 
-    private void Alerts_Changed(object? sender, EventArgs e) => OnPropertyChanged(nameof(AlertCount));
+    private void Alerts_Changed(object? sender, EventArgs e) => UiDispatch.Invoke(() => OnPropertyChanged(nameof(AlertCount)));
 
     public string WalletText
     {
@@ -98,10 +99,16 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     private void Sessions_CharacterSwitched(object? sender, CharacterChangedEventArgs e)
     {
+        UiDispatch.Invoke(() => ApplyCharacterSwitch(e.CharacterName));
+    }
+
+    private void ApplyCharacterSwitch(string name)
+    {
         _syncingCharacter = true;
-        _activeCharacter = Characters.FirstOrDefault(c => string.Equals(c.Name, e.CharacterName, StringComparison.Ordinal));
+        _activeCharacter = Characters.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal))
+                           ?? _activeCharacter; // unknown characters keep the previous selection
         OnPropertyChanged(nameof(ActiveCharacter));
-        CharacterStatusText = e.CharacterName;
+        CharacterStatusText = name;
         IsCharacterDetected = true;
         RefreshWallet();
         _syncingCharacter = false;

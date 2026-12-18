@@ -25,18 +25,21 @@ public sealed class AodpRateLimiter
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var delay = Max(_minute.GetDelay(), _fiveMinutes.GetDelay());
+            TimeSpan? delay;
             lock (_gate)
             {
+                delay = Max(_minute.GetDelay(), _fiveMinutes.GetDelay());
                 var pause = _pausedUntil - _time.Timestamp;
                 if (pause > 0) delay = Max(delay, TimeSpan.FromTicks(pause));
-            }
 
-            if (delay is null)
-            {
-                _minute.Consume();
-                _fiveMinutes.Consume();
-                return;
+                if (delay is null)
+                {
+                    // Peek and both consumptions happen under one lock: concurrent callers
+                    // cannot both observe a token and then double-consume it.
+                    _minute.TryConsume();
+                    _fiveMinutes.TryConsume();
+                    return;
+                }
             }
 
             await _time.DelayAsync(delay.Value, cancellationToken).ConfigureAwait(false);

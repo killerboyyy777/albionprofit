@@ -14,7 +14,7 @@ public sealed class TokenBucketTests
         for (var i = 0; i < 3; i++)
         {
             Assert.Null(bucket.GetDelay());
-            bucket.Consume();
+            bucket.TryConsume();
         }
 
         Assert.Equal(TimeSpan.FromSeconds(20), bucket.GetDelay());
@@ -28,14 +28,15 @@ public sealed class TokenBucketTests
         var time = new FakeTimeSource();
         var bucket = new TokenBucket("minute", 3, TimeSpan.FromMinutes(1), time);
 
-        for (var i = 0; i < 3; i++) bucket.Consume();
+        for (var i = 0; i < 3; i++) bucket.TryConsume();
         time.Advance(TimeSpan.FromMinutes(10));
 
         for (var i = 0; i < 3; i++)
         {
             Assert.Null(bucket.GetDelay());
-            bucket.Consume();
+            bucket.TryConsume();
         }
         Assert.Equal(TimeSpan.FromSeconds(20), bucket.GetDelay());
     }
 }
+

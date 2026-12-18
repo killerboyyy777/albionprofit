@@ -80,6 +80,21 @@ public sealed class PhotonParserTests
         Assert.Equal(0, length);
     }
 
+    [Fact]
+    public void MalformedOperationPayloadIsDroppedWithoutThrowing()
+    {
+        var parser = new TestPhotonParser();
+        // Framing is valid, but the parameter table carries an unsupported type code (255),
+        // so the deserializer throws. The parser must swallow it, not fault the capture thread.
+        byte[] payload = [0, 3, 174, 0, 0, 8, 1, 0, 255];
+        var packet = BuildPhotonPacket(6, 1, payload, 1, false);
+
+        var exception = Record.Exception(() => parser.ReceivePacket(packet));
+
+        Assert.Null(exception);
+        Assert.Empty(parser.ResponseOperationCodes);
+    }
+
     private static byte[] BuildOperationResponsePacket(byte code, bool useCrc) =>
         BuildPhotonPacket(6, 1, BuildReliableResponsePayload(code, null), 1, useCrc);
 

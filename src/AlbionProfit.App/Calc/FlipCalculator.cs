@@ -53,8 +53,9 @@ public static class FlipCalculator
 
         if (filters.TrollMultiple > 1 && input.Median7d > 0)
         {
-            var ceiling = input.Median7d * filters.TrollMultiple;
-            if (input.BuyPrice > ceiling || input.SellPrice > ceiling) return "Troll price";
+            if (input.BuyPrice > input.Median7d * filters.TrollMultiple) return "Troll price";
+            var sellMedian = input.SellMedian7d ?? input.Median7d;
+            if (sellMedian > 0 && input.SellPrice > sellMedian * filters.TrollMultiple) return "Troll price";
         }
 
         return "";

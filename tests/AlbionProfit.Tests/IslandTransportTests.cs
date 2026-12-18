@@ -54,7 +54,7 @@ public sealed class IslandTransportTests
 
         Assert.True(result.IsPasture);
         Assert.Equal(24d / 22d, result.CyclesPerDay);
-        Assert.Equal(9 * 10000 * (1 - 0.08 - 0.025) - 500, result.ProfitPerCycle, 6);
+        Assert.Equal(9 * 10000 * (1 - 0.08 - 0.025) - 8000 - 500, result.ProfitPerCycle, 6);
         Assert.Equal(result.ProfitPerCycle * result.CyclesPerDay, result.ProfitPerDay, 6);
     }
 
@@ -98,6 +98,7 @@ public sealed class IslandTransportTests
         Assert.Equal("No net margin", TransportCalculator.Calculate(Route(sell: 100)).RejectReason);
         var broke = TransportCalculator.Calculate(Route(budget: 50));
         Assert.Equal(0, broke.Quantity);
-        Assert.True(broke.BudgetOk);
+        Assert.False(broke.BudgetOk);
     }
 }
+

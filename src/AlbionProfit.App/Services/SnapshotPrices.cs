@@ -20,7 +20,7 @@ public static class SnapshotPrices
         if (itemIds.Count == 0) return new Dictionary<string, long>(StringComparer.Ordinal);
         var quotes = await store.GetQuotesAsync(
             server, itemIds, AodpOptions.DefaultLocations, [1], cancellationToken).ConfigureAwait(false);
-        var normals = await store.GetNormalsAsync(cancellationToken).ConfigureAwait(false);
+        var normals = await store.GetNormalsAsync(server, cancellationToken).ConfigureAwait(false);
         var now = DateTimeOffset.UtcNow;
 
         return quotes.Where(quote => quote.SellPriceMin > 0)
@@ -51,7 +51,7 @@ public static class SnapshotPrices
         MarketStore store, string server, string itemId, string city, CancellationToken cancellationToken = default)
     {
         var quotes = await store.GetQuotesAsync(server, [itemId], [city], [1], cancellationToken).ConfigureAwait(false);
-        var normals = await store.GetNormalsAsync(cancellationToken).ConfigureAwait(false);
+        var normals = await store.GetNormalsAsync(server, cancellationToken).ConfigureAwait(false);
         var normal = Normal(normals, itemId, 1);
         var live = quotes.Where(quote => quote.BuyPriceMax > 0).Select(quote => quote.BuyPriceMax)
             .DefaultIfEmpty(0).Max();

@@ -53,7 +53,8 @@ public sealed class SnapshotService
     public async Task<int> RefreshBaselineAsync(IReadOnlyList<string> marketableIds, CancellationToken cancellationToken = default)
     {
         var written = await RefreshAsync(marketableIds, DefaultQuery, cancellationToken).ConfigureAwait(false);
-        await RefreshNormalsAsync(marketableIds.Take(200).ToArray(), cancellationToken).ConfigureAwait(false);
+        // AodpClient batches ids internally; refresh the whole universe so no item keeps normal = 0.
+        await RefreshNormalsAsync(marketableIds, cancellationToken).ConfigureAwait(false);
         await _store.SetLastRefreshAsync(_options.Server, "baseline", _time.UtcNow, cancellationToken).ConfigureAwait(false);
         return written;
     }
@@ -76,16 +77,19 @@ public sealed class SnapshotService
         foreach (var group in blocks.GroupBy(block => (block.ItemId, block.Quality)))
         {
             var points = group.SelectMany(block => (block.Data ?? []).Select(point =>
-                    new DailyCityAverage(
-                        block.Location, ParseOrderDate(point.Timestamp) ?? now,
-                        (long)Math.Round(point.AvgPrice), point.ItemCount)))
+                    ParseOrderDate(point.Timestamp) is { } day
+                        ? new DailyCityAverage(block.Location, day,
+                            (long)Math.Round(point.AvgPrice), point.ItemCount)
+                        : (DailyCityAverage?)null))
+                .Where(point => point is not null)
+                .Select(point => point!)
                 .ToArray();
             var normal = PriceCleaner.MonthlyNormal(points, now);
             if (normal <= 0) continue;
-            normals.Add(new MarketNormal(group.Key.ItemId, group.Key.Quality, normal,
+            normals.Add(new MarketNormal(_options.Server, group.Key.ItemId, group.Key.Quality, normal,
                 PriceCleaner.Volume7d(points, now), now));
         }
-        await _store.SetNormalsAsync(normals, cancellationToken).ConfigureAwait(false);
+        await _store.SetNormalsAsync(_options.Server, normals, cancellationToken).ConfigureAwait(false);
         return normals.Count;
     }
 
@@ -106,7 +110,8 @@ public sealed class SnapshotService
         var resolvedQuery = query ?? DefaultQuery;
         var key = CoalescingKey(itemIds, resolvedQuery);
         var lazy = _inFlight.GetOrAdd(key, _ => new Lazy<Task<IReadOnlyList<MarketQuote>>>(
-            () => LoadQuotesAsync(itemIds, resolvedQuery, cancellationToken),
+            // Shared work must not be cancelled by the first caller's token.
+            () => LoadQuotesAsync(itemIds, resolvedQuery, CancellationToken.None),
             LazyThreadSafetyMode.ExecutionAndPublication));
 
         var task = lazy.Value;
@@ -159,7 +164,11 @@ public sealed class SnapshotService
             if (lastHot is null || now - lastHot.Value >= _options.HotSetInterval)
                 await RefreshHotSetAsync(await hotSetProvider(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
 
-            await _time.DelayAsync(DelayUntil(now, lastBaseline, lastHot), cancellationToken).ConfigureAwait(false);
+            // Recompute after the work: stale pre-refresh state produced a 1 s busy loop.
+            var nextNow = _time.UtcNow;
+            var refreshedBaseline = await _store.GetLastRefreshAsync(_options.Server, "baseline", cancellationToken).ConfigureAwait(false);
+            var refreshedHot = await _store.GetLastRefreshAsync(_options.Server, "hotset", cancellationToken).ConfigureAwait(false);
+            await _time.DelayAsync(DelayUntil(nextNow, refreshedBaseline, refreshedHot), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -179,7 +188,8 @@ public sealed class SnapshotService
 
     internal bool IsBaselineDue(DateTimeOffset now, DateTimeOffset? lastBaseline) =>
         lastBaseline is null
-        || now >= NextBaselineUtc(now)
+        || lastBaseline.Value > now
+        || now >= NextBaselineUtc(lastBaseline.Value)
         || now - lastBaseline.Value >= TimeSpan.FromHours(12);
 
     internal TimeSpan DelayUntil(DateTimeOffset now, DateTimeOffset? lastBaseline, DateTimeOffset? lastHot)
@@ -225,7 +235,9 @@ public sealed class SnapshotService
                 restFreshUntil));
         }
 
-        await _store.UpsertQuotesAsync(quotes, cancellationToken).ConfigureAwait(false);
+        // Re-check freshness inside the write transaction so a live observation arriving
+        // during the REST fetch is never downgraded to a resting order.
+        await _store.UpsertRestQuotesAsync(quotes, now.ToUnixTimeMilliseconds(), cancellationToken).ConfigureAwait(false);
         return quotes.Count;
     }
 

@@ -42,7 +42,7 @@ public sealed class PriceCleaner
         if (manual.HasValue)
             return new CleanPrice(manual.Value, normal, Spike(manual.Value, normal), asOf, false, false, "manual");
 
-        if (kind != PriceKind.BlackMarket && asOf.HasValue
+        if (asOf.HasValue
             && now - asOf.Value > (artifact ? ArtifactMaxAge : OrderMaxAge))
             return new CleanPrice(0, normal, Spike(ask, normal), asOf, true, false, "stale");
 
@@ -75,15 +75,20 @@ public sealed class PriceCleaner
         var dailyMedians = data
             .Where(point => point.Date >= now.AddDays(-30))
             .GroupBy(point => point.Date.Date)
+            .OrderBy(group => group.Key)
             .Select(group => Median(group.Select(point => (double)point.AvgPrice).ToArray()))
-            .OrderByDescending(value => value)
-            .Take(30)
+            .TakeLast(30)
             .ToArray();
         return dailyMedians.Length < 3 ? 0 : (long)Math.Round(Median(dailyMedians));
     }
 
+    /// <summary>Per-city 7-day sum (the same unit as HistoryStats.Volume).</summary>
     public static double Volume7d(IReadOnlyList<DailyCityAverage> data, DateTimeOffset now) =>
-        data.Where(point => point.Date >= now.AddDays(-7)).Sum(point => point.ItemCount) / 7d;
+        data.Where(point => point.Date >= now.AddDays(-7))
+            .GroupBy(point => point.City, StringComparer.Ordinal)
+            .Select(group => (double)group.Sum(point => point.ItemCount))
+            .DefaultIfEmpty(0)
+            .Max();
 
     private static double Spike(long value, long normal) =>
         normal > 0 ? (value / (double)normal - 1d) * 100d : 0d;

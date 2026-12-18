@@ -72,11 +72,11 @@ public static class LootEventParser
             valueOf?.Invoke(itemId) * quantity ?? 0);
     }
 
-    public static string Fingerprint(LootEvent loot, DateTimeOffset now) =>
-        $"{loot.LooterName}|{loot.VictimName}|{loot.ItemId}|{loot.Quantity}|{now.ToUnixTimeSeconds() / 120}";
+    public static string Fingerprint(LootEvent loot) =>
+        $"{loot.LooterName}|{loot.VictimName}|{loot.ItemId}|{loot.Quantity}";
 
     private static string Text(IReadOnlyDictionary<byte, object> parameters, byte key) =>
-        parameters.TryGetValue(key, out var raw) ? raw?.ToString() ?? "" : "";
+        parameters.TryGetValue(key, out var raw) ? ValueText.Decode(raw) : "";
 
     private static long Number(IReadOnlyDictionary<byte, object> parameters, byte key) =>
         parameters.TryGetValue(key, out var raw)

@@ -102,8 +102,8 @@ public sealed class CaptureReceiver : PhotonParser, ICharacterChangeSource
         if (MailReadOperationCode.HasValue && operationCode == MailReadOperationCode.Value
             && parameters.TryGetValue(1, out var body) && body is not null)
         {
-            var trade = TradeEventParser.ParseMailBody(body.ToString() ?? "", _activeCharacter(), "", now,
-                parameters.TryGetValue(0, out var id) ? id?.ToString() ?? "" : "");
+            var trade = TradeEventParser.ParseMailBody(ValueText.Decode(body), _activeCharacter(), "", now,
+                parameters.TryGetValue(0, out var id) ? ValueText.Decode(id) : "");
             if (trade is not null) _ = _bus.PublishAsync(trade);
         }
 

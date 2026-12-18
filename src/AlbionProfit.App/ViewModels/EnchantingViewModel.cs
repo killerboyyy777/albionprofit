@@ -55,7 +55,7 @@ public sealed class EnchantingViewModel : INotifyPropertyChanged
         var prices = await SnapshotPrices.LoadAsync(
             AppServices.Market, AppServices.Account.Server, ids.Distinct().ToArray()).ConfigureAwait(true);
         Result = EnchantCalculator.CalculateChain(ItemId, prices, AppServices.CraftCatalog,
-            AppServices.Account.Premium, AppServices.Account.DefaultTaxRate);
+            AppServices.Premium, AppServices.Account.DefaultTaxRate);
         Status = Result.Steps.All(step => step.PricesKnown)
             ? $"{Result.Steps.Count} steps priced"
             : "Some prices are missing; affected steps show zero profit.";

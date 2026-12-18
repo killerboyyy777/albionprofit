@@ -22,7 +22,7 @@ public sealed class CraftingCalculatorTests
         """{"items":{"T4_2H_BOW":[["T4_PLANKS",32]],"T4_CLOTH":[["T4_PLANKS",200]],"T4_PLANKS":[["T4_WOOD",2],["T3_PLANKS",1]]},"batch":{}}""";
 
     private const string CraftMeta =
-        """{"items":{"T4_2H_BOW":{"iv":512,"bc":"Lymhurst","fc":1715,"jb":"H"},"T4_CLOTH":{"iv":16,"fc":400,"jb":"H"}}}""";
+        """{"items":{"T4_2H_BOW":{"iv":512,"bc":"Lymhurst","fc":1715,"jb":"H"},"T4_CLOTH":{"iv":16,"bc":"Lymhurst","fc":400,"jb":"H"}}}""";
 
     private const string Journals =
         """
@@ -74,17 +74,17 @@ public sealed class CraftingCalculatorTests
     public async Task RrrCombinesBaseSpecialtyFocusAndDailyBonus()
     {
         var (_, craft) = await LoadAsync(NewDir());
-        var plain = CraftingCalculator.Calculate(Input("T4_2H_BOW") with { Specialty = true, DailyBonus = 10 }, craft);
+        var plain = CraftingCalculator.Calculate(Input("T4_2H_BOW") with { Specialty = true, City = "Lymhurst", DailyBonus = 10 }, craft);
         Assert.Equal(43, plain.ProductionBonus);
         Assert.Equal(43d / 143d, plain.Rrr, 6);
 
-        var focused = CraftingCalculator.Calculate(Input("T4_2H_BOW") with { Specialty = true, Focus = true }, craft);
+        var focused = CraftingCalculator.Calculate(Input("T4_2H_BOW") with { Specialty = true, City = "Lymhurst", Focus = true }, craft);
         Assert.Equal(92, focused.ProductionBonus); // 18 + 15 + 59
         Assert.Equal(92d / 192d, focused.Rrr, 6);
 
         var hideout = CraftingCalculator.Calculate(Input("T4_2H_BOW") with
         {
-            Specialty = true, Focus = true, HideoutBonus = 5
+            Specialty = true, City = "Lymhurst", Focus = true, HideoutBonus = 5
         }, craft);
         Assert.Equal(64, hideout.ProductionBonus); // hideout replaces 18 and drops city specialty
         Assert.Equal(64d / 164d, hideout.Rrr, 6);
@@ -118,20 +118,17 @@ public sealed class CraftingCalculatorTests
         var (_, craft) = await LoadAsync(NewDir());
         var tree = craft.ResolveTree("T4_2H_BOW");
 
-        var wood = Assert.Single(tree, line => line.Id == "T4_WOOD");
-        var planks = Assert.Single(tree, line => line.Id == "T3_PLANKS");
-        Assert.Equal(64, wood.Count);
+        var planks = Assert.Single(tree, line => line.Id == "T4_PLANKS");
         Assert.Equal(32, planks.Count);
-        Assert.False(wood.Refundable); // raw logs are not refunded by RRR
-        Assert.True(planks.Refundable);
+        Assert.True(planks.Refundable); // refined inputs get their own RRR at this level
     }
 
     [Fact]
     public async Task RefiningUsesTheFortyPointSpecialty()
     {
         var (_, craft) = await LoadAsync(NewDir());
-        var normal = CraftingCalculator.Calculate(Input("T4_CLOTH") with { Specialty = true }, craft);
-        var refining = RefiningCalculator.Calculate(Input("T4_CLOTH") with { Specialty = true }, craft);
+        var normal = CraftingCalculator.Calculate(Input("T4_CLOTH") with { Specialty = true, City = "Lymhurst" }, craft);
+        var refining = RefiningCalculator.Calculate(Input("T4_CLOTH") with { Specialty = true, City = "Lymhurst" }, craft);
 
         Assert.Equal(33, normal.ProductionBonus); // 18 + 15
         Assert.Equal(58, refining.ProductionBonus); // 18 + 40
@@ -153,7 +150,8 @@ public sealed class CraftingCalculatorTests
     {
         var directory = new DatasetOptions().DataDirectory;
         var required = new[] { DatasetNames.Recipes, DatasetNames.CraftMeta, DatasetNames.Journals, DatasetNames.Items };
-        if (required.Any(name => !File.Exists(Path.Combine(directory, name)))) return;
+        if (required.Any(name => !File.Exists(Path.Combine(directory, name))))
+            return; // craft datasets are gitignored and downloaded on first use; skip on a fresh clone
 
         var repository = new DatasetRepository(new HttpClient(new StubHttpHandler("[]")),
             new DatasetOptions { DataDirectory = directory });
@@ -169,3 +167,5 @@ public sealed class CraftingCalculatorTests
 
     private static string NewDir() => Path.Combine(Path.GetTempPath(), $"albionprofit-craft-{Guid.NewGuid():N}");
 }
+
+

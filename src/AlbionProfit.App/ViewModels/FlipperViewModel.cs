@@ -107,7 +107,7 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
         var days = blocks.SelectMany(block => (block.Data ?? []).Select(point =>
             new PriceDay(DateTimeOffset.Parse(point.Timestamp), point.AvgPrice, point.AvgPrice))).ToArray();
         var result = StabilityReplay.Replay(row.BuyPrice, row.SellPrice,
-            AppServices.Account.Premium ? 0.04 : 0.08, days);
+            AppServices.Premium ? 0.04 : 0.08, days);
         StabilityText = result.Days == 0 ? "Not enough history for a stability check"
             : $"Profitable on {result.ProfitableDays}/{result.Days} recent days ({result.HitRate:P0})";
     }

@@ -43,7 +43,7 @@ public sealed class OpportunityCollector
         AccountSettings account) => new()
     {
         ItemId = id, Specialty = true, Focus = false, FeePer100Nutrition = 8,
-        Premium = account.Premium, TaxRate = account.Premium ? 0.04 : account.DefaultTaxRate,
+        Premium = AppServices.Premium, TaxRate = AppServices.Premium ? 0.04 : account.DefaultTaxRate,
         MaterialPrices = prices
     };
 
@@ -92,7 +92,7 @@ public sealed class OpportunityCollector
                 var input = CraftInputFor(id, prices, account) with { BmBuyPrice = bm, CitySellPrice = exits.GetValueOrDefault(id) };
                 var craft = CraftingCalculator.Calculate(input, AppServices.CraftCatalog);
                 var channel = BestChannel.Pick((long)Math.Max(0, craft.CostPerUnit), bm,
-                    exits.GetValueOrDefault(id), account.Premium ? 0.04 : account.DefaultTaxRate);
+                    exits.GetValueOrDefault(id), AppServices.Premium ? 0.04 : account.DefaultTaxRate);
                 Add(target, "Crafting", "craft", id, channel.Name, channel.NetProfit,
                     craft.CostPerUnit > 0 ? craft.MarginBm / craft.CostPerUnit * 100 : 0,
                     craft.MarginBm / Math.Max(time.TotalHours, 0.01), 1, 3, now, craft.FeeKnown ? 0.9 : 0.6);
@@ -186,7 +186,7 @@ public sealed class OpportunityCollector
                 var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, [id], "Bridgewatch", ct).ConfigureAwait(true);
                 var sell = await SnapshotPrices.BuyOrderAsync(AppServices.Market, server, id, "Black Market", ct).ConfigureAwait(true);
                 var route = new TransportRoute("Bridgewatch", "Black Market", id, prices.GetValueOrDefault(id),
-                    sell, 1, profile.CarryWeight, profile.Budget, account.Premium, false,
+                    sell, 1, profile.CarryWeight, profile.Budget, AppServices.Premium, false,
                     TimeSpan.FromHours(1), 2);
                 var result = TransportCalculator.Calculate(route);
                 Add(target, "Transport", "haul", id, "Black Market", result.NetProfit,
@@ -200,3 +200,4 @@ public sealed class OpportunityCollector
         }
     }
 }
+

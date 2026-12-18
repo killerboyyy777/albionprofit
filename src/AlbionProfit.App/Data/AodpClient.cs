@@ -114,10 +114,11 @@ public sealed class AodpClient
             {
                 json = await FetchWithRetryAsync(() => CreateRequest(url), cancellationToken).ConfigureAwait(false);
             }
-            catch (AodpTransientException) when (cached is not null)
+            catch (Exception exception) when (exception is AodpTransientException or AodpRateLimitException
+                                              && cached is not null)
             {
-                // A failed refresh must never make a known price disappear.
-                _logger.LogWarning("AODP {Endpoint} failed; serving stale cache for {Count} ids.", endpoint, batch.Count);
+                // A failed refresh or exhausted rate limit must never make a known price disappear.
+                _logger.LogWarning(exception, "AODP {Endpoint} failed; serving stale cache for {Count} ids.", endpoint, batch.Count);
                 results.AddRange(Deserialize<T>(cached.Payload));
                 continue;
             }
@@ -233,7 +234,8 @@ public sealed class AodpClient
                 response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (HttpRequestException exception)
+            catch (Exception exception) when ((exception is HttpRequestException or OperationCanceledException)
+                                              && !cancellationToken.IsCancellationRequested)
             {
                 if (attempt >= _options.MaxRetries)
                     throw new AodpTransientException("AODP network request failed after retries.", exception);

@@ -15,7 +15,9 @@ public static class StabilityReplay
         if (window.Length < minimumDays || buy <= 0 || sell <= 0)
             return new StabilityResult(0, 0, 0);
 
-        var profitable = window.Count(day => day.Sell * (1d - taxRate) - day.Buy > 0);
+        // Replay today's trade at each historical buy/sell price ratio.
+        var profitable = window.Count(day => day.Buy > 0
+                                             && buy * (day.Sell / day.Buy) * (1d - taxRate) - buy > 0);
         return new StabilityResult(window.Length, profitable, profitable / (double)window.Length);
     }
 }

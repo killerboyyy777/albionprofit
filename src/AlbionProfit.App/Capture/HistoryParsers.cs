@@ -27,7 +27,7 @@ public static class StorageEventParser
     }
 
     private static string Text(IReadOnlyDictionary<byte, object> parameters, byte key) =>
-        parameters.TryGetValue(key, out var raw) ? raw?.ToString() ?? "" : "";
+        parameters.TryGetValue(key, out var raw) ? ValueText.Decode(raw) : "";
 
     private static long Number(IReadOnlyDictionary<byte, object> parameters, byte key) =>
         parameters.TryGetValue(key, out var raw)
@@ -52,7 +52,7 @@ public static class GatheringEventParser
     }
 
     private static string StorageEventParserText(IReadOnlyDictionary<byte, object> parameters, byte key) =>
-        parameters.TryGetValue(key, out var raw) ? raw?.ToString() ?? "" : "";
+        parameters.TryGetValue(key, out var raw) ? ValueText.Decode(raw) : "";
 
     private static long Number(IReadOnlyDictionary<byte, object> parameters, byte key) =>
         parameters.TryGetValue(key, out var raw)

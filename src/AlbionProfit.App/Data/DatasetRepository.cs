@@ -38,7 +38,10 @@ public sealed class DatasetOptions
             while (directory is not null)
             {
                 var candidate = Path.Combine(directory.FullName, "data");
-                if (File.Exists(Path.Combine(candidate, "ATTRIBUTION.md"))) return candidate;
+                // Prefer a directory that actually has datasets; output folders only carry seeds.
+                if (File.Exists(Path.Combine(candidate, DatasetNames.Items))
+                    || File.Exists(Path.Combine(candidate, DatasetNames.JournalItems)))
+                    return candidate;
                 directory = directory.Parent;
             }
         }
@@ -73,16 +76,31 @@ public sealed class DatasetRepository
             if (IsUsable(path)) return path; // another caller downloaded it while we waited
 
             var json = await _http.GetStringAsync(source, cancellationToken).ConfigureAwait(false);
+            using (System.Text.Json.JsonDocument.Parse(json)) { } // reject HTML error pages and corrupt JSON
             Directory.CreateDirectory(_options.DataDirectory);
             var temporary = path + ".tmp";
-            await File.WriteAllTextAsync(temporary, json, cancellationToken).ConfigureAwait(false);
-            File.Move(temporary, path, true);
+            try
+            {
+                await File.WriteAllTextAsync(temporary, json, cancellationToken).ConfigureAwait(false);
+                File.Move(temporary, path, true);
+            }
+            catch
+            {
+                TryDelete(temporary);
+                throw;
+            }
             return path;
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (IOException) { /* best effort cleanup */ }
     }
 
     private static bool IsUsable(string path)

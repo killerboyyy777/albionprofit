@@ -103,7 +103,7 @@ public sealed class RemainingCalculatorsTests
             MaterialPrices = new Dictionary<string, long>()
         }, data);
 
-        Assert.Equal("T4_WOOD", result.MissingMaterial); // the tree resolves to the raw log
+        Assert.Equal("T4_PLANKS", result.MissingMaterial); // refined inputs stay as leaves
         Assert.Equal(320 * 0.1125 * 8 / 100 / result.Batch, result.CostPerUnit, 6); // station fee only
     }
 
@@ -179,3 +179,4 @@ public sealed class RemainingCalculatorsTests
         Assert.Equal(0, missing.TotalProfit);
     }
 }
+

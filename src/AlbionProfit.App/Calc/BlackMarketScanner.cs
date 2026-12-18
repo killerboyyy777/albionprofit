@@ -58,14 +58,17 @@ public sealed class BlackMarketScanner
             {
                 var bestSell = book.Sell?.OrderBy(order => order.Price).FirstOrDefault();
                 var bestBuy = book.Buy?.OrderByDescending(order => order.Price).FirstOrDefault();
-                if (bestSell is not null)
-                    byKey[MarketQuote.KeyFor(book.ItemId, Caerleon, book.Quality)] = new MarketQuote(
-                        server, book.ItemId, Caerleon, book.Quality,
+                var city = string.IsNullOrWhiteSpace(book.City)
+                    ? (bestSell is not null ? Caerleon : BlackMarket)
+                    : book.City;
+                if (bestSell is not null && string.Equals(city, Caerleon, StringComparison.Ordinal))
+                    byKey[MarketQuote.KeyFor(book.ItemId, city, book.Quality)] = new MarketQuote(
+                        server, book.ItemId, city, book.Quality,
                         bestSell.Price, ParseDate(bestSell.UpdatedAt), 0, null,
                         now, QuoteSource.Rest, (now + snapshotMaxAge).ToUnixTimeMilliseconds());
-                if (bestBuy is not null)
-                    byKey[MarketQuote.KeyFor(book.ItemId, BlackMarket, book.Quality)] = new MarketQuote(
-                        server, book.ItemId, BlackMarket, book.Quality,
+                if (bestBuy is not null && string.Equals(city, BlackMarket, StringComparison.Ordinal))
+                    byKey[MarketQuote.KeyFor(book.ItemId, city, book.Quality)] = new MarketQuote(
+                        server, book.ItemId, city, book.Quality,
                         0, null, bestBuy.Price, ParseDate(bestBuy.UpdatedAt),
                         now, QuoteSource.Rest, (now + snapshotMaxAge).ToUnixTimeMilliseconds());
             }

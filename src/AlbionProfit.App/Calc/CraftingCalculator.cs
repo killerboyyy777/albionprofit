@@ -6,6 +6,9 @@ public sealed record CraftInput
 
     public bool Specialty { get; init; }
 
+    /// <summary>City where the craft happens; specialty applies only when it matches the item's city.</summary>
+    public string City { get; init; } = "";
+
     public bool Focus { get; init; }
 
     public double DailyBonus { get; init; }
@@ -60,12 +63,17 @@ public static class CraftingCalculator
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(data);
 
-        var materials = data.ResolveTree(input.ItemId);
-        var specialtyBonus = input.Specialty ? (input.Refining ? 40d : 15d) : 0d;
+        var materials = data.ResolveTree(input.ItemId, input.Refining);
+        // A hideout replaces the royal-city base 18 and drops city specialty entirely.
+        var inCity = !input.HideoutBonus.HasValue
+                     && input.Specialty
+                     && data.SpecialtyCity.TryGetValue(input.ItemId, out var specialtyCity)
+                     && string.Equals(specialtyCity, input.City, StringComparison.Ordinal);
+        var specialtyBonus = inCity ? (input.Refining ? 40d : 15d) : 0d;
         var productionBonus = (input.HideoutBonus ?? 18d)
                               + input.DailyBonus
                               + (input.Focus ? 59d : 0d)
-                              + (input.HideoutBonus.HasValue ? 0d : specialtyBonus);
+                              + specialtyBonus;
         var rrr = productionBonus <= 0 ? 0 : productionBonus / (100d + productionBonus);
 
         var materialCost = 0d;

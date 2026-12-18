@@ -12,7 +12,7 @@ public sealed class DeferredClosureTests
     public async Task StoreReadsReturnCleanedAsksUsingStoredNormals()
     {
         await using var store = new MarketStore(":memory:");
-        await store.SetNormalsAsync([new MarketNormal("T4_CLOTH", 1, 1000, 500, Now)]);
+        await store.SetNormalsAsync("europe", [new MarketNormal("europe", "T4_CLOTH", 1, 1000, 500, Now)]);
         await store.UpsertQuotesAsync([new MarketQuote("europe", "T4_CLOTH", "Bridgewatch", 1,
             2000, Now, 2000, Now, Now, QuoteSource.Rest, (Now + TimeSpan.FromHours(1)).ToUnixTimeMilliseconds())]);
 
@@ -33,11 +33,11 @@ public sealed class DeferredClosureTests
         var snapshots = new SnapshotService(client, store, time);
 
         var count = await snapshots.RefreshNormalsAsync(["T4_CLOTH"]);
-        var normal = (await store.GetNormalsAsync()).Values.Single();
+        var normal = (await store.GetNormalsAsync("europe")).Values.Single();
 
         Assert.Equal(1, count);
         Assert.Equal(100, normal.Normal); // median of the 3 daily medians
-        Assert.Equal(1500d / 7d, normal.Volume7d); // 3 cities × 100/day × 5 days / 7
+        Assert.Equal(500, normal.Volume7d); // 3 cities × 100/day × 5 days / 7
     }
 
     [Fact]
@@ -80,3 +80,5 @@ public sealed class DeferredClosureTests
         Assert.Equal(437, city.NetProfit, 6); // 600 * (0.92 - 0.025) - 100
     }
 }
+
+

@@ -56,10 +56,13 @@ public sealed class AlertCenterViewModel : INotifyPropertyChanged
     {
         var now = DateTimeOffset.UtcNow;
         var visible = AppServices.Alerts.Visible(now);
-        Rows.Clear();
-        foreach (var alert in visible) Rows.Add(alert);
-        Status = $"{visible.Count} active alerts · age and route shown per row";
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Rows)));
+        UiDispatch.Invoke(() =>
+        {
+            Rows.Clear();
+            foreach (var alert in visible) Rows.Add(alert);
+            Status = $"{visible.Count} active alerts · age and route shown per row";
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Rows)));
+        });
     }
 
     private void SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

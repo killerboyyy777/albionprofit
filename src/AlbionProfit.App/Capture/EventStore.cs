@@ -149,12 +149,20 @@ public sealed class EventStore : IAsyncDisposable
 
     public async Task<bool> AddLootAsync(LootEvent loot, string fingerprint, CancellationToken cancellationToken = default)
     {
-        if (await HasRecentLootAsync(fingerprint, loot.Timestamp.AddSeconds(-120), cancellationToken).ConfigureAwait(false))
-            return false;
-
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // Check and insert under one gate with a sliding 120-second window.
+            await using var check = _connection.CreateCommand();
+            check.CommandText = """
+                SELECT 1 FROM loot_events
+                WHERE fingerprint = $fp AND ts_ms BETWEEN $from AND $to LIMIT 1;
+                """;
+            check.Parameters.AddWithValue("$fp", fingerprint);
+            check.Parameters.AddWithValue("$from", loot.Timestamp.AddSeconds(-120).ToUnixTimeMilliseconds());
+            check.Parameters.AddWithValue("$to", loot.Timestamp.AddSeconds(120).ToUnixTimeMilliseconds());
+            if (await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null) return false;
+
             await using var command = _connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO loot_events(character, session_id, ts_ms, item_id, qty, looter, looter_guild,

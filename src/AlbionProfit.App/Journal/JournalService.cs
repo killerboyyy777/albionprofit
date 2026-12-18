@@ -102,7 +102,8 @@ public sealed class JournalService
                     DateTimeStyles.AdjustToUniversal, out var timestamp)) continue;
             await AddAsync(new JournalEntryInput(
                 fields[4], timestamp, fields[2], fields[3], fields[5],
-                Parse(fields[6]), Parse(fields[7]), Parse(fields[8]), fields[9], fields[0]), cancellationToken)
+                Parse(fields[6]), Parse(fields[7]), Parse(fields[8]), fields[9],
+                string.IsNullOrWhiteSpace(fields[0]) ? Guid.NewGuid().ToString("N") : fields[0]), cancellationToken)
                 .ConfigureAwait(false);
             imported++;
         }

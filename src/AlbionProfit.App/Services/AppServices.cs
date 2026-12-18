@@ -15,6 +15,8 @@ public static class AppServices
 {
     private static IReadOnlyList<string> _hotSet = [];
     private static IReadOnlyList<string> _watchlistIds = [];
+    private static CancellationTokenSource? _snapshotCts;
+    private static Task? _snapshotTask;
 
     public static string CacheDirectory { get; private set; } = "";
 
@@ -163,6 +165,9 @@ public static class AppServices
 
     public static AccountSettings Account => ProfileState.Account;
 
+    /// <summary>Per-character premium wins; the account flag is the fallback.</summary>
+    public static bool Premium => ActiveCharacter?.Premium ?? Account.Premium;
+
     public static CharacterProfile? ActiveCharacter =>
         Sessions?.CurrentCharacter is { Length: > 0 } name
             ? ProfileState.Characters.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal))
@@ -197,7 +202,7 @@ public static class AppServices
         Alerts = new AlertCenter();
         var time = new SystemTimeSource();
         Clock = time;
-        var aodpOptions = new AodpOptions();
+        var aodpOptions = new AodpOptions { Server = Account.Server };
         Aodp = new AodpClient(
             AodpClient.CreateHttpClient(aodpOptions),
             Market,
@@ -337,10 +342,27 @@ public static class AppServices
         AlertSettings = settings;
     }
 
-    public static void StartLifecycleWatcher()
+    public static void StartBackgroundServices()
     {
         GameWatcher.StartMonitoring();
         Scanner.StartMonitoring();
+        _snapshotCts ??= new CancellationTokenSource();
+        _snapshotTask ??= Task.Run(() => Snapshots.RunAsync(Catalog, HotSetProvider, _snapshotCts.Token));
+    }
+
+    public static async Task StopBackgroundServicesAsync()
+    {
+        GameWatcher.Dispose();
+        Scanner.StopMonitoring();
+        _snapshotCts?.Cancel();
+        if (_snapshotTask is not null)
+        {
+            try { await _snapshotTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+            catch (Exception) { /* shutdown must not block on a background refresh */ }
+        }
+        _snapshotCts?.Dispose();
+        _snapshotCts = null;
+        _snapshotTask = null;
     }
 
     /// <summary>Checkpoints every SQLite database so shutdown never loses journal data.</summary>
@@ -359,7 +381,7 @@ public static class AppServices
                     : Path.Combine(StoreDirectory, file);
                 SqliteCheckpoint.Flush(path);
             }
-        }, cancellationToken).ConfigureAwait(true);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private static void OnGameStarted()
@@ -393,6 +415,12 @@ public static class AppServices
     }
 
     /// <summary>Adds an inspected row to the watchlist and folds it into the hot set.</summary>
+    public static async Task RefreshWatchlistHotSetAsync(CancellationToken cancellationToken = default)
+    {
+        _watchlistIds = await Watchlist.ListAsync(cancellationToken).ConfigureAwait(true);
+        RefreshHotSet();
+    }
+
     public static async Task AddToWatchlistAsync(string itemId, string city = "", int quality = 1,
         CancellationToken cancellationToken = default)
     {
@@ -402,7 +430,7 @@ public static class AppServices
         RefreshHotSet();
     }
 
-    private static void RefreshHotSet()
+    public static void RefreshHotSet()
     {
         var active = ActiveCharacter;
         var derived = active is null ? [] : ProfileHotSet.Derive(Catalog, active, 250);

@@ -29,7 +29,7 @@ public partial class App : Application
             else
                 window.Show();
 
-            AppServices.StartLifecycleWatcher();
+            AppServices.StartBackgroundServices();
         }
         catch (Exception exception)
         {
@@ -40,12 +40,25 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        // Synchronous checkpoint: the journal must never lose data during shutdown.
-        AppServices.Sessions?.CloseActiveSessionAsync().GetAwaiter().GetResult();
-        AppServices.FlushAsync().GetAwaiter().GetResult();
+        // Run shutdown off the dispatcher: every await uses ConfigureAwait(false), so
+        // the continuation never needs the blocked UI thread. Capture stops first.
+        try
+        {
+            Task.Run(async () =>
+            {
+                await AppServices.StopBackgroundServicesAsync().ConfigureAwait(false);
+                await AppServices.Sessions.CloseActiveSessionAsync().ConfigureAwait(false);
+                await AppServices.FlushAsync().ConfigureAwait(false);
+            }).GetAwaiter().GetResult();
+        }
+        catch (Exception)
+        {
+            // A failed background stop must not prevent the checkpoint attempt below.
+            try { AppServices.FlushAsync().ConfigureAwait(false).GetAwaiter().GetResult(); }
+            catch (Exception) { /* best effort at exit */ }
+        }
+
         _tray?.Dispose();
-        AppServices.GameWatcher?.Dispose();
-        AppServices.Scanner?.StopMonitoring();
         base.OnExit(e);
     }
 }

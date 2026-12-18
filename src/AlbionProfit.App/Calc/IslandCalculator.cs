@@ -59,7 +59,7 @@ public static class IslandCalculator
         var fee = input.PostSell ? FlipCalculator.SetupFeeRate : 0d;
         var netOutput = outputPrice * (1d - tax - fee);
         var inputCost = activity.IsPasture
-            ? activity.FeedCost * (input.FavouriteFeed ? 0.5 : 1)
+            ? seedPrice + activity.FeedCost * (input.FavouriteFeed ? 0.5 : 1)
             : seedPrice * (1d - activity.SeedReturn);
         var pricesKnown = seedKnown && outputKnown && seedPrice > 0 && outputPrice > 0;
         var profitCycle = pricesKnown ? yield * netOutput - inputCost : 0;

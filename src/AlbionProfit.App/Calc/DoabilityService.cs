@@ -43,7 +43,9 @@ public sealed class DoabilityService
         CharacterProfile profile,
         DoabilityFilters? filters = null)
     {
-        filters ??= profile.OnlyAffordable ? DoabilityFilters.All() : new DoabilityFilters();
+        filters ??= profile.OnlyAffordable
+            ? new DoabilityFilters { Master = true, Affordability = true }
+            : new DoabilityFilters();
         if (!filters.Master) return new DoabilityVerdict(true, []);
 
         var reasons = new List<string>();
@@ -57,7 +59,11 @@ public sealed class DoabilityService
 
         var materials = opportunity.RequiredMaterials ?? [];
         var covered = materials.Count > 0 && materials.All(id => profile.MaterialsOnHand.GetValueOrDefault(id) > 0);
-        if (filters.Affordability && opportunity.RequiredSilver > profile.WalletSilver && !covered)
+        var quantities = opportunity.RequiredMaterialQuantities;
+        var materialsCover = quantities is { Count: > 0 }
+            ? quantities.All(entry => profile.MaterialsOnHand.GetValueOrDefault(entry.Key) >= entry.Value)
+            : covered;
+        if (filters.Affordability && opportunity.RequiredSilver > profile.WalletSilver && !materialsCover)
             reasons.Add("Not affordable");
         if (filters.MaterialsVsMoney && materials.Count > 0 && !covered
             && opportunity.RequiredSilver > profile.WalletSilver)

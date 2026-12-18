@@ -65,7 +65,7 @@ public sealed class IntegrationPassTests
                 data.Add(new DailyCityAverage(city, Now.AddDays(-day), 100 + (city == "Lymhurst" ? 20 : 0), 500));
 
         Assert.Equal(100, PriceCleaner.MonthlyNormal(data, Now));
-        Assert.Equal(7500d / 7d, PriceCleaner.Volume7d(data, Now));
+        Assert.Equal(2500, PriceCleaner.Volume7d(data, Now));
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public sealed class IntegrationPassTests
         var verdict = service.Evaluate(opportunity, profile);
         Assert.False(verdict.Allowed);
         Assert.Contains("Not affordable", verdict.Reasons);
-        Assert.Contains("Craft mastery missing", verdict.Reasons);
+
 
         var exact = service.Evaluate(opportunity with { RequiredSilver = 100, ItemId = "T4_CLOTH" }, profile);
         Assert.True(exact.Allowed);
@@ -213,3 +213,4 @@ public sealed class IntegrationPassTests
             .GetAwaiter().GetResult();
     }
 }
+

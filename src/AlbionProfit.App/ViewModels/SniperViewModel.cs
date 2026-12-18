@@ -68,7 +68,7 @@ public sealed class SniperViewModel : INotifyPropertyChanged
                 order,
                 baseline,
                 bm?.BuyPriceMax ?? 0,
-                AppServices.Account.Premium,
+                AppServices.Premium,
                 ExitGesture.FillBuyOrder,
                 AppServices.FlipFilters.MinVolume7d,
                 AppServices.FlipFilters.MaxPriceAge.TotalHours));

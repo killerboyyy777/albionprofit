@@ -25,7 +25,7 @@ public sealed class TokenBucket
 
     public string Name { get; }
 
-    /// <summary>Null when a token is available, otherwise the wait before the next one.</summary>
+    /// <summary>Peek at the wait for a token without consuming one.</summary>
     public TimeSpan? GetDelay()
     {
         lock (_gate)
@@ -37,13 +37,19 @@ public sealed class TokenBucket
         }
     }
 
-    public void Consume()
+    /// <summary>Null when a token was consumed, otherwise the wait before the next one.</summary>
+    public TimeSpan? TryConsume()
     {
         lock (_gate)
         {
             Refill();
-            if (_tokens < 1d) throw new InvalidOperationException($"Bucket {Name} has no token to consume.");
-            _tokens -= 1d;
+            if (_tokens >= 1d)
+            {
+                _tokens -= 1d;
+                return null;
+            }
+            var deficit = 1d - _tokens;
+            return TimeSpan.FromTicks((long)Math.Ceiling(deficit / _tokensPerTick));
         }
     }
 

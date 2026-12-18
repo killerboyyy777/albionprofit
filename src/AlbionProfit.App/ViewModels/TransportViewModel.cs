@@ -94,7 +94,7 @@ public sealed class TransportViewModel : INotifyPropertyChanged
                     AppServices.Market, AppServices.Account.Server, [ItemId], target).ConfigureAwait(true)).GetValueOrDefault(ItemId);
             var route = new TransportRoute(
                 FromCity, target, ItemId, buyPrice, sellPrice, 1, CarryWeight, Budget,
-                AppServices.Account.Premium, target != "Black Market" && PostSellOrder,
+                AppServices.Premium, target != "Black Market" && PostSellOrder,
                 TimeSpan.FromHours(Math.Max(0.01, TripHours)), RiskWeight);
             var result = TransportCalculator.Calculate(route);
             if (result.Quantity > 0) results.Add(result);

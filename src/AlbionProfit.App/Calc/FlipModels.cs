@@ -43,6 +43,9 @@ public sealed record FlipInput
 
     public double Median7d { get; init; }
 
+    /// <summary>Median at the exit city; falls back to the buy-city median when absent.</summary>
+    public double? SellMedian7d { get; init; }
+
     public int Tier { get; init; }
 
     public int Enchantment { get; init; }

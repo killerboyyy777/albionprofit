@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows.Input;
 using AlbionProfit.App.Common;
+using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.Profile;
 
@@ -37,7 +38,8 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
         _identityResolver = identityResolver;
         Account = state.Account;
 
-        foreach (var character in state.Characters) Characters.Add(character);
+        // Share the store's list so runtime-added characters are visible everywhere.
+        Characters = state.Characters;
         SetActiveCharacter(state.Active, persist: false);
 
         SaveCommand = new RelayCommand(SaveAsync);
@@ -50,7 +52,7 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
 
     public AccountSettings Account { get; }
 
-    public ObservableCollection<CharacterProfile> Characters { get; } = [];
+    public IList<CharacterProfile> Characters { get; } = new ObservableCollection<CharacterProfile>();
 
     public ObservableCollection<CategorySetting> Categories { get; } = [];
 
@@ -103,10 +105,13 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
     {
         if (ReferenceEquals(_activeCharacter, character)) return;
         _activeCharacter = character;
-        OnPropertyChanged(nameof(ActiveCharacter));
-        RefreshCategories();
+        UiDispatch.Invoke(() =>
+        {
+            OnPropertyChanged(nameof(ActiveCharacter));
+            RefreshCategories();
+        });
         if (persist && character is not null)
-            _ = SwitchAsync(character.Name);
+            _ = AppServices.Sessions.ManualSwitchAsync(character.Name);
     }
 
     private void RefreshCategories()
@@ -147,6 +152,7 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
 
         await _store.SaveAccountAsync(Account).ConfigureAwait(true);
         await _store.SaveCharacterAsync(_activeCharacter).ConfigureAwait(true);
+        AppServices.RefreshHotSet();
         StatusMessage = $"Saved {_activeCharacter.Name} ({Account.Server}).";
     }
 

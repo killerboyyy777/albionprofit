@@ -60,9 +60,10 @@ public sealed class LootEventHandler
         {
             Character = _sessions.CurrentCharacter,
             SessionId = _sessions.CurrentSessionId,
+            Timestamp = now ?? loot.Timestamp,
             Value = loot.Value > 0 ? loot.Value : await _price(loot.ItemId).ConfigureAwait(false) * loot.Quantity
         };
-        var fingerprint = LootEventParser.Fingerprint(stamped, at);
+        var fingerprint = LootEventParser.Fingerprint(stamped);
         if (!await _store.AddLootAsync(stamped, fingerprint).ConfigureAwait(false)) return null;
 
         await _journal.AddAsync(new JournalEntryInput("loot", stamped.Timestamp, stamped.Character,

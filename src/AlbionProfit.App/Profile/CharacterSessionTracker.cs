@@ -1,5 +1,8 @@
 using AlbionProfit.App.Journal;
 
+using AlbionProfit.App.Capture;
+using AlbionProfit.App.Common;
+
 namespace AlbionProfit.App.Profile;
 
 public sealed class CharacterChangedEventArgs : EventArgs
@@ -41,6 +44,7 @@ public sealed class CharacterSessionTracker : IDisposable
     private string _character = "";
     private string _sessionId = "";
     private bool _captureActive;
+    private readonly SemaphoreSlim _switchGate = new(1, 1);
 
     public CharacterSessionTracker(
         ProfileStore profiles,
@@ -91,7 +95,7 @@ public sealed class CharacterSessionTracker : IDisposable
         var character = _character;
         var session = _sessionId;
         await _journal.CloseSessionAsync(character, session, DateTimeOffset.UtcNow, cancellationToken)
-            .ConfigureAwait(true);
+            .ConfigureAwait(false);
         _sessionId = "";
     }
 
@@ -102,29 +106,61 @@ public sealed class CharacterSessionTracker : IDisposable
     private async Task SwitchAsync(string name, bool detected)
     {
         if (string.IsNullOrWhiteSpace(name)) return;
-        if (string.Equals(name, _character, StringComparison.Ordinal) && _sessionId.Length > 0) return;
+        await _switchGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // Manual pinning is allowed only while no capture is driving identity.
+            if (!detected && _captureActive) return;
+            if (string.Equals(name, _character, StringComparison.Ordinal) && _sessionId.Length > 0) return;
 
-        var now = DateTimeOffset.UtcNow;
-        if (_sessionId.Length > 0)
-            await _journal.CloseSessionAsync(_character, _sessionId, now).ConfigureAwait(true);
+            var state = await _profiles.LoadStateAsync().ConfigureAwait(false);
+            if (!state.Characters.Any(c => string.Equals(c.Name, name, StringComparison.Ordinal))) return;
 
-        _sessionId = $"{name}|{now:O}|{Guid.NewGuid():N}";
-        _character = name;
-        await _journal.StartSessionAsync(name, _sessionId, now).ConfigureAwait(true);
-        await _profiles.SetActiveAsync(name).ConfigureAwait(true);
+            var now = DateTimeOffset.UtcNow;
+            var previousCharacter = _character;
+            var previousSession = _sessionId;
+            var newSession = $"{name}|{now:O}|{Guid.NewGuid():N}";
+            // Swap in-memory identity before any awaited I/O so events cannot stamp the old session.
+            _character = name;
+            _sessionId = newSession;
+            try
+            {
+                if (previousSession.Length > 0)
+                    await _journal.CloseSessionAsync(previousCharacter, previousSession, now).ConfigureAwait(false);
+                await _journal.StartSessionAsync(name, newSession, now).ConfigureAwait(false);
+                await _profiles.SetActiveAsync(name).ConfigureAwait(false);
+            }
+            catch
+            {
+                _character = previousCharacter;
+                _sessionId = previousSession;
+                throw;
+            }
 
-        var selected = _viewModel.Characters.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal));
-        _viewModel.SetActiveSilently(selected);
-
-        _hotSetRefresher();
-        CharacterSwitched?.Invoke(this, new CharacterChangedEventArgs(name));
+            UiDispatch.Invoke(() =>
+            {
+                var selected = _viewModel.Characters.FirstOrDefault(c =>
+                    string.Equals(c.Name, name, StringComparison.Ordinal));
+                _viewModel.SetActiveSilently(selected);
+            });
+            _hotSetRefresher();
+            CharacterSwitched?.Invoke(this, new CharacterChangedEventArgs(name));
+        }
+        finally
+        {
+            _switchGate.Release();
+        }
     }
 
-    private async void Source_CharacterChanged(object? sender, CharacterChangedEventArgs e) =>
-        await DetectedChangeAsync(e.CharacterName).ConfigureAwait(true);
+    private async void Source_CharacterChanged(object? sender, CharacterChangedEventArgs e)
+    {
+        try { await DetectedChangeAsync(e.CharacterName).ConfigureAwait(false); }
+        catch (Exception exception) { CaptureLog.WriteError(typeof(CharacterSessionTracker), exception); }
+    }
 
     public void Dispose()
     {
         if (_source is not null) _source.CharacterChanged -= Source_CharacterChanged;
+        _switchGate.Dispose();
     }
 }

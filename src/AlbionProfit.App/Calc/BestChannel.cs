@@ -13,8 +13,11 @@ public static class BestChannel
             ? citySellPrice * (1d - taxRate - setupFeeRate) - buyCost
             : double.NegativeInfinity;
 
+        if (double.IsNegativeInfinity(bmNet) && double.IsNegativeInfinity(cityNet))
+            return new Channel("None", buyCost, 0, 0);
+
         return bmNet >= cityNet
-            ? new Channel("Black Market", buyCost, bmBuyOrder, double.IsNegativeInfinity(bmNet) ? 0 : bmNet)
-            : new Channel("Best city", buyCost, citySellPrice, double.IsNegativeInfinity(cityNet) ? 0 : cityNet);
+            ? new Channel("Black Market", buyCost, bmBuyOrder, bmNet)
+            : new Channel("Best city", buyCost, citySellPrice, cityNet);
     }
 }

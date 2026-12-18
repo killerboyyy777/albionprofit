@@ -92,7 +92,7 @@ public sealed class CookingViewModel : INotifyPropertyChanged
         DailyBonus = DailyBonus,
         FeePer100Nutrition = Fee,
         SpecLevel = SpecLevel,
-        Premium = AppServices.Account.Premium,
+        Premium = AppServices.Premium,
         Refining = false,
         MaterialPrices = prices
     };

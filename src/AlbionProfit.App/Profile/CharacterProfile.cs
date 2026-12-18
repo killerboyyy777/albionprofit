@@ -61,7 +61,7 @@ public sealed class CharacterProfile
 
 public sealed record ProfileState(
     AccountSettings Account,
-    IReadOnlyList<CharacterProfile> Characters,
+    List<CharacterProfile> Characters,
     CharacterProfile? Active);
 
 /// <summary>Identity resolved by the official gameinfo API.</summary>

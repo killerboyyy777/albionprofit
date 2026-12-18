@@ -106,7 +106,7 @@ public sealed class ItemCatalogTests
         var directory = new DatasetOptions().DataDirectory;
         if (!File.Exists(Path.Combine(directory, DatasetNames.Items))
             || !File.Exists(Path.Combine(directory, DatasetNames.JournalItems)))
-            return; // fresh clone: datasets are downloaded on first use
+            return; // datasets are gitignored and downloaded on first use; skip on a fresh clone
 
         var repository = new DatasetRepository(new HttpClient(new StubHttpHandler("[]")), new DatasetOptions { DataDirectory = directory });
         var catalog = await ItemCatalog.LoadAsync(repository);
@@ -116,3 +116,4 @@ public sealed class ItemCatalogTests
         Assert.True(catalog.ItemValues.Count > 1000);
     }
 }
+

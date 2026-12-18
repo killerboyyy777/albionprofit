@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AlbionProfit.App.Capture;
 using AlbionProfit.App.Profile;
 
 namespace AlbionProfit.App.Services;
@@ -17,6 +18,7 @@ public sealed class GameLifecycleWatcher : IDisposable
     private readonly Func<Task> _onGameStopped;
     private Timer? _timer;
     private bool _wasRunning;
+    private int _checking;
 
     public GameLifecycleWatcher(
         Func<bool> isGameRunning,
@@ -56,27 +58,38 @@ public sealed class GameLifecycleWatcher : IDisposable
 
     public async Task CheckAsync()
     {
-        var running = _isGameRunning();
-        if (running == _wasRunning)
+        if (Interlocked.Exchange(ref _checking, 1) != 0) return;
+        try
         {
+            var running = _isGameRunning();
+            if (running == _wasRunning) { IsGameRunning = running; return; }
+
+            // Commit state before awaiting so a slow stop cannot fire twice.
+            _wasRunning = running;
             IsGameRunning = running;
-            return;
+            var settings = _settings();
+            try
+            {
+                if (running)
+                {
+                    GameStarted?.Invoke(this, EventArgs.Empty);
+                    if (settings.StartWithGame) _onGameStarted();
+                }
+                else
+                {
+                    GameStopped?.Invoke(this, EventArgs.Empty);
+                    if (settings.StartWithGame) await _onGameStopped().ConfigureAwait(false);
+                }
+            }
+            catch (Exception exception)
+            {
+                CaptureLog.WriteError(typeof(GameLifecycleWatcher), exception);
+            }
         }
-
-        IsGameRunning = running;
-        var settings = _settings();
-        if (running)
+        finally
         {
-            GameStarted?.Invoke(this, EventArgs.Empty);
-            if (settings.StartWithGame) _onGameStarted();
+            Volatile.Write(ref _checking, 0);
         }
-        else
-        {
-            GameStopped?.Invoke(this, EventArgs.Empty);
-            if (settings.StartWithGame) await _onGameStopped().ConfigureAwait(false);
-        }
-
-        _wasRunning = running;
     }
 
     public void Dispose() => StopMonitoring();

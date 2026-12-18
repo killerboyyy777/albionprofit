@@ -16,7 +16,8 @@ public sealed record EnchantChainResult(
     IReadOnlyList<EnchantStepResult> Steps,
     double TotalCost,
     double FinalPrice,
-    double TotalProfit);
+    double TotalProfit,
+    bool AllPricesKnown);
 
 /// <summary>Enchant-step profit: base item + runes/souls/relics versus the enchanted item's price.</summary>
 public static class EnchantCalculator
@@ -68,7 +69,8 @@ public static class EnchantCalculator
 
         var final = prices.GetValueOrDefault(previous);
         var tax = premium ? Math.Min(taxRate, 0.04) : taxRate;
-        return new EnchantChainResult(baseId, steps, cost, final, final * (1d - tax) - cost);
+        return new EnchantChainResult(baseId, steps, cost, final,
+            final * (1d - tax) - cost, steps.All(step => step.PricesKnown));
     }
 
     private static int LevelOf(string key)

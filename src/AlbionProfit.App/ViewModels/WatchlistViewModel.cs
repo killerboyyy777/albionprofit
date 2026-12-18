@@ -61,7 +61,7 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
         AppServices.Watchlist.AddRuleAsync(new WatchRule(
             AppServices.ActiveCharacter?.Name ?? "", ItemId.Trim(), Quality, City.Trim(), MaxBuy, MinMargin))
             .GetAwaiter().GetResult();
-        _ = AppServices.AddToWatchlistAsync(ItemId.Trim(), City.Trim(), Quality);
+        AppServices.RefreshWatchlistHotSetAsync().GetAwaiter().GetResult();
         Refresh();
     }
 

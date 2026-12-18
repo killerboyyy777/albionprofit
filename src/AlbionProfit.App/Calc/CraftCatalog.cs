@@ -187,24 +187,44 @@ public sealed class CraftCatalog
             tiers, fame, journalMin, journalByCity, branchIds, enchantRequirements);
     }
 
-    /// <summary>Expands a recipe into raw materials, accumulating quantities across branches.</summary>
-    public IReadOnlyList<MaterialLine> ResolveTree(string itemId)
+    /// <summary>
+    /// Expands gear recipes but keeps refined inputs as purchased leaves: each recipe level
+    /// applies its own RRR to its direct inputs. Refining marks the root's direct inputs refundable.
+    /// </summary>
+    public IReadOnlyList<MaterialLine> ResolveTree(string itemId, bool refining = false)
     {
         var totals = new Dictionary<string, long>(StringComparer.Ordinal);
+        var refundable = new HashSet<string>(StringComparer.Ordinal);
         var stack = new HashSet<string>(StringComparer.Ordinal);
 
-        void Visit(string id, long multiplier)
+        void Visit(string id, long multiplier, bool isRoot = false, bool markInputs = false)
         {
             if (multiplier <= 0 || !stack.Add(id)) return;
-            if (Recipes.TryGetValue(id, out var materials) && materials.Count > 0)
-                foreach (var material in materials) Visit(material.Id, checked(multiplier * material.Count));
-            else
+            var refined = IsRefined(id);
+            if (!isRoot && refined)
+            {
                 totals[id] = totals.GetValueOrDefault(id) + multiplier;
+                refundable.Add(id);
+                stack.Remove(id);
+                return;
+            }
+            if (Recipes.TryGetValue(id, out var materials) && materials.Count > 0)
+                foreach (var material in materials)
+                {
+                    if (markInputs) refundable.Add(material.Id);
+                    Visit(material.Id, checked(multiplier * material.Count), markInputs: markInputs && !refined);
+                }
+            else
+            {
+                totals[id] = totals.GetValueOrDefault(id) + multiplier;
+                if (markInputs) refundable.Add(id);
+            }
             stack.Remove(id);
         }
 
-        Visit(itemId, 1);
-        return totals.Select(entry => new MaterialLine(entry.Key, entry.Value, IsRefined(entry.Key))).ToArray();
+        Visit(itemId, 1, isRoot: true, markInputs: refining);
+        return totals.Select(entry => new MaterialLine(entry.Key, entry.Value,
+            refundable.Contains(entry.Key) || IsRefined(entry.Key))).ToArray();
     }
 
     private static long ReadLong(JsonElement element) => element.ValueKind switch

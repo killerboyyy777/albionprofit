@@ -26,6 +26,7 @@ public sealed class CraftViewModel : INotifyPropertyChanged
 
     public CraftViewModel(bool refining)
     {
+        _dailyBonus = AlbionProfit.App.Calc.DailyBonus.Auto(DateTimeOffset.UtcNow);
         IsRefining = refining;
         Title = refining ? "Refining" : "Crafting";
         foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
@@ -147,8 +148,8 @@ public sealed class CraftViewModel : INotifyPropertyChanged
                 HideoutBonus = HideoutBonus,
                 FeePer100Nutrition = FeePer100Nutrition,
                 SpecLevel = spec,
-                Premium = AppServices.Account.Premium,
-                TaxRate = AppServices.Account.Premium ? Math.Min(AppServices.Account.DefaultTaxRate, 0.04)
+                Premium = AppServices.Premium,
+                TaxRate = AppServices.Premium ? Math.Min(AppServices.Account.DefaultTaxRate, 0.04)
                     : AppServices.Account.DefaultTaxRate,
                 Refining = IsRefining,
                 MaterialPrices = prices,
@@ -215,7 +216,7 @@ public sealed class CraftViewModel : INotifyPropertyChanged
             {
                 ItemId = ItemId, Specialty = Specialty, Focus = Focus, DailyBonus = DailyBonus,
                 HideoutBonus = HideoutBonus, FeePer100Nutrition = FeePer100Nutrition,
-                SpecLevel = SpecLevel, Premium = AppServices.Account.Premium, Refining = IsRefining,
+                SpecLevel = SpecLevel, Premium = AppServices.Premium, Refining = IsRefining,
                 MaterialPrices = prices
             };
             var cost = CraftingCalculator.Calculate(input, AppServices.CraftCatalog).TotalSilverCost;

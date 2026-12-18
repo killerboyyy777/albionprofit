@@ -9,19 +9,45 @@ using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.ViewModels;
 
-public sealed class JournalDraft
+public sealed class JournalDraft : INotifyPropertyChanged
 {
-    public string Kind { get; set; } = "manual";
+    private string _kind = "manual";
+    private string _itemId = "";
+    private double _quantity = 1;
+    private double _realized;
+    private double _projected;
+    private string _notes = "";
 
-    public string ItemId { get; set; } = "";
+    public event PropertyChangedEventHandler? PropertyChanged;
 
-    public double Quantity { get; set; } = 1;
+    public string Kind { get => _kind; set => Set(ref _kind, value); }
 
-    public double Realized { get; set; }
+    public string ItemId { get => _itemId; set => Set(ref _itemId, value); }
 
-    public double Projected { get; set; }
+    public double Quantity { get => _quantity; set => Set(ref _quantity, value); }
 
-    public string Notes { get; set; } = "";
+    public double Realized { get => _realized; set => Set(ref _realized, value); }
+
+    public double Projected { get => _projected; set => Set(ref _projected, value); }
+
+    public string Notes { get => _notes; set => Set(ref _notes, value); }
+
+    public void CopyFrom(JournalDetail entry)
+    {
+        Kind = entry.Kind;
+        ItemId = entry.ItemId;
+        Quantity = entry.Quantity;
+        Realized = entry.RealizedSilver;
+        Projected = entry.ProjectedSilver;
+        Notes = entry.Notes;
+    }
+
+    private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
 }
 
 public sealed class JournalViewModel : INotifyPropertyChanged
@@ -97,12 +123,7 @@ public sealed class JournalViewModel : INotifyPropertyChanged
         {
             if (!SetProperty(ref _selectedRow, value)) return;
             if (value is null) return;
-            Draft.Kind = value.Kind;
-            Draft.ItemId = value.ItemId;
-            Draft.Quantity = value.Quantity;
-            Draft.Realized = value.RealizedSilver;
-            Draft.Projected = value.ProjectedSilver;
-            Draft.Notes = value.Notes;
+            Draft.CopyFrom(value);
         }
     }
 

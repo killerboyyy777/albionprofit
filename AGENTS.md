@@ -1,6 +1,6 @@
 # Agent guide
 
-AlbionProfit is a local Windows market tool for Albion Online (Europe). See README.md for the goal, layout and build commands. Work in this repo as a .NET 8 / C# core plus a web UI.
+AlbionProfit is a local Windows market tool for Albion Online (Europe). See README.md for the goal, layout and build commands. The app is a native .NET 8 / C# WPF application; there is no web UI.
 
 ## Product rules
 
@@ -76,6 +76,10 @@ Account settings are shared; character settings are per name. `CharacterSessionT
 ## Journal invariant
 
 All journal writes go through `JournalService`, which stamps kind, character, session, UTC timestamp and both realized and projected silver. Period totals for session/month/year/all-time are maintained per character in `journal_period_totals` and rebuilt on edit/delete; combined totals sum across characters. Manual edits use a group id so both legs of a logical entry can be changed or removed together. CSV export/import must round-trip the filtered set. A new module records entries through `JournalStore`, never by writing SQLite directly. Any change to this schema must preserve the ability to aggregate by period without a migration.
+
+## Known audit gaps (pending)
+
+Open items from the five audit batches: Protocol18 length/overflow validation (capture); EventBus awaited/serialized handler queue and configured packet opcodes/producers; real Npcap/raw-socket backends; fragment overlap coverage; Protocol18Stream and compressed-int validation; capture status locking and provider disposal; QualityValue wiring; island planting city and fractional labourer books; opportunity real data-age stamping; UI selection debouncing, scanner timer overlap, lazy shell loading, culture/format consistency, chrome automation names and countdown-window lifecycle; server-change rebinding; journal per-basis rebuild and CSV timestamp/dedupe; profile/lifecycle registry hardening. Each is a localized follow-up; see the commit history for the fixes already landed.
 
 ## Verification
 

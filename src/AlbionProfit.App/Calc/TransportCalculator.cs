@@ -45,7 +45,7 @@ public static class TransportCalculator
             reason = "Missing price";
         else if (route.WeightPerUnit <= 0)
             reason = "Unknown weight";
-        else if (route.BuyPrice * (1d + feeRate) >= route.SellPrice * (1d - taxRate - feeRate))
+        else if (route.BuyPrice >= route.SellPrice * (1d - taxRate - feeRate))
             reason = "No net margin";
         else
         {
@@ -59,7 +59,7 @@ public static class TransportCalculator
         var fee = quantity * route.SellPrice * feeRate;
         var net = gross - tax - fee;
         var hours = Math.Max(route.TripTime.TotalHours, 1d / 3600d);
-        var budgetOk = route.Budget <= 0 || quantity * route.BuyPrice <= route.Budget;
+        var budgetOk = quantity > 0 && (route.Budget <= 0 || quantity * route.BuyPrice <= route.Budget);
 
         return new TransportResult(route.From, route.To, route.ItemId, quantity, gross, tax, fee, net,
             net / hours, Math.Max(0, route.RiskWeight), net - route.TeleportFee, budgetOk, reason);

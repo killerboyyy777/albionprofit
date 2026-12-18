@@ -74,6 +74,12 @@ public sealed class JournalStore : IAsyncDisposable
         create.ExecuteNonQuery();
 
         MigrateSchema();
+        using (var legacyGroups = _connection.CreateCommand())
+        {
+            legacyGroups.CommandText =
+                "UPDATE journal_entries SET group_id = lower(hex(randomblob(16))) WHERE group_id = ''";
+            legacyGroups.ExecuteNonQuery();
+        }
         RebuildBuckets();
     }
 
@@ -102,10 +108,12 @@ public sealed class JournalStore : IAsyncDisposable
             insert.CommandText = """
                 INSERT INTO journal_entries
                     (ts_ms, ts_iso, session_id, character_name, year, month, module, item_id,
-                     basis, quantity, revenue, cost, profit, note)
+                     basis, quantity, revenue, cost, profit, note, group_id, kind,
+                     realized_silver, projected_silver)
                 VALUES
                     ($ts, $iso, $session, $character, $year, $month, $module, $item,
-                     $basis, $qty, $revenue, $cost, $profit, $note);
+                     $basis, $qty, $revenue, $cost, $profit, $note, $group, $module,
+                     $realized, $projected);
                 """;
             insert.Parameters.AddWithValue("$ts", timestampMs);
             insert.Parameters.AddWithValue("$iso", iso);
@@ -121,6 +129,9 @@ public sealed class JournalStore : IAsyncDisposable
             insert.Parameters.AddWithValue("$cost", entry.Cost);
             insert.Parameters.AddWithValue("$profit", entry.Profit);
             insert.Parameters.AddWithValue("$note", entry.Note ?? "");
+            insert.Parameters.AddWithValue("$group", Guid.NewGuid().ToString("N"));
+            insert.Parameters.AddWithValue("$realized", basis == nameof(ProfitBasis.Realized) ? entry.Profit : 0);
+            insert.Parameters.AddWithValue("$projected", basis == nameof(ProfitBasis.Projected) ? entry.Profit : 0);
             await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
             await using var idCommand = _connection.CreateCommand();
@@ -381,9 +392,12 @@ public sealed class JournalStore : IAsyncDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var command = _connection.CreateCommand();
+            using var transaction = _connection.BeginTransaction();
+            await using var command = _connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = RebuildSql;
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            transaction.Commit();
         }
         finally
         {
@@ -393,9 +407,12 @@ public sealed class JournalStore : IAsyncDisposable
 
     private void RebuildBuckets()
     {
+        using var transaction = _connection.BeginTransaction();
         using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = RebuildSql;
         command.ExecuteNonQuery();
+        transaction.Commit();
     }
 
     private async Task ExecuteAsync(string sql, Action<SqliteCommand> configure, CancellationToken cancellationToken)
@@ -602,6 +619,8 @@ public sealed class JournalStore : IAsyncDisposable
 
     public async Task<int> DeleteGroupAsync(string groupId, CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(groupId))
+            throw new ArgumentException("A group id is required; legacy rows must be migrated first.", nameof(groupId));
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {

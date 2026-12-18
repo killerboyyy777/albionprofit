@@ -17,6 +17,12 @@ public sealed class WatchlistStore : IAsyncDisposable
             Pooling = false
         }.ToString());
         _connection.Open();
+        if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
+        {
+            using var pragma = _connection.CreateCommand();
+            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
+            pragma.ExecuteNonQuery();
+        }
 
         using var create = _connection.CreateCommand();
         create.CommandText = """
@@ -98,7 +104,9 @@ public sealed class WatchlistStore : IAsyncDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            using var transaction = _connection.BeginTransaction();
             await using var command = _connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = """
                 INSERT INTO watch_rules(character, item_id, quality, city, max_buy, min_margin)
                 VALUES ($character, $item, $quality, $city, $max, $margin)
@@ -108,6 +116,7 @@ public sealed class WatchlistStore : IAsyncDisposable
             AddRuleParameters(command, rule);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             await using var legacy = _connection.CreateCommand();
+            legacy.Transaction = transaction;
             legacy.CommandText = """
                 INSERT INTO watchlist(item_id, added_utc) VALUES ($item, $added)
                 ON CONFLICT(item_id) DO NOTHING;
@@ -116,6 +125,7 @@ public sealed class WatchlistStore : IAsyncDisposable
             legacy.Parameters.AddWithValue("$added",
                 DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             await legacy.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            transaction.Commit();
         }
         finally
         {

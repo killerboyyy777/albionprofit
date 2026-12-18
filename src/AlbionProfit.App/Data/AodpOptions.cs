@@ -3,9 +3,26 @@ namespace AlbionProfit.App.Data;
 /// <summary>Access configuration. Europe is the default; change BaseUrl for another server.</summary>
 public sealed class AodpOptions
 {
-    public string Server { get; set; } = "europe";
+    private string _server = "europe";
+    private string? _baseUrl;
 
-    public string BaseUrl { get; set; } = "https://europe.albion-online-data.com";
+    /// <summary>Setting the server updates BaseUrl unless an explicit override was supplied.</summary>
+    public string Server
+    {
+        get => _server;
+        set
+        {
+            _server = string.IsNullOrWhiteSpace(value) ? "europe" : value.Trim();
+            _baseUrl = null;
+        }
+    }
+
+    /// <summary>Derived from Server; an explicit value is kept only until Server changes.</summary>
+    public string BaseUrl
+    {
+        get => _baseUrl ??= $"https://{_server}.albion-online-data.com";
+        set => _baseUrl = value;
+    }
 
     public IReadOnlyList<string> Locations { get; set; } = DefaultLocations;
 

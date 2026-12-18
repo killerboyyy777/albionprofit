@@ -225,6 +225,9 @@ public abstract class PhotonParser : IPhotonReceiver
         ReadOnlySpan<byte> operationPayload = source.Slice(offset, operationLength);
         offset += operationLength;
 
+        // Untrusted packet bytes: a malformed command must be dropped, never thrown out of ReceivePacket.
+        try
+        {
         switch ((MessageType) messageType)
         {
             case MessageType.OperationRequest:
@@ -248,6 +251,11 @@ public abstract class PhotonParser : IPhotonReceiver
                     OnEvent(eventData.Code, eventData.Parameters);
                     break;
                 }
+        }
+        }
+        catch (Exception exception)
+        {
+            CaptureLog.WriteError(typeof(PhotonParser), exception);
         }
     }
 
