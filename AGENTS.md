@@ -25,6 +25,10 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 
 `CaptureReceiver` is the only producer of character and market-order domain events; handlers go through `EventBus`. Character detection auto-switches the active session; manual selection still works when no capture is running. Market orders feed `ObserveLiveOrderAsync` with the character active at the time. Capture backends are injected through `ICaptureBackend` — the Npcap/raw-socket implementations still need the SA packet libraries and in-game verification. Every ported file keeps its GPL-3.0 origin header.
 
+## Lifecycle invariants
+
+All lifecycle settings default off and persist per install. `GameLifecycleWatcher` uses the injected process probe and only acts when "start with game" is on. The exit path must stop capture, close the active journal session and checkpoint SQLite before any shutdown; the countdown is cancellable. Login startup uses only the HKCU Run key with `--minimized`, never admin or a desktop notification.
+
 ## Optimizer invariants
 
 Modules emit `Opportunity`, never their own result types, to the collector. `OptimizerService` alone normalizes and scores; risk and effort reduce a score, confidence and data age discount it, and the active profile's tier/enchant caps filter items before scoring. Weights live per account and character in `OptimizerStore`; presets are named snapshots of those weights.

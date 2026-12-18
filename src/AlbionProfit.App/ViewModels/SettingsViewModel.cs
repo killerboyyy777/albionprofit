@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using AlbionProfit.App.Capture;
 using AlbionProfit.App.Common;
+using AlbionProfit.App.Profile;
 using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.ViewModels;
@@ -38,6 +39,48 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
     public ICommand StopCommand { get; }
 
+    public bool StartWithGame
+    {
+        get => AppServices.Lifecycle.StartWithGame;
+        set
+        {
+            AppServices.Lifecycle.StartWithGame = value;
+            if (!value) AppServices.Lifecycle.CloseWithGame = false;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CloseWithGame));
+            OnPropertyChanged(nameof(IsCloseEnabled));
+            _ = SaveLifecycleAsync();
+        }
+    }
+
+    public bool CloseWithGame
+    {
+        get => AppServices.Lifecycle.CloseWithGame;
+        set
+        {
+            if (!StartWithGame) return;
+            AppServices.Lifecycle.CloseWithGame = value;
+            OnPropertyChanged();
+            _ = SaveLifecycleAsync();
+        }
+    }
+
+    public bool StartAtLogin
+    {
+        get => AppServices.Lifecycle.StartAtLogin;
+        set
+        {
+            AppServices.Lifecycle.StartAtLogin = value;
+            OnPropertyChanged();
+            _ = SaveLifecycleAsync();
+        }
+    }
+
+    public bool IsCloseEnabled => StartWithGame;
+
+    private static async Task SaveLifecycleAsync() =>
+        await AppServices.SaveLifecycleSettingsAsync(AppServices.Lifecycle).ConfigureAwait(true);
+
     private void Start()
     {
         AppServices.Capture.SelectedProvider = Provider;
@@ -51,10 +94,13 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         Status = "Capture stopped.";
     }
 
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+
     private void SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {
         if (EqualityComparer<T>.Default.Equals(field, value)) return;
         field = value;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        OnPropertyChanged(name);
     }
 }

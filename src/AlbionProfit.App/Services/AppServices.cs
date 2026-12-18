@@ -1,10 +1,12 @@
 using System.Net.Http;
+using System.Windows;
 using AlbionProfit.App.Calc;
 using AlbionProfit.App.Capture;
 using AlbionProfit.App.Data;
 using AlbionProfit.App.Journal;
 using AlbionProfit.App.Profile;
 using AlbionProfit.App.ViewModels;
+using AlbionProfit.App.Views;
 
 namespace AlbionProfit.App.Services;
 
@@ -75,6 +77,16 @@ public static class AppServices
     public static OptimizerViewModel OptimizerViewModel { get; private set; } = null!;
 
     public static DashboardViewModel DashboardViewModel { get; private set; } = null!;
+
+    public static LifecycleSettingsStore LifecycleStore { get; private set; } = null!;
+
+    public static LifecycleSettings Lifecycle { get; private set; } = new();
+
+    public static ILoginStartup LoginStartup { get; private set; } = null!;
+
+    public static GameLifecycleWatcher GameWatcher { get; private set; } = null!;
+
+    public static string LastLifecycleMessage { get; private set; } = "";
 
     /// <summary>Profile tier/enchant caps applied to every optimizer opportunity.</summary>
     public static Func<string, bool> ItemAllowed => id =>
@@ -175,6 +187,78 @@ public static class AppServices
         OptimizerViewModel = new OptimizerViewModel();
         DashboardViewModel = new DashboardViewModel();
         await OptimizerViewModel.RefreshPresetsAsync().ConfigureAwait(true);
+
+        LifecycleStore = new LifecycleSettingsStore(Path.Combine(StoreDirectory, "lifecycle.db"));
+        Lifecycle = await LifecycleStore.LoadAsync(cancellationToken).ConfigureAwait(true);
+        LoginStartup = new RegistryLoginStartup();
+        GameWatcher = new GameLifecycleWatcher(
+            GameLifecycleWatcher.DetectGameProcess, () => Lifecycle, OnGameStarted, OnGameStoppedAsync);
+        ApplyLoginStartup();
+    }
+
+    /// <summary>Persists opt-in lifecycle settings and applies the HKCU login entry.</summary>
+    public static async Task SaveLifecycleSettingsAsync(LifecycleSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        await LifecycleStore.SaveAsync(settings, cancellationToken).ConfigureAwait(true);
+        Lifecycle = settings;
+        ApplyLoginStartup();
+    }
+
+    private static void ApplyLoginStartup()
+    {
+        if (Lifecycle.StartAtLogin) LoginStartup.Enable("--minimized");
+        else LoginStartup.Disable();
+    }
+
+    public static void StartLifecycleWatcher() => GameWatcher.StartMonitoring();
+
+    /// <summary>Checkpoints every SQLite database so shutdown never loses journal data.</summary>
+    public static async Task FlushAsync(CancellationToken cancellationToken = default)
+    {
+        await Task.Run(() =>
+        {
+            foreach (var file in new[]
+                     {
+                         "market.db", "journal.db", "profile.db", "watchlist.db", "optimizer.db", "lifecycle.db"
+                     })
+            {
+                var path = file.EndsWith("market.db", StringComparison.Ordinal)
+                    ? Path.Combine(CacheDirectory, file)
+                    : Path.Combine(StoreDirectory, file);
+                SqliteCheckpoint.Flush(path);
+            }
+        }, cancellationToken).ConfigureAwait(true);
+    }
+
+    private static void OnGameStarted()
+    {
+        if (!Capture.IsRunning)
+        {
+            var result = Capture.Start();
+            LastLifecycleMessage = result.Message;
+        }
+        Application.Current?.Dispatcher.Invoke(() =>
+        {
+            if (Application.Current.MainWindow is { } window)
+            {
+                window.Show();
+                if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+                window.Activate();
+            }
+        });
+    }
+
+    private static async Task OnGameStoppedAsync()
+    {
+        Capture.Stop();
+        await Sessions.CloseActiveSessionAsync().ConfigureAwait(true);
+        await FlushAsync().ConfigureAwait(true);
+        LastLifecycleMessage = "Albion closed; capture stopped and journal flushed.";
+        if (!Lifecycle.CloseWithGame) return;
+
+        Application.Current?.Dispatcher.Invoke(() =>
+            CountdownWindow.Show(5, () => Application.Current?.Shutdown()));
     }
 
     /// <summary>Adds an inspected row to the watchlist and folds it into the hot set.</summary>

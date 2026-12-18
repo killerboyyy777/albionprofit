@@ -1,0 +1,83 @@
+using System.Diagnostics;
+using AlbionProfit.App.Profile;
+
+namespace AlbionProfit.App.Services;
+
+/// <summary>
+/// Polls for the Albion process (SA confirms the name is "Albion-Online").
+/// The process probe is injected so the whole lifecycle is testable headless.
+/// </summary>
+public sealed class GameLifecycleWatcher : IDisposable
+{
+    public const string ProcessName = "Albion-Online";
+
+    private readonly Func<bool> _isGameRunning;
+    private readonly Func<LifecycleSettings> _settings;
+    private readonly Action _onGameStarted;
+    private readonly Func<Task> _onGameStopped;
+    private Timer? _timer;
+    private bool _wasRunning;
+
+    public GameLifecycleWatcher(
+        Func<bool> isGameRunning,
+        Func<LifecycleSettings> settings,
+        Action onGameStarted,
+        Func<Task> onGameStopped)
+    {
+        _isGameRunning = isGameRunning ?? throw new ArgumentNullException(nameof(isGameRunning));
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _onGameStarted = onGameStarted ?? throw new ArgumentNullException(nameof(onGameStarted));
+        _onGameStopped = onGameStopped ?? throw new ArgumentNullException(nameof(onGameStopped));
+    }
+
+    public event EventHandler? GameStarted;
+
+    public event EventHandler? GameStopped;
+
+    public bool IsGameRunning { get; private set; }
+
+    public static bool DetectGameProcess() => Process.GetProcessesByName(ProcessName).Length > 0;
+
+    public void StartMonitoring(TimeSpan? interval = null)
+    {
+        _ = CheckAsync();
+        _timer?.Dispose();
+        _timer = new Timer(_ => _ = CheckAsync(), null, interval ?? TimeSpan.FromSeconds(2),
+            interval ?? TimeSpan.FromSeconds(2));
+    }
+
+    public void StopMonitoring()
+    {
+        _timer?.Dispose();
+        _timer = null;
+    }
+
+    public void Check() => _ = CheckAsync();
+
+    public async Task CheckAsync()
+    {
+        var running = _isGameRunning();
+        if (running == _wasRunning)
+        {
+            IsGameRunning = running;
+            return;
+        }
+
+        IsGameRunning = running;
+        var settings = _settings();
+        if (running)
+        {
+            GameStarted?.Invoke(this, EventArgs.Empty);
+            if (settings.StartWithGame) _onGameStarted();
+        }
+        else
+        {
+            GameStopped?.Invoke(this, EventArgs.Empty);
+            if (settings.StartWithGame) await _onGameStopped().ConfigureAwait(false);
+        }
+
+        _wasRunning = running;
+    }
+
+    public void Dispose() => StopMonitoring();
+}

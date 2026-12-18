@@ -16,6 +16,17 @@
                     Command="{Binding StopCommand}" />
         </StackPanel>
 
+        <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                   Text="Game lifecycle (all off by default)" />
+        <CheckBox Content="Start AlbionProfit with Albion" IsChecked="{Binding StartWithGame}"
+                  Foreground="{StaticResource SolidColorBrush.Text.1}" />
+        <CheckBox Margin="0,6,0,0" Content="Close AlbionProfit when Albion closes"
+                  IsChecked="{Binding CloseWithGame}" IsEnabled="{Binding IsCloseEnabled}"
+                  Foreground="{StaticResource SolidColorBrush.Text.1}" />
+        <CheckBox Margin="0,6,0,0" Content="Start at Windows login (minimized)"
+                  IsChecked="{Binding StartAtLogin}"
+                  Foreground="{StaticResource SolidColorBrush.Text.1}" />
+
         <TextBlock Margin="0,16,0,0" Foreground="{StaticResource SolidColorBrush.Accent.Green.3}"
                    Text="{Binding Status}" TextWrapping="Wrap" />
     </StackPanel>

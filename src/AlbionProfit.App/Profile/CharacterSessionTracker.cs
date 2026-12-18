@@ -84,6 +84,17 @@ public sealed class CharacterSessionTracker : IDisposable
 
     public void DetectedChange(string name) => _ = DetectedChangeAsync(name);
 
+    /// <summary>Closes the current session for a graceful shutdown; no further entries are stamped.</summary>
+    public async Task CloseActiveSessionAsync(CancellationToken cancellationToken = default)
+    {
+        if (_sessionId.Length == 0) return;
+        var character = _character;
+        var session = _sessionId;
+        await _journal.CloseSessionAsync(character, session, DateTimeOffset.UtcNow, cancellationToken)
+            .ConfigureAwait(true);
+        _sessionId = "";
+    }
+
     /// <summary>Stamps any trade, loot or storage event with the active character and session.</summary>
     public EventStamp Stamp(string eventKind) =>
         new(_character, _sessionId, eventKind, DateTimeOffset.UtcNow);
