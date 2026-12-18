@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -9,15 +10,20 @@ public sealed partial class CountdownWindow : Window
     private readonly int _seconds;
     private readonly Action _onComplete;
     private readonly DispatcherTimer _timer;
+    private readonly DateTime _started = DateTime.UtcNow;
+    private bool _completed;
 
     public CountdownWindow(int seconds, Action onComplete)
     {
         InitializeComponent();
         _seconds = Math.Max(1, seconds);
-        _onComplete = onComplete;
+        _onComplete = onComplete ?? throw new ArgumentNullException(nameof(onComplete));
         UpdateMessage(_seconds);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += Timer_Tick;
+        Closed += CountdownWindow_Closed;
+        Owner = Application.Current?.MainWindow;
+        Topmost = true;
         _timer.Start();
     }
 
@@ -34,14 +40,34 @@ public sealed partial class CountdownWindow : Window
         if (remaining <= 0)
         {
             _timer.Stop();
-            _onComplete();
+            Complete();
             Close();
             return;
         }
         UpdateMessage(remaining);
     }
 
-    private readonly DateTime _started = DateTime.UtcNow;
+    private void Complete()
+    {
+        if (_completed) return;
+        _completed = true;
+        try
+        {
+            _onComplete();
+        }
+        catch (Exception exception)
+        {
+            // A failed shutdown callback must never fault the dispatcher or strand the window.
+            Debug.WriteLine($"Close-with-game callback failed: {exception}");
+        }
+    }
+
+    private void CountdownWindow_Closed(object? sender, EventArgs e)
+    {
+        _timer.Stop();
+        _timer.Tick -= Timer_Tick;
+        Closed -= CountdownWindow_Closed;
+    }
 
     private void UpdateMessage(int remaining) =>
         Message.Text = $"Albion Online closed. Closing AlbionProfit in {remaining} s.";

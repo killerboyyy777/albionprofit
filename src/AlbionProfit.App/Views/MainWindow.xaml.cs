@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Threading;
 using AlbionProfit.App.Common;
 using AlbionProfit.App.Services;
 using AlbionProfit.App.ViewModels;
@@ -33,8 +34,19 @@ public partial class MainWindow : Window
             LocationStatusText = "Location unknown"
         };
 
-        AddModules(viewModel);
         DataContext = viewModel;
+        // Render the shell first; build the module views at background priority so a
+        // slow view cannot keep the window off screen.
+        Loaded += MainWindow_Loaded;
+    }
+
+    private void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        Loaded -= MainWindow_Loaded;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (DataContext is MainWindowViewModel viewModel) AddModules(viewModel);
+        }), DispatcherPriority.Background);
     }
 
     private static void AddModules(MainWindowViewModel viewModel)

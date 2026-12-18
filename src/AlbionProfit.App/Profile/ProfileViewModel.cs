@@ -52,6 +52,20 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
 
     public AccountSettings Account { get; }
 
+    /// <summary>Server with a side effect: the AODP, snapshot and alert services follow it.</summary>
+    public string Server
+    {
+        get => Account.Server;
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value) || string.Equals(Account.Server, value.Trim(), StringComparison.Ordinal))
+                return;
+            Account.Server = value.Trim();
+            OnPropertyChanged(nameof(Server));
+            _ = AppServices.RebindServerAsync(Account.Server);
+        }
+    }
+
     public IList<CharacterProfile> Characters { get; } = new ObservableCollection<CharacterProfile>();
 
     public ObservableCollection<CategorySetting> Categories { get; } = [];
@@ -152,6 +166,7 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
 
         await _store.SaveAccountAsync(Account).ConfigureAwait(true);
         await _store.SaveCharacterAsync(_activeCharacter).ConfigureAwait(true);
+        await AppServices.RebindServerAsync(Account.Server).ConfigureAwait(true);
         AppServices.RefreshHotSet();
         StatusMessage = $"Saved {_activeCharacter.Name} ({Account.Server}).";
     }

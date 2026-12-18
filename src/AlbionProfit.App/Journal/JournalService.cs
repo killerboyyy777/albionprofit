@@ -92,57 +92,105 @@ public sealed class JournalService
     public async Task<int> ImportCsvAsync(string path, CancellationToken cancellationToken = default)
     {
         if (!File.Exists(path)) return 0;
-        var lines = await File.ReadAllLinesAsync(path, cancellationToken).ConfigureAwait(false);
+        var text = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
         var imported = 0;
-        foreach (var line in lines.Skip(1).Where(line => line.Length > 0))
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var fields in ParseCsv(text).Skip(1))
         {
-            var fields = Split(line);
-            if (fields.Count < 10) continue;
-            if (!DateTimeOffset.TryParse(fields[1], CultureInfo.InvariantCulture,
-                    DateTimeStyles.AdjustToUniversal, out var timestamp)) continue;
+            if (fields.Count < 10 || fields.All(field => field.Length == 0)) continue;
+            var timestamp = ParseTimestamp(fields[1]);
+            if (timestamp is null) continue;
+
+            // A stable group id lets a re-import of the same row be recognised.
+            var groupId = string.IsNullOrWhiteSpace(fields[0])
+                ? StableGroupId(fields).ToString("N")
+                : fields[0].Trim();
+            if (!seen.Add(groupId) || await _store.HasGroupAsync(groupId, cancellationToken).ConfigureAwait(false))
+                continue;
+
             await AddAsync(new JournalEntryInput(
-                fields[4], timestamp, fields[2], fields[3], fields[5],
-                Parse(fields[6]), Parse(fields[7]), Parse(fields[8]), fields[9],
-                string.IsNullOrWhiteSpace(fields[0]) ? Guid.NewGuid().ToString("N") : fields[0]), cancellationToken)
+                fields[4], timestamp.Value, fields[2], fields[3], fields[5],
+                Parse(fields[6]), Parse(fields[7]), Parse(fields[8]), fields[9], groupId), cancellationToken)
                 .ConfigureAwait(false);
             imported++;
         }
         return imported;
     }
 
+    private static DateTimeOffset? ParseTimestamp(string value)
+    {
+        if (DateTimeOffset.TryParseExact(value, "yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var exact))
+            return exact;
+        if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
+            return parsed;
+        return null;
+    }
+
+    private static Guid StableGroupId(IReadOnlyList<string> fields)
+    {
+        var payload = string.Join("\u001f", fields.Skip(1));
+        var hash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(payload));
+        return new Guid(hash.AsSpan(0, 16).ToArray());
+    }
+
     private static double Parse(string value) =>
         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result) ? result : 0;
 
     private static string Escape(string value) =>
-        value.Contains(',') || value.Contains('"') || value.Contains('\n')
+        value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r')
             ? "\"" + value.Replace("\"", "\"\"") + "\""
             : value;
 
-    private static List<string> Split(string line)
+    /// <summary>RFC 4180 reader: commas, doubled quotes and newlines inside quoted fields.</summary>
+    private static List<List<string>> ParseCsv(string text)
     {
-        var result = new List<string>();
+        var rows = new List<List<string>>();
+        var fields = new List<string>();
         var current = new StringBuilder();
         var quoted = false;
-        for (var index = 0; index < line.Length; index++)
+
+        for (var index = 0; index < text.Length; index++)
         {
-            var character = line[index];
-            if (character == '"')
+            var character = text[index];
+            if (quoted)
             {
-                if (quoted && index + 1 < line.Length && line[index + 1] == '"')
+                if (character == '"')
                 {
-                    current.Append('"');
-                    index++;
+                    if (index + 1 < text.Length && text[index + 1] == '"')
+                    {
+                        current.Append('"');
+                        index++;
+                    }
+                    else quoted = false;
                 }
-                else quoted = !quoted;
+                else current.Append(character); // embedded newline is part of the field
+                continue;
             }
-            else if (character == ',' && !quoted)
+
+            if (character == '"' && current.Length == 0) quoted = true;
+            else if (character == ',')
             {
-                result.Add(current.ToString());
+                fields.Add(current.ToString());
                 current.Clear();
+            }
+            else if (character is '\r' or '\n')
+            {
+                if (character == '\r' && index + 1 < text.Length && text[index + 1] == '\n') index++;
+                fields.Add(current.ToString());
+                current.Clear();
+                rows.Add(fields);
+                fields = [];
             }
             else current.Append(character);
         }
-        result.Add(current.ToString());
-        return result;
+
+        if (current.Length > 0 || fields.Count > 0)
+        {
+            fields.Add(current.ToString());
+            rows.Add(fields);
+        }
+        return rows;
     }
 }

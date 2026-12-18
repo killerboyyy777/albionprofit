@@ -2,6 +2,7 @@ using System.Net.Http;
 using System.Windows;
 using AlbionProfit.App.Calc;
 using AlbionProfit.App.Capture;
+using AlbionProfit.App.Common;
 using AlbionProfit.App.Data;
 using AlbionProfit.App.Journal;
 using AlbionProfit.App.Profile;
@@ -25,6 +26,8 @@ public static class AppServices
     public static MarketStore Market { get; private set; } = null!;
 
     public static AodpClient Aodp { get; private set; } = null!;
+
+    public static AodpOptions? AodpOptions { get; private set; }
 
     public static SnapshotService Snapshots { get; private set; } = null!;
 
@@ -168,6 +171,26 @@ public static class AppServices
     /// <summary>Per-character premium wins; the account flag is the fallback.</summary>
     public static bool Premium => ActiveCharacter?.Premium ?? Account.Premium;
 
+    /// <summary>
+    /// Rebinds everything that captured the server at construction time. AODP options,
+    /// snapshot queries and per-server alert settings all follow the account server.
+    /// </summary>
+    public static async Task RebindServerAsync(string? server, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(server)) return;
+        var target = server.Trim();
+        var changed = !string.Equals(Account.Server, target, StringComparison.Ordinal)
+                      || (Snapshots is not null && !string.Equals(Snapshots.Server, target, StringComparison.Ordinal));
+        if (!changed) return;
+
+        Account.Server = target;
+        if (AodpOptions is not null) AodpOptions.Server = target;
+        if (Snapshots is not null) Snapshots.Server = target;
+        if (AlertSettingsStore is not null)
+            AlertSettings = await AlertSettingsStore.LoadAsync(target, cancellationToken).ConfigureAwait(false);
+        Capture?.UpdateIdentity(target, Sessions?.CurrentCharacter ?? "");
+    }
+
     public static CharacterProfile? ActiveCharacter =>
         Sessions?.CurrentCharacter is { Length: > 0 } name
             ? ProfileState.Characters.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal))
@@ -202,7 +225,7 @@ public static class AppServices
         Alerts = new AlertCenter();
         var time = new SystemTimeSource();
         Clock = time;
-        var aodpOptions = new AodpOptions { Server = Account.Server };
+        var aodpOptions = AodpOptions = new AodpOptions { Server = Account.Server };
         Aodp = new AodpClient(
             AodpClient.CreateHttpClient(aodpOptions),
             Market,
@@ -261,16 +284,21 @@ public static class AppServices
         Capture = new CaptureHost(CaptureBus, CaptureReceiver);
         var characterHandler = new CharacterDetectionHandler(Sessions);
         var orderHandler = new MarketOrderHandler(Snapshots);
-        CaptureBus.Subscribe<CharacterDetectedEvent>(domainEvent => _ = characterHandler.HandleAsync(domainEvent));
-        CaptureBus.Subscribe<MarketOrderEvent>(domainEvent => _ = orderHandler.HandleAsync(domainEvent));
-        CaptureBus.Subscribe<TradeEvent>(domainEvent => _ = TradeEvents.HandleAsync(domainEvent));
-        CaptureBus.Subscribe<LootEvent>(domainEvent => _ = LootEvents.HandleAsync(domainEvent));
-        CaptureBus.Subscribe<StorageChange>(domainEvent => _ = StorageEvents.HandleAsync(domainEvent));
-        CaptureBus.Subscribe<GatheringRecord>(domainEvent => _ = GatheringEvents.HandleAsync(domainEvent));
+        // Async handler overloads are awaited by the bus pump, so capture side effects
+        // (journal writes, session switches) complete before the next queued event.
+        CaptureBus.Subscribe<CharacterDetectedEvent>(domainEvent => characterHandler.HandleAsync(domainEvent));
+        CaptureBus.Subscribe<MarketOrderEvent>(domainEvent => orderHandler.HandleAsync(domainEvent));
+        CaptureBus.Subscribe<TradeEvent>(domainEvent => TradeEvents.HandleAsync(domainEvent));
+        CaptureBus.Subscribe<LootEvent>(domainEvent => LootEvents.HandleAsync(domainEvent));
+        CaptureBus.Subscribe<StorageChange>(domainEvent => StorageEvents.HandleAsync(domainEvent));
+        CaptureBus.Subscribe<GatheringRecord>(domainEvent => GatheringEvents.HandleAsync(domainEvent));
         var walletHandler = new WalletHandler(Profiles, Journal, Sessions);
-        CaptureBus.Subscribe<WalletChangedEvent>(domainEvent => _ = walletHandler.HandleAsync(domainEvent)
-            .ContinueWith(_ => Application.Current?.Dispatcher.Invoke(() =>
-                (Application.Current.MainWindow?.DataContext as MainWindowViewModel)?.RefreshWallet())));
+        CaptureBus.Subscribe<WalletChangedEvent>(async domainEvent =>
+        {
+            await walletHandler.HandleAsync(domainEvent).ConfigureAwait(false);
+            UiDispatch.Invoke(() =>
+                (Application.Current.MainWindow?.DataContext as MainWindowViewModel)?.RefreshWallet());
+        });
 
         SniperViewModel = new SniperViewModel();
         SettingsViewModel = new SettingsViewModel();

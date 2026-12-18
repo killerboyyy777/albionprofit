@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -105,7 +106,8 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
         };
         var blocks = await AppServices.Aodp.GetHistoryDataAsync([row.ItemId], query).ConfigureAwait(true);
         var days = blocks.SelectMany(block => (block.Data ?? []).Select(point =>
-            new PriceDay(DateTimeOffset.Parse(point.Timestamp), point.AvgPrice, point.AvgPrice))).ToArray();
+            new PriceDay(DateTimeOffset.Parse(point.Timestamp, CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal), point.AvgPrice, point.AvgPrice))).ToArray();
         var result = StabilityReplay.Replay(row.BuyPrice, row.SellPrice,
             AppServices.Premium ? 0.04 : 0.08, days);
         StabilityText = result.Days == 0 ? "Not enough history for a stability check"

@@ -1,17 +1,24 @@
 using System.Windows.Controls;
+using AlbionProfit.App.Common;
 using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.Views;
 
 public partial class BlackMarketView : UserControl
 {
-    public BlackMarketView() => InitializeComponent();
+    private readonly SelectionDebouncer _selection;
 
-    private async void DataGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    public BlackMarketView()
     {
-        if (DataContext is not ViewModels.BlackMarketViewModel viewModel || viewModel.SelectedRow is null) return;
-        var itemId = viewModel.SelectedRow.ItemId;
-        await AppServices.Snapshots.GetQuotesAsync([itemId]).ConfigureAwait(true);
-        await AppServices.Snapshots.RefreshHotSetAsync([itemId]).ConfigureAwait(true);
+        InitializeComponent();
+        _selection = new SelectionDebouncer(async (itemId, cancellationToken) =>
+        {
+            await AppServices.Snapshots.GetQuotesAsync([itemId], cancellationToken: cancellationToken)
+                .ConfigureAwait(true);
+            await AppServices.Snapshots.RefreshHotSetAsync([itemId], cancellationToken).ConfigureAwait(true);
+        });
     }
+
+    private void DataGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        _selection.Select((DataContext as ViewModels.BlackMarketViewModel)?.SelectedRow?.ItemId);
 }

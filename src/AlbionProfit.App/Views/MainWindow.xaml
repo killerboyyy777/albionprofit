@@ -7,11 +7,17 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xml:lang="en-US"
         mc:Ignorable="d"
         d:DesignHeight="850" d:DesignWidth="1360"
         Title="AlbionProfit"
         Icon="pack://application:,,,/AlbionProfit.ico"
         Style="{StaticResource MainWindowStyle}">
+    <Window.InputBindings>
+        <KeyBinding Key="M" Modifiers="Alt" Command="{Binding MinimizeCommand}" />
+        <KeyBinding Key="X" Modifiers="Alt" Command="{Binding ToggleMaximizeCommand}" />
+        <KeyBinding Key="C" Modifiers="Alt" Command="{Binding CloseCommand}" />
+    </Window.InputBindings>
     <Grid Style="{StaticResource MainGridStyle}">
         <Grid.RowDefinitions>
             <RowDefinition Height="90" />
@@ -72,11 +78,14 @@
                 <Button Content="{Binding AlertCount, StringFormat='Alerts: {0}'}" Margin="0,0,6,0"
                         Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ShowAlertsCommand}" />
                 <Button x:Name="MinimizeButton" Content="0" Style="{StaticResource WindowButtonStyle}"
-                        Click="MinimizeButton_Click" ToolTip="Minimize" />
+                        Click="MinimizeButton_Click" ToolTip="Minimize (Alt+M)"
+                        AutomationProperties.Name="Minimize" />
                 <Button x:Name="MaximizedButton" Content="1" Style="{StaticResource WindowButtonStyle}"
-                        Click="MaximizeButton_Click" ToolTip="Maximize / restore" />
+                        Click="MaximizeButton_Click" ToolTip="Maximize or restore (Alt+X)"
+                        AutomationProperties.Name="Maximize or restore" />
                 <Button Content="r" Style="{StaticResource WindowButtonStyle}"
-                        Click="CloseButton_Click" ToolTip="Close" />
+                        Click="CloseButton_Click" ToolTip="Close (Alt+C)"
+                        AutomationProperties.Name="Close" />
             </StackPanel>
         </Grid>
 

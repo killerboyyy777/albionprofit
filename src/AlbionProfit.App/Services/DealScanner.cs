@@ -28,6 +28,7 @@ public sealed class DealScanner : IDisposable
     private readonly AlertCenter _alerts;
     private DateTimeOffset? _lastScan;
     private Timer? _timer;
+    private int _scanning;
 
     public DealScanner(
         ITimeSource time,
@@ -68,22 +69,31 @@ public sealed class DealScanner : IDisposable
             && at - _lastScan.Value < TimeSpan.FromSeconds(Math.Max(1, settings.ScanIntervalSeconds)))
             return;
 
-        _lastScan = at;
-        Scans++;
-        var opportunities = await _collector(cancellationToken).ConfigureAwait(false);
-        var character = "";
-        var rules = _rules(character);
-
-        foreach (var opportunity in opportunities)
+        // A timer tick must never start a second scan while one is still collecting.
+        if (Interlocked.Exchange(ref _scanning, 1) != 0) return;
+        try
         {
-            if (!settings.IsEnabled(opportunity.Module)) continue;
-            if (opportunity.ExpectedProfit < settings.MinProfit || opportunity.RoiPercent < settings.MinRoi) continue;
-            if (!_doability(opportunity).Allowed) continue;
+            _lastScan = at;
+            Scans++;
+            var opportunities = await _collector(cancellationToken).ConfigureAwait(false);
+            var character = "";
+            var rules = _rules(character);
 
-            var matching = rules.Where(rule => WatchRuleMatcher.Matches(rule, opportunity)).ToArray();
-            if (rules.Count > 0 && matching.Length == 0) continue;
+            foreach (var opportunity in opportunities)
+            {
+                if (!settings.IsEnabled(opportunity.Module)) continue;
+                if (opportunity.ExpectedProfit < settings.MinProfit || opportunity.RoiPercent < settings.MinRoi) continue;
+                if (!_doability(opportunity).Allowed) continue;
 
-            _alerts.Raise(opportunity, at);
+                var matching = rules.Where(rule => WatchRuleMatcher.Matches(rule, opportunity)).ToArray();
+                if (rules.Count > 0 && matching.Length == 0) continue;
+
+                _alerts.Raise(opportunity, at);
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _scanning, 0);
         }
     }
 

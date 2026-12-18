@@ -6,9 +6,16 @@ namespace AlbionProfit.App.Profile;
 /// <summary>All three lifecycle options are opt-in and default to off.</summary>
 public sealed class LifecycleSettings
 {
+    private bool _closeWithGame;
+
     public bool StartWithGame { get; set; }
 
-    public bool CloseWithGame { get; set; }
+    /// <summary>Coerced at assignment: closing with the game requires starting with it.</summary>
+    public bool CloseWithGame
+    {
+        get => _closeWithGame && StartWithGame;
+        set => _closeWithGame = value && StartWithGame;
+    }
 
     public bool StartAtLogin { get; set; }
 }

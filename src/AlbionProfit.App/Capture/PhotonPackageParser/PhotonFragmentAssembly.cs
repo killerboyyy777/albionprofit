@@ -32,7 +32,22 @@ internal sealed class PhotonFragmentAssembly
 
     public long LastSeenTimestamp { get; private set; }
 
-    public bool IsComplete => ReceivedFragmentCount == FragmentCount && ReceivedByteCount == TotalLength;
+    /// <summary>Complete only when every fragment is present and the accepted ranges
+    /// form one gap-free, non-overlapping cover of the whole payload.</summary>
+    public bool IsComplete
+    {
+        get
+        {
+            if (ReceivedFragmentCount != FragmentCount || ReceivedByteCount != TotalLength) return false;
+            var expectedOffset = 0;
+            for (var number = 0; number < FragmentCount; number++)
+            {
+                if (_fragmentOffsets[number] != expectedOffset) return false;
+                expectedOffset += _fragmentLengths[number];
+            }
+            return expectedOffset == TotalLength;
+        }
+    }
 
     public bool IsCompatible(int totalLength, int fragmentCount)
     {
@@ -60,22 +75,13 @@ internal sealed class PhotonFragmentAssembly
         }
 
         int fragmentEnd = fragmentOffset + payload.Length;
-        if (fragmentNumber > 0)
+        // Check every accepted fragment, not just the immediate neighbours: a
+        // non-adjacent duplicate or overlapping range must be rejected too.
+        for (var number = 0; number < FragmentCount; number++)
         {
-            int previousOffset = _fragmentOffsets[fragmentNumber - 1];
-            if (previousOffset >= 0 && previousOffset + _fragmentLengths[fragmentNumber - 1] > fragmentOffset)
-            {
-                return false;
-            }
-        }
-
-        if (fragmentNumber < FragmentCount - 1)
-        {
-            int nextOffset = _fragmentOffsets[fragmentNumber + 1];
-            if (nextOffset >= 0 && fragmentEnd > nextOffset)
-            {
-                return false;
-            }
+            if (number == fragmentNumber || _fragmentOffsets[number] < 0) continue;
+            int otherEnd = _fragmentOffsets[number] + _fragmentLengths[number];
+            if (fragmentOffset < otherEnd && fragmentEnd > _fragmentOffsets[number]) return false;
         }
 
         payload.CopyTo(TotalPayload.AsSpan(fragmentOffset, payload.Length));

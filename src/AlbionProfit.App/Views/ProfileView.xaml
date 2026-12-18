@@ -38,7 +38,7 @@
 
                 <Label Grid.Row="2" Grid.Column="0" Content="Server (account)" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Grid.Row="2" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
-                         Text="{Binding Account.Server}" />
+                         Text="{Binding Server}" />
 
                 <Label Grid.Row="3" Grid.Column="0" Content="Premium (account)" Style="{StaticResource FormLabelStyle}" />
                 <CheckBox Grid.Row="3" Grid.Column="1" VerticalAlignment="Center"

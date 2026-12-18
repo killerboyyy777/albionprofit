@@ -77,9 +77,19 @@ Account settings are shared; character settings are per name. `CharacterSessionT
 
 All journal writes go through `JournalService`, which stamps kind, character, session, UTC timestamp and both realized and projected silver. Period totals for session/month/year/all-time are maintained per character in `journal_period_totals` and rebuilt on edit/delete; combined totals sum across characters. Manual edits use a group id so both legs of a logical entry can be changed or removed together. CSV export/import must round-trip the filtered set. A new module records entries through `JournalStore`, never by writing SQLite directly. Any change to this schema must preserve the ability to aggregate by period without a migration.
 
-## Known audit gaps (pending)
+## Remaining game-dependent validation
 
-Open items from the five audit batches: Protocol18 length/overflow validation (capture); EventBus awaited/serialized handler queue and configured packet opcodes/producers; real Npcap/raw-socket backends; fragment overlap coverage; Protocol18Stream and compressed-int validation; capture status locking and provider disposal; QualityValue wiring; island planting city and fractional labourer books; opportunity real data-age stamping; UI selection debouncing, scanner timer overlap, lazy shell loading, culture/format consistency, chrome automation names and countdown-window lifecycle; server-change rebinding; journal per-basis rebuild and CSV timestamp/dedupe; profile/lifecycle registry hardening. Each is a localized follow-up; see the commit history for the fixes already landed.
+Everything in the five audit batches that can be closed in code is fixed. The only
+items still open need a live game to verify:
+
+- Real Npcap and raw-socket capture backends: the ported Statistics Analysis packet
+  libraries and a running Albion client are needed to exercise them end to end. The
+  `ICaptureBackend` seam and a fake provider are in place and tested.
+- Live Photon operation codes and parameter layouts for the trade, loot, storage,
+  gathering, character and market-order decoders. Codes are configurable; their values
+  are unverified until captured in game.
+- Item and city extension keys used by the history and loot parsers need in-game
+  validation.
 
 ## Verification
 

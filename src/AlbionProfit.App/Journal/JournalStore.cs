@@ -617,6 +617,23 @@ public sealed class JournalStore : IAsyncDisposable
         }
     }
 
+    public async Task<bool> HasGroupAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(groupId)) return false;
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = "SELECT 1 FROM journal_entries WHERE group_id = $group LIMIT 1;";
+            command.Parameters.AddWithValue("$group", groupId);
+            return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<int> DeleteGroupAsync(string groupId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(groupId))
@@ -795,24 +812,61 @@ public sealed class JournalStore : IAsyncDisposable
     private static string Format(DateTimeOffset value) =>
         value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// Rebuilds one Realized and one Projected bucket per period/character. Both silver
+    /// figures live on every row, so a restart (this runs on open) cannot lose either
+    /// basis the way grouping by the row's single 'basis' column used to.
+    /// </summary>
     private const string RebuildSql = """
         DELETE FROM journal_period_totals;
 
+        WITH bases(basis) AS (VALUES ('Realized'), ('Projected'))
         INSERT INTO journal_period_totals(period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
-        SELECT 'session', session_id, basis, character_name, COUNT(*), SUM(profit), SUM(revenue), SUM(cost), MAX(ts_ms)
-        FROM journal_entries GROUP BY session_id, character_name, basis;
+        SELECT 'session', session_id, b.basis, character_name,
+               SUM(CASE WHEN (b.basis = 'Realized' AND realized_silver <> 0)
+                              OR (b.basis = 'Projected' AND projected_silver <> 0) THEN 1 ELSE 0 END),
+               SUM(CASE WHEN b.basis = 'Realized' THEN realized_silver ELSE projected_silver END),
+               SUM(CASE WHEN b.basis = 'Realized' THEN realized_silver ELSE 0 END),
+               SUM(CASE WHEN b.basis = 'Projected' THEN projected_silver ELSE 0 END),
+               MAX(ts_ms)
+        FROM journal_entries CROSS JOIN bases b
+        GROUP BY session_id, character_name, b.basis;
 
+        WITH bases(basis) AS (VALUES ('Realized'), ('Projected'))
         INSERT INTO journal_period_totals(period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
-        SELECT 'month', printf('%04d-%02d', year, month), basis, character_name, COUNT(*), SUM(profit), SUM(revenue), SUM(cost), MAX(ts_ms)
-        FROM journal_entries GROUP BY year, month, character_name, basis;
+        SELECT 'month', printf('%04d-%02d', year, month), b.basis, character_name,
+               SUM(CASE WHEN (b.basis = 'Realized' AND realized_silver <> 0)
+                              OR (b.basis = 'Projected' AND projected_silver <> 0) THEN 1 ELSE 0 END),
+               SUM(CASE WHEN b.basis = 'Realized' THEN realized_silver ELSE projected_silver END),
+               SUM(CASE WHEN b.basis = 'Realized' THEN realized_silver ELSE 0 END),
+               SUM(CASE WHEN b.basis = 'Projected' THEN projected_silver ELSE 0 END),
+               MAX(ts_ms)
+        FROM journal_entries CROSS JOIN bases b
+        GROUP BY year, month, character_name, b.basis;
 
+        WITH bases(basis) AS (VALUES ('Realized'), ('Projected'))
         INSERT INTO journal_period_totals(period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
-        SELECT 'year', printf('%04d', year), basis, character_name, COUNT(*), SUM(profit), SUM(revenue), SUM(cost), MAX(ts_ms)
-        FROM journal_entries GROUP BY year, character_name, basis;
+        SELECT 'year', printf('%04d', year), b.basis, character_name,
+               SUM(CASE WHEN (b.basis = 'Realized' AND realized_silver <> 0)
+                              OR (b.basis = 'Projected' AND projected_silver <> 0) THEN 1 ELSE 0 END),
+               SUM(CASE WHEN b.basis = 'Realized' THEN realized_silver ELSE projected_silver END),
+               SUM(CASE WHEN b.basis = 'Realized' THEN realized_silver ELSE 0 END),
+               SUM(CASE WHEN b.basis = 'Projected' THEN projected_silver ELSE 0 END),
+               MAX(ts_ms)
+        FROM journal_entries CROSS JOIN bases b
+        GROUP BY year, character_name, b.basis;
 
+        WITH bases(basis) AS (VALUES ('Realized'), ('Projected'))
         INSERT INTO journal_period_totals(period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
-        SELECT 'all', 'all', basis, character_name, COUNT(*), SUM(profit), SUM(revenue), SUM(cost), MAX(ts_ms)
-        FROM journal_entries GROUP BY character_name, basis;
+        SELECT 'all', 'all', b.basis, character_name,
+               SUM(CASE WHEN (b.basis = 'Realized' AND realized_silver <> 0)
+                              OR (b.basis = 'Projected' AND projected_silver <> 0) THEN 1 ELSE 0 END),
+               SUM(CASE WHEN b.basis = 'Realized' THEN realized_silver ELSE projected_silver END),
+               SUM(CASE WHEN b.basis = 'Realized' THEN realized_silver ELSE 0 END),
+               SUM(CASE WHEN b.basis = 'Projected' THEN projected_silver ELSE 0 END),
+               MAX(ts_ms)
+        FROM journal_entries CROSS JOIN bases b
+        GROUP BY character_name, b.basis;
         """;
 
     public ValueTask DisposeAsync()

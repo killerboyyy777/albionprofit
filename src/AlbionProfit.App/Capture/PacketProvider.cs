@@ -36,11 +36,12 @@ public interface ICaptureBackend : IDisposable
 }
 
 /// <summary>Provider that wraps a capture backend and feeds parsed packets to PhotonParser.</summary>
-public sealed class BackendPacketProvider : IPacketProvider
+public sealed class BackendPacketProvider : IPacketProvider, IDisposable
 {
     private readonly ICaptureBackend _backend;
     private readonly Action<byte[]> _onPayload;
     private int _reported;
+    private int _disposed;
 
     public BackendPacketProvider(ICaptureBackend backend, Action<byte[]> onPayload)
     {
@@ -54,6 +55,7 @@ public sealed class BackendPacketProvider : IPacketProvider
 
     public CaptureStartResult Start()
     {
+        ResetDetection();
         var result = _backend.Start(_onPayload);
         IsRunning = result.Success;
         if (result.Success) ReportGameDataDetected();
@@ -64,6 +66,7 @@ public sealed class BackendPacketProvider : IPacketProvider
     {
         _backend.Stop();
         IsRunning = false;
+        ResetDetection();
     }
 
     /// <summary>Called by a backend when it sees Albion traffic on the capture ports.</summary>
@@ -74,6 +77,13 @@ public sealed class BackendPacketProvider : IPacketProvider
     }
 
     public void ResetDetection() => Interlocked.Exchange(ref _reported, 0);
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        Stop();
+        _backend.Dispose();
+    }
 }
 
 /// <summary>Test provider; can replay recorded Photon payloads without Npcap or the game.</summary>

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Input;
@@ -72,6 +73,24 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         }
     });
 
+    /// <summary>Alt+M / Alt+X / Alt+C window chrome shortcuts.</summary>
+    public ICommand MinimizeCommand { get; } = new RelayCommand(() =>
+    {
+        var window = Application.Current?.MainWindow;
+        if (window is not null) window.WindowState = WindowState.Minimized;
+    });
+
+    public ICommand ToggleMaximizeCommand { get; } = new RelayCommand(() =>
+    {
+        var window = Application.Current?.MainWindow;
+        if (window is null) return;
+        window.WindowState = window.WindowState == WindowState.Maximized
+            ? WindowState.Normal
+            : WindowState.Maximized;
+    });
+
+    public ICommand CloseCommand { get; } = new RelayCommand(() => Application.Current?.MainWindow?.Close());
+
     private void Alerts_Changed(object? sender, EventArgs e) => UiDispatch.Invoke(() => OnPropertyChanged(nameof(AlertCount)));
 
     public string WalletText
@@ -81,7 +100,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     }
 
     public void RefreshWallet() =>
-        WalletText = $"{(AppServices.ActiveCharacter?.WalletSilver ?? 0):N0} silver";
+        WalletText = $"{(AppServices.ActiveCharacter?.WalletSilver ?? 0).ToString("N0", CultureInfo.InvariantCulture)} silver";
 
     public ObservableCollection<CharacterProfile> Characters { get; } = [];
 

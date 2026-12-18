@@ -48,6 +48,13 @@ public sealed class SnapshotService
         _options = options ?? new SnapshotOptions();
     }
 
+    /// <summary>Live server binding; changing it redirects all subsequent snapshot reads.</summary>
+    public string Server
+    {
+        get => _options.Server;
+        set => _options.Server = string.IsNullOrWhiteSpace(value) ? "europe" : value.Trim();
+    }
+
     public AodpQuery DefaultQuery => new() { Locations = _options.Locations, Qualities = _options.Qualities };
 
     public async Task<int> RefreshBaselineAsync(IReadOnlyList<string> marketableIds, CancellationToken cancellationToken = default)
