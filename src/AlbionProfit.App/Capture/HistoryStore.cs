@@ -204,11 +204,14 @@ public sealed class HistoryStore : IAsyncDisposable
         }
     }
 
-    /// <summary>Exports the full storage history from SQL, bypassing the grid row cap.</summary>
-    public async Task ExportStorageCsvAsync(string path, CancellationToken cancellationToken = default)
+    /// <summary>Exports the full, filtered storage history from SQL and returns the row count.</summary>
+    public async Task<int> ExportStorageCsvAsync(string path, string? character = null, string? container = null,
+        string? city = null, string? item = null, CancellationToken cancellationToken = default)
     {
-        var rows = await QueryStorageAsync(cancellationToken: cancellationToken, limit: 0).ConfigureAwait(false);
+        var rows = await QueryStorageAsync(character, container, city, item, cancellationToken, limit: 0)
+            .ConfigureAwait(false);
         await ExportStorageCsvAsync(path, rows, cancellationToken).ConfigureAwait(false);
+        return rows.Count;
     }
 
     public async Task ExportStorageCsvAsync(string path, IReadOnlyList<StorageChange> rows,

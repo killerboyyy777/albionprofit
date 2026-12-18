@@ -61,8 +61,10 @@ public sealed class LootLogViewModel : INotifyPropertyChanged
 
     private void Export()
     {
-        AppServices.Events.ExportLootsCsvAsync(CsvPath).GetAwaiter().GetResult();
-        Status = $"Exported {Rows.Count} loot events to {CsvPath}";
+        var prefix = string.IsNullOrWhiteSpace(TierFilter) ? null : TierFilter.Trim().ToUpperInvariant() + "_";
+        var exported = AppServices.Events.ExportLootsCsvAsync(
+            CsvPath, AppServices.Sessions.CurrentCharacter, null, prefix).GetAwaiter().GetResult();
+        Status = $"Exported {exported} loot events to {CsvPath}";
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

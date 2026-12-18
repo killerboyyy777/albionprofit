@@ -242,11 +242,14 @@ public sealed class EventStore : IAsyncDisposable
         }
     }
 
-    /// <summary>Exports the full loot history from SQL, bypassing the grid row cap.</summary>
-    public async Task ExportLootsCsvAsync(string path, CancellationToken cancellationToken = default)
+    /// <summary>Exports the full, filtered loot history from SQL and returns the row count.</summary>
+    public async Task<int> ExportLootsCsvAsync(string path, string? character = null, string? session = null,
+        string? itemPrefix = null, CancellationToken cancellationToken = default)
     {
-        var loots = await QueryLootsAsync(cancellationToken: cancellationToken, limit: 0).ConfigureAwait(false);
+        var loots = await QueryLootsAsync(character, session, itemPrefix, cancellationToken, limit: 0)
+            .ConfigureAwait(false);
         await ExportLootsCsvAsync(path, loots, cancellationToken).ConfigureAwait(false);
+        return loots.Count;
     }
 
     public async Task ExportLootsCsvAsync(string path, IReadOnlyList<LootEvent> loots,

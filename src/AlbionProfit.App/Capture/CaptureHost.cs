@@ -39,17 +39,17 @@ public sealed class CaptureHost : IDisposable
         if (!_factories.TryGetValue(SelectedProvider, out var factory))
             return CaptureStartResult.Failed($"No {SelectedProvider} capture backend is available.");
 
-        CaptureStatusEvent status;
-        CaptureStartResult result;
         lock (_statusGate)
         {
             StopCore();
             _provider = factory();
             _provider.GameDataDetected += Provider_GameDataDetected;
-            result = _provider.Start();
-            status = BuildStatus();
         }
-        RaiseStatus(status);
+        // Providers raise GameDataDetected synchronously from Start(). Calling Start
+        // under _statusGate would make that callback (and its blocking UI subscriber)
+        // wait on a lock the UI thread also needs: a cross-thread deadlock.
+        var result = _provider.Start();
+        PublishStatus();
         return result;
     }
 

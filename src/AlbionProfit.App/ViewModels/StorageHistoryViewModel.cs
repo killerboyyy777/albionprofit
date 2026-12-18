@@ -59,8 +59,12 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged
 
     private void Export()
     {
-        AppServices.History.ExportStorageCsvAsync(CsvPath).GetAwaiter().GetResult();
-        Status = $"Exported {Rows.Count} changes to {CsvPath}";
+        var exported = AppServices.History.ExportStorageCsvAsync(CsvPath,
+            AppServices.Sessions.CurrentCharacter,
+            string.IsNullOrWhiteSpace(Container) ? null : Container.Trim(),
+            string.IsNullOrWhiteSpace(City) ? null : City.Trim(),
+            string.IsNullOrWhiteSpace(Item) ? null : Item.Trim()).GetAwaiter().GetResult();
+        Status = $"Exported {exported} changes to {CsvPath}";
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
