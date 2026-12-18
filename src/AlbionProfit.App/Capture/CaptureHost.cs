@@ -2,9 +2,8 @@ namespace AlbionProfit.App.Capture;
 
 /// <summary>
 /// Owns provider selection (Npcap or raw sockets), lifecycle and the status events
-/// that drive the header dots. The actual capture backend is injected, so the host
-/// is fully testable without Npcap, administrator rights or a running game.
-/// Provider callbacks arrive on capture threads, so all status fields are guarded.
+/// that drive the header dots. Provider callbacks arrive on capture threads, so all
+/// status fields are guarded; observers are invoked only after the lock is released.
 /// </summary>
 public sealed class CaptureHost : IDisposable
 {
@@ -40,24 +39,29 @@ public sealed class CaptureHost : IDisposable
         if (!_factories.TryGetValue(SelectedProvider, out var factory))
             return CaptureStartResult.Failed($"No {SelectedProvider} capture backend is available.");
 
+        CaptureStatusEvent status;
+        CaptureStartResult result;
         lock (_statusGate)
         {
             StopCore();
             _provider = factory();
             _provider.GameDataDetected += Provider_GameDataDetected;
-            var result = _provider.Start();
-            PublishStatusCore();
-            return result;
+            result = _provider.Start();
+            status = BuildStatus();
         }
+        RaiseStatus(status);
+        return result;
     }
 
     public void Stop()
     {
+        CaptureStatusEvent status;
         lock (_statusGate)
         {
             StopCore();
-            PublishStatusCore();
+            status = BuildStatus();
         }
+        RaiseStatus(status);
     }
 
     private void StopCore()
@@ -76,37 +80,45 @@ public sealed class CaptureHost : IDisposable
 
     public void UpdateIdentity(string server, string character)
     {
+        CaptureStatusEvent status;
         lock (_statusGate)
         {
             _server = server ?? "europe";
             _character = character ?? "";
-            PublishStatusCore();
+            status = BuildStatus();
         }
+        RaiseStatus(status);
     }
 
     public void FeedPayload(byte[] payload) => _receiver.ReceivePacket(payload);
 
     public CaptureStatusEvent PublishStatus()
     {
-        lock (_statusGate) return PublishStatusCore();
+        CaptureStatusEvent status;
+        lock (_statusGate) status = BuildStatus();
+        RaiseStatus(status);
+        return status;
     }
 
-    private CaptureStatusEvent PublishStatusCore()
+    private CaptureStatusEvent BuildStatus() => new(_gameDataDetected, _server, _character,
+        _provider?.IsRunning ?? false, SelectedProvider.ToString());
+
+    private void RaiseStatus(CaptureStatusEvent status)
     {
-        var status = new CaptureStatusEvent(_gameDataDetected, _server, _character,
-            _provider?.IsRunning ?? false, SelectedProvider.ToString());
+        // No capture lock is held here: a UI handler may call back into the host.
         StatusChanged?.Invoke(this, status);
         _ = _bus.PublishAsync(status);
-        return status;
     }
 
     private void Provider_GameDataDetected(object? sender, EventArgs e)
     {
+        CaptureStatusEvent status;
         lock (_statusGate)
         {
             _gameDataDetected = true;
-            PublishStatusCore();
+            status = BuildStatus();
         }
+        RaiseStatus(status);
     }
 
     public void Dispose() => Stop();

@@ -98,7 +98,7 @@ public sealed class EventStore : IAsyncDisposable
 
     public async Task<IReadOnlyList<TradeEvent>> QueryTradesAsync(
         string? character = null, string? session = null, int? year = null, int? month = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, int limit = GridRowLimit)
     {
         var conditions = new List<string>();
         var parameters = new List<(string, object)>();
@@ -127,7 +127,7 @@ public sealed class EventStore : IAsyncDisposable
             await using var command = _connection.CreateCommand();
             command.CommandText = """
                 SELECT character, session_id, ts_ms, kind, item_id, qty, price, tax, mail_id FROM trade_events
-                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT 500";
+                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT " + (limit > 0 ? limit.ToString(CultureInfo.InvariantCulture) : "-1");
             foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
             var result = new List<TradeEvent>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -209,7 +209,7 @@ public sealed class EventStore : IAsyncDisposable
 
     public async Task<IReadOnlyList<LootEvent>> QueryLootsAsync(
         string? character = null, string? session = null, string? itemPrefix = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, int limit = GridRowLimit)
     {
         var conditions = new List<string>();
         var parameters = new List<(string, object)>();
@@ -224,7 +224,7 @@ public sealed class EventStore : IAsyncDisposable
             command.CommandText = """
                 SELECT character, session_id, ts_ms, item_id, qty, looter, looter_guild, looter_alliance,
                        victim, victim_guild, victim_alliance, is_group, value FROM loot_events
-                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT 500";
+                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT " + (limit > 0 ? limit.ToString(CultureInfo.InvariantCulture) : "-1");
             foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
             var result = new List<LootEvent>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -240,6 +240,13 @@ public sealed class EventStore : IAsyncDisposable
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>Exports the full loot history from SQL, bypassing the grid row cap.</summary>
+    public async Task ExportLootsCsvAsync(string path, CancellationToken cancellationToken = default)
+    {
+        var loots = await QueryLootsAsync(cancellationToken: cancellationToken, limit: 0).ConfigureAwait(false);
+        await ExportLootsCsvAsync(path, loots, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task ExportLootsCsvAsync(string path, IReadOnlyList<LootEvent> loots,

@@ -35,12 +35,13 @@ public sealed class OpportunityCollector
         DateTimeOffset now, double confidence,
         long requiredSilver = 0, IReadOnlyList<string>? requiredMaterials = null,
         IReadOnlyDictionary<string, long>? requiredMaterialQuantities = null,
-        double requiredWeight = 0, int requiredIslandSize = 0, int requiredLaborerSlots = 0)
+        double requiredWeight = 0, int requiredIslandSize = 0, int requiredLaborerSlots = 0,
+        string origin = "", int quality = 1)
     {
         if (profit <= 0) return;
         target.Add(new Opportunity(module, kind, item, destination, profit, roi, silverPerHour,
             risk, effort, now, confidence, requiredSilver, requiredMaterials, requiredWeight,
-            requiredIslandSize, requiredLaborerSlots, 1, destination, requiredMaterialQuantities));
+            requiredIslandSize, requiredLaborerSlots, quality, origin, requiredMaterialQuantities));
     }
 
     private static CraftInput CraftInputFor(string id, IReadOnlyDictionary<string, long> prices,
@@ -61,7 +62,8 @@ public sealed class OpportunityCollector
             foreach (var flip in flips.Where(flip => flip.IsAllowed))
                 Add(target, "Flipper", "city-flip", flip.ItemId, flip.Route, flip.NetProfit,
                     flip.RoiPercent, flip.SilverPerHour, 1, 2, now, 0.85,
-                    requiredSilver: (long) Math.Max(0, flip.BuyPrice));
+                    requiredSilver: (long) Math.Max(0, flip.BuyPrice),
+                    origin: flip.BuyCity, quality: flip.Quality);
         }
         catch (Exception exception)
         {
@@ -75,7 +77,8 @@ public sealed class OpportunityCollector
             foreach (var flip in instant.Where(flip => flip.IsAllowed))
                 Add(target, "Black Market", "instant-flip", flip.ItemId, "Black Market",
                     flip.NetProfit, flip.RoiPercent, flip.SilverPerHour, 2, 1, now, 0.8,
-                    requiredSilver: (long) Math.Max(0, flip.BuyPrice));
+                    requiredSilver: (long) Math.Max(0, flip.BuyPrice),
+                    origin: "Caerleon", quality: flip.Quality);
         }
         catch (Exception exception)
         {
@@ -130,12 +133,13 @@ public sealed class OpportunityCollector
                     .Concat(AppServices.CraftCatalog.EnchantRequirements.Values.Select(requirement => requirement.ResourceId))
                     .Distinct().ToArray();
                 var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, priceIds, null, ct).ConfigureAwait(true);
-                var chain = EnchantCalculator.CalculateChain(id, prices, AppServices.CraftCatalog, account.Premium);
+                var chain = EnchantCalculator.CalculateChain(id, prices, AppServices.CraftCatalog, AppServices.Premium);
                 if (!chain.AllPricesKnown) continue; // incomplete chains must not reach the optimizer
-                var requirements = priceIds
-                    .Where(resource => AppServices.CraftCatalog.EnchantRequirements.TryGetValue(resource, out var need) && need.Count > 0)
-                    .ToDictionary(resource => resource,
-                        resource => AppServices.CraftCatalog.EnchantRequirements[resource].Count, StringComparer.Ordinal);
+                var requirements = chain.Steps
+                    .Where(step => step.ResourceId.Length > 0 && step.ResourceCount > 0)
+                    .GroupBy(step => step.ResourceId, StringComparer.Ordinal)
+                    .ToDictionary(group => group.Key, group => group.Sum(step => step.ResourceCount),
+                        StringComparer.Ordinal);
                 Add(target, "Enchanting", "enchant-chain", id, "@3", chain.TotalProfit,
                     chain.TotalCost > 0 ? chain.TotalProfit / chain.TotalCost * 100 : 0,
                     chain.TotalProfit / Math.Max(time.TotalHours, 0.01), 2, 3, now, 0.7,
@@ -183,7 +187,7 @@ public sealed class OpportunityCollector
             try
             {
                 var result = IslandCalculator.Calculate(new IslandInput(activity.Id, "Bridgewatch",
-                    true, 20, 1, 30_000, prices));
+                    true, 20, 1, 30_000, prices, Premium: AppServices.Premium));
                 Add(target, "Island", activity.IsPasture ? "pasture" : "plot", activity.Id, activity.OutputId,
                     result.TotalIslandProfit, result.SeedCost > 0 ? result.ProfitPerDay / result.SeedCost * 100 : 0,
                     result.ProfitPerDay / 24d, 1, activity.IsPasture ? 4 : 2, now,
@@ -210,11 +214,11 @@ public sealed class OpportunityCollector
                     sell, 1, profile.CarryWeight, profile.Budget, AppServices.Premium, false,
                     TimeSpan.FromHours(1), 2);
                 var result = TransportCalculator.Calculate(route);
-                var capital = Math.Max(0, prices.GetValueOrDefault(id)); // quantity is 1 in this route
+                var capital = result.Quantity * (double) Math.Max(0, prices.GetValueOrDefault(id));
                 Add(target, "Transport", "haul", id, "Black Market", result.NetProfit,
                     capital > 0 ? result.NetProfit / capital * 100 : 0,
                     result.SilverPerHour, result.RiskWeight, 2, now, 0.8,
-                    requiredSilver: (long) capital, requiredWeight: 1);
+                    requiredSilver: (long) capital, requiredWeight: result.Quantity);
             }
             catch (Exception exception)
             {

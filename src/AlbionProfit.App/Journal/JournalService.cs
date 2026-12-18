@@ -124,7 +124,10 @@ public sealed class JournalService
 
     /// <summary>Removes the single quote CsvOut adds in front of formula-like values.</summary>
     private static string UnescapeFormula(string value) =>
-        value.Length > 0 && value[0] == '\'' ? value[1..] : value;
+        value.Length > 1 && value[0] == '\''
+        && value[1] is '=' or '+' or '-' or '@' or '\t' or '\r'
+            ? value[1..]
+            : value;
 
     private static DateTimeOffset? ParseTimestamp(string value)
     {

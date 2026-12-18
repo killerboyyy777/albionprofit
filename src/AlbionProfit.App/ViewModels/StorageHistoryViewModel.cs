@@ -59,7 +59,7 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged
 
     private void Export()
     {
-        AppServices.History.ExportStorageCsvAsync(CsvPath, Rows).GetAwaiter().GetResult();
+        AppServices.History.ExportStorageCsvAsync(CsvPath).GetAwaiter().GetResult();
         Status = $"Exported {Rows.Count} changes to {CsvPath}";
     }
 

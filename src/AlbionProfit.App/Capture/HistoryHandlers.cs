@@ -1,3 +1,4 @@
+using AlbionProfit.App.Common;
 using AlbionProfit.App.Journal;
 using AlbionProfit.App.Profile;
 
@@ -35,7 +36,8 @@ public sealed class StorageEventHandler
             string.Equals(c.Name, stamped.Character, StringComparison.Ordinal));
         if (character is not null)
         {
-            character.MaterialsOnHand[stamped.ItemId] = Math.Max(0, stamped.Balance);
+            UiDispatch.Invoke(() =>
+                character.MaterialsOnHand[stamped.ItemId] = Math.Max(0, stamped.Balance));
             await _profiles.SaveCharacterAsync(character, cancellationToken).ConfigureAwait(false);
         }
         return stamped;

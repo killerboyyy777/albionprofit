@@ -111,7 +111,7 @@ public sealed class HistoryStore : IAsyncDisposable
 
     public async Task<IReadOnlyList<StorageChange>> QueryStorageAsync(
         string? character = null, string? container = null, string? city = null, string? item = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, int limit = GridRowLimit)
     {
         var conditions = new List<string>();
         var parameters = new List<(string, object)>();
@@ -126,7 +126,7 @@ public sealed class HistoryStore : IAsyncDisposable
             await using var command = _connection.CreateCommand();
             command.CommandText = """
                 SELECT character, session_id, ts_ms, container, city, item_id, delta, balance FROM storage_changes
-                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT 500";
+                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT " + (limit > 0 ? limit.ToString(CultureInfo.InvariantCulture) : "-1");
             foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
             var result = new List<StorageChange>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -171,7 +171,7 @@ public sealed class HistoryStore : IAsyncDisposable
 
     public async Task<IReadOnlyList<GatheringRecord>> QueryGatheringAsync(
         string? character = null, string? session = null, int? tier = null, string? item = null,
-        DateTimeOffset? since = null, CancellationToken cancellationToken = default)
+        DateTimeOffset? since = null, CancellationToken cancellationToken = default, int limit = GridRowLimit)
     {
         var conditions = new List<string>();
         var parameters = new List<(string, object)>();
@@ -187,7 +187,7 @@ public sealed class HistoryStore : IAsyncDisposable
             await using var command = _connection.CreateCommand();
             command.CommandText = """
                 SELECT character, session_id, ts_ms, item_id, tier, enchant, qty, zone, value FROM gathering_records
-                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT 500";
+                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT " + (limit > 0 ? limit.ToString(CultureInfo.InvariantCulture) : "-1");
             foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
             var result = new List<GatheringRecord>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -202,6 +202,13 @@ public sealed class HistoryStore : IAsyncDisposable
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>Exports the full storage history from SQL, bypassing the grid row cap.</summary>
+    public async Task ExportStorageCsvAsync(string path, CancellationToken cancellationToken = default)
+    {
+        var rows = await QueryStorageAsync(cancellationToken: cancellationToken, limit: 0).ConfigureAwait(false);
+        await ExportStorageCsvAsync(path, rows, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task ExportStorageCsvAsync(string path, IReadOnlyList<StorageChange> rows,

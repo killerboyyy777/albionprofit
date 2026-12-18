@@ -462,7 +462,7 @@ public static class AppServices
     /// <summary>Adds an inspected row to the watchlist and folds it into the hot set.</summary>
     public static async Task RefreshWatchlistHotSetAsync(CancellationToken cancellationToken = default)
     {
-        _watchlistIds = await Watchlist.ListAsync(cancellationToken).ConfigureAwait(true);
+        _watchlistIds = await Watchlist.ListAsync(cancellationToken).ConfigureAwait(false);
         RefreshHotSet();
     }
 
@@ -471,7 +471,7 @@ public static class AppServices
     {
         await Watchlist.AddRuleAsync(new WatchRule(ActiveCharacter?.Name ?? "", itemId, quality, city, 0, 0),
             cancellationToken).ConfigureAwait(true);
-        _watchlistIds = await Watchlist.ListAsync(cancellationToken).ConfigureAwait(true);
+        _watchlistIds = await Watchlist.ListAsync(cancellationToken).ConfigureAwait(false);
         RefreshHotSet();
     }
 

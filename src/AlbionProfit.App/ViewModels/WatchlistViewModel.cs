@@ -19,9 +19,10 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
 
     public WatchlistViewModel()
     {
-        AddCommand = new RelayCommand(Add);
-        RemoveCommand = new RelayCommand(Remove, _ => Selected is not null);
-        Refresh();
+        AddCommand = new RelayCommand(AddAsync);
+        RemoveCommand = new RelayCommand(RemoveAsync, _ => Selected is not null);
+        AppServices.Sessions.CharacterSwitched += (_, _) => UiDispatch.BeginInvoke(() => _ = RefreshAsync());
+        _ = RefreshAsync();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -46,32 +47,35 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
 
-    private void Refresh()
+    private async Task RefreshAsync()
     {
         var character = AppServices.ActiveCharacter?.Name ?? "";
-        var rules = AppServices.Watchlist.ListRulesAsync(character).GetAwaiter().GetResult();
-        Rules.Clear();
-        foreach (var rule in rules) Rules.Add(rule);
-        Status = $"{Rules.Count} rules for {character}";
+        var rules = await AppServices.Watchlist.ListRulesAsync(character).ConfigureAwait(true);
+        UiDispatch.Invoke(() =>
+        {
+            Rules.Clear();
+            foreach (var rule in rules) Rules.Add(rule);
+            Status = $"{Rules.Count} rules for {character}";
+        });
     }
 
-    private void Add()
+    private async Task AddAsync()
     {
         if (string.IsNullOrWhiteSpace(ItemId)) return;
-        AppServices.Watchlist.AddRuleAsync(new WatchRule(
+        await AppServices.Watchlist.AddRuleAsync(new WatchRule(
             AppServices.ActiveCharacter?.Name ?? "", ItemId.Trim(), Quality, City.Trim(), MaxBuy, MinMargin))
-            .GetAwaiter().GetResult();
-        AppServices.RefreshWatchlistHotSetAsync().GetAwaiter().GetResult();
-        Refresh();
+            .ConfigureAwait(true);
+        await AppServices.RefreshWatchlistHotSetAsync().ConfigureAwait(true);
+        await RefreshAsync().ConfigureAwait(true);
     }
 
-    private void Remove()
+    private async Task RemoveAsync()
     {
         if (Selected is null) return;
-        AppServices.Watchlist.RemoveRuleAsync(Selected.Character, Selected.ItemId, Selected.Quality, Selected.City)
-            .GetAwaiter().GetResult();
-        AppServices.RefreshWatchlistHotSetAsync().GetAwaiter().GetResult();
-        Refresh();
+        await AppServices.Watchlist.RemoveRuleAsync(Selected.Character, Selected.ItemId, Selected.Quality, Selected.City)
+            .ConfigureAwait(true);
+        await AppServices.RefreshWatchlistHotSetAsync().ConfigureAwait(true);
+        await RefreshAsync().ConfigureAwait(true);
     }
 
     private void SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

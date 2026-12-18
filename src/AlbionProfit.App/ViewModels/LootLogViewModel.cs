@@ -61,7 +61,7 @@ public sealed class LootLogViewModel : INotifyPropertyChanged
 
     private void Export()
     {
-        AppServices.Events.ExportLootsCsvAsync(CsvPath, Rows).GetAwaiter().GetResult();
+        AppServices.Events.ExportLootsCsvAsync(CsvPath).GetAwaiter().GetResult();
         Status = $"Exported {Rows.Count} loot events to {CsvPath}";
     }
 
