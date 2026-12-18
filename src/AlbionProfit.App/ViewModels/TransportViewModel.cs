@@ -28,6 +28,14 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
         foreach (var id in AppServices.Catalog.Items.Keys.OrderBy(id => id, StringComparer.Ordinal).Take(300)) Items.Add(id);
         CalculateCommand = new RelayCommand(CalculateAsync);
+        MarkTakenCommand = new RelayCommand(() =>
+        {
+            if (SelectedRow is not null) _ = AppServices.MarkTakenAsync("trade", SelectedRow.ItemId, SelectedRow.NetProfit);
+        });
+        MarkPlacedCommand = new RelayCommand(() =>
+        {
+            if (SelectedRow is not null) _ = AppServices.MarkPlacedAsync("trade", SelectedRow.ItemId, SelectedRow.NetProfit);
+        });
         RowsView = CollectionViewSource.GetDefaultView(Rows);
         var profile = AppServices.ActiveCharacter;
         if (profile is not null)
@@ -48,6 +56,10 @@ public sealed class TransportViewModel : INotifyPropertyChanged
     public ICollectionView RowsView { get; }
 
     public ICommand CalculateCommand { get; }
+
+    public ICommand MarkTakenCommand { get; }
+
+    public ICommand MarkPlacedCommand { get; }
 
     public string FromCity { get => _fromCity; set => SetProperty(ref _fromCity, value); }
 

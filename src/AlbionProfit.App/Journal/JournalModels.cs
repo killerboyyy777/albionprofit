@@ -45,6 +45,38 @@ public sealed record JournalEntry(
     double Profit,
     string Note);
 
+public sealed record JournalDetail(
+    long Id,
+    string GroupId,
+    DateTimeOffset Timestamp,
+    string CharacterId,
+    string SessionId,
+    string Kind,
+    string ItemId,
+    double Quantity,
+    double RealizedSilver,
+    double ProjectedSilver,
+    string Notes);
+
+public sealed record JournalEntryInput(
+    string Kind,
+    DateTimeOffset Timestamp,
+    string CharacterId,
+    string SessionId,
+    string ItemId,
+    double Quantity,
+    double RealizedSilver,
+    double ProjectedSilver,
+    string Notes,
+    string? GroupId = null);
+
+public sealed record JournalSummary(
+    double Realized,
+    double Projected,
+    int Count,
+    string BestItem,
+    double BestProfit);
+
 public sealed record JournalPeriodSummary(
     JournalPeriod Period,
     string PeriodKey,

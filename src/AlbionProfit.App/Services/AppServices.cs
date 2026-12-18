@@ -34,6 +34,12 @@ public static class AppServices
 
     public static JournalStore Journal { get; private set; } = null!;
 
+    public static JournalService JournalService { get; private set; } = null!;
+
+    public static JournalViewModel JournalViewModel { get; private set; } = null!;
+
+    public static IJournalFeed JournalFeed { get; private set; } = null!;
+
     public static ProfileState ProfileState { get; private set; } = null!;
 
     public static ProfileViewModel ProfileViewModel { get; private set; } = null!;
@@ -137,6 +143,8 @@ public static class AppServices
 
         Market = new MarketStore(Path.Combine(CacheDirectory, "market.db"));
         Journal = new JournalStore(Path.Combine(StoreDirectory, "journal.db"));
+        JournalService = new JournalService(Journal);
+        JournalFeed = new DeferredJournalFeed(JournalService);
         var time = new SystemTimeSource();
         var aodpOptions = new AodpOptions();
         Aodp = new AodpClient(
@@ -194,6 +202,7 @@ public static class AppServices
         OptimizerStore = new OptimizerStore(Path.Combine(StoreDirectory, "optimizer.db"));
         Collector = new OpportunityCollector();
         Optimizer = new OptimizerService(ItemAllowed);
+        JournalViewModel = new JournalViewModel();
         OptimizerViewModel = new OptimizerViewModel();
         DashboardViewModel = new DashboardViewModel();
         await OptimizerViewModel.RefreshPresetsAsync().ConfigureAwait(true);
@@ -220,6 +229,14 @@ public static class AppServices
         if (Lifecycle.StartAtLogin) LoginStartup.Enable("--minimized");
         else LoginStartup.Disable();
     }
+
+    public static Task MarkTakenAsync(string kind, string itemId, double silver) =>
+        JournalService.AddAsync(new JournalEntryInput(kind, DateTimeOffset.UtcNow,
+            Sessions.CurrentCharacter, Sessions.CurrentSessionId, itemId, 1, silver, 0, "taken"));
+
+    public static Task MarkPlacedAsync(string kind, string itemId, double silver) =>
+        JournalService.AddAsync(new JournalEntryInput(kind, DateTimeOffset.UtcNow,
+            Sessions.CurrentCharacter, Sessions.CurrentSessionId, itemId, 1, 0, silver, "placed"));
 
     public static void StartLifecycleWatcher() => GameWatcher.StartMonitoring();
 

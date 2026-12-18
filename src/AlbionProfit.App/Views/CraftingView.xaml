@@ -17,6 +17,10 @@
                           IsChecked="{Binding Focus}" Foreground="{StaticResource SolidColorBrush.Text.1}" />
                 <Button Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
                         Command="{Binding CalculateCommand}" />
+                <Button Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource PrimaryButtonStyle}"
+                        Command="{Binding MarkTakenCommand}" />
+                <Button Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource PrimaryButtonStyle}"
+                        Command="{Binding MarkPlacedCommand}" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                 <Label Content="Daily %" Style="{StaticResource FormLabelStyle}" />

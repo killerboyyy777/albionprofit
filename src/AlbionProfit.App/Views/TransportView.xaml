@@ -12,6 +12,10 @@
                       ItemsSource="{Binding Items}" SelectedItem="{Binding ItemId}" />
             <Button Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding CalculateCommand}" />
+            <Button Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource PrimaryButtonStyle}"
+                    Command="{Binding MarkTakenCommand}" />
+            <Button Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource PrimaryButtonStyle}"
+                    Command="{Binding MarkPlacedCommand}" />
             <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
                        Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
         </StackPanel>

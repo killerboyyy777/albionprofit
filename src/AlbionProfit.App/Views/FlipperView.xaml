@@ -59,9 +59,14 @@
                     Background="{StaticResource SolidColorBrush.Background.2}"
                     BorderBrush="{StaticResource SolidColorBrush.Text.7}" BorderThickness="1">
                 <DockPanel>
-                    <Button DockPanel.Dock="Right" Content="Add to watchlist"
-                            Style="{StaticResource PrimaryButtonStyle}"
-                            Command="{Binding AddToWatchlistCommand}" />
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Content="Add to watchlist" Style="{StaticResource PrimaryButtonStyle}"
+                                Command="{Binding AddToWatchlistCommand}" />
+                        <Button Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource PrimaryButtonStyle}"
+                                Command="{Binding MarkTakenCommand}" />
+                        <Button Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource PrimaryButtonStyle}"
+                                Command="{Binding MarkPlacedCommand}" />
+                    </StackPanel>
                     <StackPanel>
                         <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
                                    Text="{Binding SelectedRow.ItemId, StringFormat='Detail: {0}', FallbackValue='Select a row'}" />

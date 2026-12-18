@@ -25,6 +25,10 @@ public sealed class IslandViewModel : INotifyPropertyChanged
     {
         foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
         CalculateCommand = new RelayCommand(CalculateAsync);
+        MarkTakenCommand = new RelayCommand(() =>
+        {
+            if (SelectedRow is not null) _ = AppServices.MarkTakenAsync("island", SelectedRow.ActivityId, SelectedRow.ProfitPerDay);
+        });
         RowsView = CollectionViewSource.GetDefaultView(Rows);
         var profile = AppServices.ActiveCharacter;
         _plots = profile?.IslandSize ?? 1;
@@ -41,6 +45,8 @@ public sealed class IslandViewModel : INotifyPropertyChanged
     public ICollectionView RowsView { get; }
 
     public ICommand CalculateCommand { get; }
+
+    public ICommand MarkTakenCommand { get; }
 
     public string City { get => _city; set => SetProperty(ref _city, value); }
 

@@ -32,6 +32,14 @@ public sealed class CraftViewModel : INotifyPropertyChanged
         foreach (var id in AppServices.CraftCatalog.Recipes.Keys.OrderBy(id => id, StringComparer.Ordinal)) Items.Add(id);
         ItemId = Items.FirstOrDefault() ?? "";
         CalculateCommand = new RelayCommand(CalculateAsync);
+        MarkTakenCommand = new RelayCommand(() =>
+        {
+            if (Result is not null) _ = AppServices.MarkTakenAsync(IsRefining ? "refine" : "craft", ItemId, Result.MarginBm);
+        });
+        MarkPlacedCommand = new RelayCommand(() =>
+        {
+            if (Result is not null) _ = AppServices.MarkPlacedAsync(IsRefining ? "refine" : "craft", ItemId, Result.MarginBm);
+        });
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -45,6 +53,10 @@ public sealed class CraftViewModel : INotifyPropertyChanged
     public ObservableCollection<string> Cities { get; } = [];
 
     public ICommand CalculateCommand { get; }
+
+    public ICommand MarkTakenCommand { get; }
+
+    public ICommand MarkPlacedCommand { get; }
 
     public string ItemId
     {

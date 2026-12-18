@@ -97,7 +97,7 @@ Account-wide settings (server, premium, default tax) are stored once. Each chara
 
 ## Journal data
 
-Every journal entry carries its own UTC timestamp, character, session and a run basis (realized or projected). Profit equals revenue minus cost. Per-character and combined session/month/year/all-time totals are kept in indexed pre-aggregated buckets, so the period switcher neither mixes characters nor needs a full scan.
+`JournalService` records trade/craft/refine/island/loot/manual entries with character, session, timestamp, item, quantity, realized silver and projected silver. The Journal view switches between session/month/year/all-time and between one character and all characters, shows realized/projected KPIs and best item, supports manual add/edit/delete, and exports/imports the filtered CSV. Wallet changes from capture and "mark taken/placed" actions from the calculator views already feed it; automatic trade/loot capture feeds plug into `IJournalFeed`. Per-character and combined period totals are kept in indexed buckets, so the switcher neither mixes characters nor needs a full scan.
 
 ## License
 

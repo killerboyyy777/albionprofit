@@ -63,7 +63,7 @@ Account settings are shared; character settings are per name. `CharacterSessionT
 
 ## Journal invariant
 
-Journal rows are write-once facts with an explicit UTC timestamp, character, session id and basis (`realized` or `projected`). Period totals for session, month, year and all-time are maintained per character in `journal_period_totals` and rebuilt from entries on demand; combined totals sum across characters. A new module records entries through `JournalStore`, never by writing SQLite directly. Any change to this schema must preserve the ability to aggregate by period without a migration.
+All journal writes go through `JournalService`, which stamps kind, character, session, UTC timestamp and both realized and projected silver. Period totals for session/month/year/all-time are maintained per character in `journal_period_totals` and rebuilt on edit/delete; combined totals sum across characters. Manual edits use a group id so both legs of a logical entry can be changed or removed together. CSV export/import must round-trip the filtered set. A new module records entries through `JournalStore`, never by writing SQLite directly. Any change to this schema must preserve the ability to aggregate by period without a migration.
 
 ## Verification
 

@@ -25,6 +25,14 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
         foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
         ScanCommand = new RelayCommand(ScanAsync);
         AddToWatchlistCommand = new RelayCommand(AddToWatchlistAsync, _ => SelectedRow is not null);
+        MarkTakenCommand = new RelayCommand(() =>
+        {
+            if (SelectedRow is not null) _ = AppServices.MarkTakenAsync("trade", SelectedRow.ItemId, SelectedRow.NetProfit);
+        });
+        MarkPlacedCommand = new RelayCommand(() =>
+        {
+            if (SelectedRow is not null) _ = AppServices.MarkPlacedAsync("trade", SelectedRow.ItemId, SelectedRow.NetProfit);
+        });
         RowsView = CollectionViewSource.GetDefaultView(Rows);
     }
 
@@ -41,6 +49,10 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
     public ICommand ScanCommand { get; }
 
     public ICommand AddToWatchlistCommand { get; }
+
+    public ICommand MarkTakenCommand { get; }
+
+    public ICommand MarkPlacedCommand { get; }
 
     public string BuyCity
     {

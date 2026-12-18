@@ -50,7 +50,11 @@ public sealed class JournalStore : IAsyncDisposable
                 revenue        REAL NOT NULL DEFAULT 0,
                 cost           REAL NOT NULL DEFAULT 0,
                 profit         REAL NOT NULL,
-                note           TEXT NOT NULL DEFAULT ''
+                note           TEXT NOT NULL DEFAULT '',
+                kind           TEXT NOT NULL DEFAULT 'manual',
+                realized_silver REAL NOT NULL DEFAULT 0,
+                projected_silver REAL NOT NULL DEFAULT 0,
+                group_id       TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS ix_journal_ts ON journal_entries(ts_ms);
             CREATE INDEX IF NOT EXISTS ix_journal_session_ts ON journal_entries(session_id, ts_ms);
@@ -438,6 +442,188 @@ public sealed class JournalStore : IAsyncDisposable
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<long> AddDetailedAsync(JournalEntryInput entry, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var transaction = _connection.BeginTransaction();
+            var id = await InsertDetailedAsync(transaction, entry, cancellationToken).ConfigureAwait(false);
+            var utc = entry.Timestamp.ToUniversalTime();
+            foreach (var (period, key) in KeysFor(utc, entry.SessionId))
+            {
+                if (entry.RealizedSilver != 0)
+                    await UpsertBucketAsync(transaction, period, key, entry.CharacterId,
+                        nameof(ProfitBasis.Realized), entry.RealizedSilver, entry.RealizedSilver, 0,
+                        utc.ToUnixTimeMilliseconds(), cancellationToken).ConfigureAwait(false);
+                if (entry.ProjectedSilver != 0)
+                    await UpsertBucketAsync(transaction, period, key, entry.CharacterId,
+                        nameof(ProfitBasis.Projected), entry.ProjectedSilver, 0, entry.ProjectedSilver,
+                        utc.ToUnixTimeMilliseconds(), cancellationToken).ConfigureAwait(false);
+            }
+            transaction.Commit();
+            return id;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<long> InsertDetailedAsync(SqliteTransaction transaction, JournalEntryInput entry,
+        CancellationToken cancellationToken)
+    {
+        var utc = entry.Timestamp.ToUniversalTime();
+        await using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO journal_entries
+                (ts_ms, ts_iso, session_id, character_name, year, month, module, item_id,
+                 basis, quantity, revenue, cost, profit, note, kind,
+                 realized_silver, projected_silver, group_id)
+            VALUES
+                ($ts, $iso, $session, $character, $year, $month, $kind, $item,
+                 'Realized', $qty, $realized, $projected, $realized, $note, $kind,
+                 $realized, $projected, $group);
+            """;
+        command.Parameters.AddWithValue("$ts", utc.ToUnixTimeMilliseconds());
+        command.Parameters.AddWithValue("$iso", utc.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$session", entry.SessionId);
+        command.Parameters.AddWithValue("$character", entry.CharacterId);
+        command.Parameters.AddWithValue("$year", utc.Year);
+        command.Parameters.AddWithValue("$month", utc.Month);
+        command.Parameters.AddWithValue("$kind", entry.Kind);
+        command.Parameters.AddWithValue("$item", entry.ItemId);
+        command.Parameters.AddWithValue("$qty", entry.Quantity);
+        command.Parameters.AddWithValue("$realized", entry.RealizedSilver);
+        command.Parameters.AddWithValue("$projected", entry.ProjectedSilver);
+        command.Parameters.AddWithValue("$note", entry.Notes ?? "");
+        command.Parameters.AddWithValue("$group", entry.GroupId ?? Guid.NewGuid().ToString("N"));
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await using var idCommand = _connection.CreateCommand();
+        idCommand.Transaction = transaction;
+        idCommand.CommandText = "SELECT last_insert_rowid()";
+        return (long)(await idCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+    }
+
+    public async Task<IReadOnlyList<JournalDetail>> QueryDetailedAsync(
+        string? character = null,
+        string? session = null,
+        int? year = null,
+        int? month = null,
+        string? kind = null,
+        CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            var conditions = new List<string>();
+            void Add(string sql, string name, object value)
+            {
+                conditions.Add(sql);
+                command.Parameters.AddWithValue(name, value);
+            }
+            if (character is not null) Add("character_name = $character", "$character", character);
+            if (session is not null) Add("session_id = $session", "$session", session);
+            if (year.HasValue) Add("year = $year", "$year", year.Value);
+            if (month.HasValue) Add("month = $month", "$month", month.Value);
+            if (kind is not null) Add("kind = $kind", "$kind", kind);
+            command.CommandText = "SELECT id, group_id, ts_ms, session_id, character_name, module, item_id, "
+                + "quantity, realized_silver, projected_silver, note FROM journal_entries"
+                + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "")
+                + " ORDER BY ts_ms DESC";
+            var result = new List<JournalDetail>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                result.Add(new JournalDetail(
+                    reader.GetInt64(0), reader.GetString(1),
+                    DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)),
+                    reader.GetString(4), reader.GetString(3), reader.GetString(5), reader.GetString(6),
+                    reader.GetDouble(7), reader.GetDouble(8), reader.GetDouble(9), reader.GetString(10)));
+            }
+            return result;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<bool> UpdateDetailedAsync(long id, JournalEntryInput entry,
+        CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var transaction = _connection.BeginTransaction();
+            var utc = entry.Timestamp.ToUniversalTime();
+            await using var command = _connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE journal_entries SET
+                    ts_ms = $ts, ts_iso = $iso, session_id = $session, character_name = $character,
+                    year = $year, month = $month, module = $kind, item_id = $item,
+                    quantity = $qty, realized_silver = $realized, projected_silver = $projected,
+                    profit = $realized, note = $note, kind = $kind, group_id = $group
+                WHERE id = $id;
+                """;
+            command.Parameters.AddWithValue("$id", id);
+            command.Parameters.AddWithValue("$ts", utc.ToUnixTimeMilliseconds());
+            command.Parameters.AddWithValue("$iso", utc.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue("$session", entry.SessionId);
+            command.Parameters.AddWithValue("$character", entry.CharacterId);
+            command.Parameters.AddWithValue("$year", utc.Year);
+            command.Parameters.AddWithValue("$month", utc.Month);
+            command.Parameters.AddWithValue("$kind", entry.Kind);
+            command.Parameters.AddWithValue("$item", entry.ItemId);
+            command.Parameters.AddWithValue("$qty", entry.Quantity);
+            command.Parameters.AddWithValue("$realized", entry.RealizedSilver);
+            command.Parameters.AddWithValue("$projected", entry.ProjectedSilver);
+            command.Parameters.AddWithValue("$note", entry.Notes ?? "");
+            command.Parameters.AddWithValue("$group", entry.GroupId ?? Guid.NewGuid().ToString("N"));
+            var updated = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+            if (updated)
+            {
+                using var rebuild = _connection.CreateCommand();
+                rebuild.Transaction = transaction;
+                rebuild.CommandText = RebuildSql;
+                rebuild.ExecuteNonQuery();
+            }
+            transaction.Commit();
+            return updated;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<int> DeleteGroupAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var transaction = _connection.BeginTransaction();
+            await using var command = _connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "DELETE FROM journal_entries WHERE group_id = $group";
+            command.Parameters.AddWithValue("$group", groupId);
+            var deleted = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            using var rebuild = _connection.CreateCommand();
+            rebuild.Transaction = transaction;
+            rebuild.CommandText = RebuildSql;
+            rebuild.ExecuteNonQuery();
+            transaction.Commit();
+            return deleted;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     private async Task<string> ResolveKeyAsync(
         JournalPeriod period, string? key, CancellationToken cancellationToken)
     {
@@ -518,10 +704,18 @@ public sealed class JournalStore : IAsyncDisposable
 
     private void MigrateSchema()
     {
-        if (!HasColumn("journal_entries", "character_name"))
+        foreach (var (name, definition) in new[]
+                 {
+                     ("character_name", "TEXT NOT NULL DEFAULT ''"),
+                     ("kind", "TEXT NOT NULL DEFAULT 'manual'"),
+                     ("realized_silver", "REAL NOT NULL DEFAULT 0"),
+                     ("projected_silver", "REAL NOT NULL DEFAULT 0"),
+                     ("group_id", "TEXT NOT NULL DEFAULT ''")
+                 })
         {
+            if (HasColumn("journal_entries", name)) continue;
             using var add = _connection.CreateCommand();
-            add.CommandText = "ALTER TABLE journal_entries ADD COLUMN character_name TEXT NOT NULL DEFAULT ''";
+            add.CommandText = $"ALTER TABLE journal_entries ADD COLUMN {name} {definition}";
             add.ExecuteNonQuery();
         }
 

@@ -116,7 +116,12 @@ public partial class MainWindow : Window
             Description = "Ranked opportunities with configurable weights and presets.",
             View = new OptimizerView { DataContext = AppServices.OptimizerViewModel }
         });
-        Add(viewModel, "Journal", "▦", "Session, month, year and all-time P&L with CSV export.");
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Journal", Glyph = "▦",
+            Description = "Session, month, year and all-time P&L per character or combined, with CSV export.",
+            View = new JournalView { DataContext = AppServices.JournalViewModel }
+        });
         Add(viewModel, "Trade Monitor", "⇅", "Ported trade monitoring from live capture (later phase).");
         Add(viewModel, "Storage / Gathering", "▥", "Storage and gathering history (later phase).");
         Add(viewModel, "Loot Log", "☠", "Loot events with 120 s dedup and player reconciliation (later).");
