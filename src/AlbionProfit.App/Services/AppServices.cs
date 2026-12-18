@@ -186,6 +186,12 @@ public static class AppServices
         JournalService = new JournalService(Journal);
         JournalFeed = new DeferredJournalFeed(JournalService);
 
+        // Profile state must exist before anything reads Account (which resolves through it).
+        Profiles = new ProfileStore(Path.Combine(StoreDirectory, "profile.db"));
+        ProfileState = await Profiles.LoadStateAsync(cancellationToken).ConfigureAwait(true);
+        var identityResolver = new GameinfoIdentityResolver(new HttpClient(), "https://gameinfo.albiononline.com/api/gameinfo");
+        ProfileViewModel = new ProfileViewModel(Profiles, ProfileState, identityResolver);
+
         AlertSettingsStore = new AlertSettingsStore(Path.Combine(StoreDirectory, "alerts.db"));
         AlertSettings = await AlertSettingsStore.LoadAsync(Account.Server, cancellationToken).ConfigureAwait(true);
         Alerts = new AlertCenter();
@@ -202,11 +208,6 @@ public static class AppServices
         var datasets = new DatasetRepository(new HttpClient());
         Catalog = await ItemCatalog.LoadAsync(datasets, cancellationToken).ConfigureAwait(true);
         CraftCatalog = await CraftCatalog.LoadAsync(datasets, Catalog, cancellationToken).ConfigureAwait(true);
-
-        Profiles = new ProfileStore(Path.Combine(StoreDirectory, "profile.db"));
-        ProfileState = await Profiles.LoadStateAsync(cancellationToken).ConfigureAwait(true);
-        var identityResolver = new GameinfoIdentityResolver(new HttpClient(), "https://gameinfo.albiononline.com/api/gameinfo");
-        ProfileViewModel = new ProfileViewModel(Profiles, ProfileState, identityResolver);
 
         Snapshots = new SnapshotService(Aodp, Market, time, new SnapshotOptions { Server = Account.Server });
 
