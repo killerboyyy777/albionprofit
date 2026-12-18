@@ -12,17 +12,17 @@ A local Windows tool that answers one question for a single Albion Online charac
 
 ## Current status
 
-The scaffold and the AODP data layer are in place. The market modules, calculators, host window and UI views are being built incrementally; see the tab list below for the intended shape.
+The AODP data layer, snapshot pipeline, item catalogue and the native WPF shell are in place. The tab shell has one placeholder view per module; the Profile view is fully wired to SQLite. Market modules and calculators are built incrementally; see the tab list below for the intended shape.
 
 Planned tabs: Flipper, Sniper, Black Market instant flips, Deal scanner, Crafting, Refining, Cooking/alchemy, Enchanting, Laborers/journals, Island (farming and pastures first), Transport, Optimizer, Journal, Profile.
 
-Later phases also add ported trade monitoring, item search, storage and gathering history, loot logging (with a 120-second dedup window and player reconciliation), and Journal views for session, month, year and all-time. The shell is native WPF: port Statistics Analysis's `MainWindow.xaml` and `Styles/*.xaml` for its borderless custom chrome, status header, collapsible left navigation, content area and footer, keeping the dark blue-gray palette. Every view, including the Journal, is WPF.
+Later phases also add ported trade monitoring, item search, storage and gathering history, loot logging (with a 120-second dedup window and player reconciliation), and Journal views for session, month, year and all-time. The shell is native WPF: `MainWindow.xaml`, `Styles/Colors.xaml`, `MainWindowStyles.xaml`, `TabControlStyles.xaml`, the window-button style and the window-chrome controller were ported or adapted from Statistics Analysis (GPL-3.0), keeping its borderless chrome, status header, collapsible left navigation, footer and dark blue-gray palette.
 
 ## Layout
 
 ```
-src/AlbionProfit.App     C# host and core (data, profile, calculators, scanner, journal)
-src/AlbionProfit.Web     provisional web scaffold, removed when the WPF shell lands
+src/AlbionProfit.App     WPF shell and C# core (data, profile, calculators, scanner, journal)
+  Views/Styles/Common    shell ported/adapted from Statistics Analysis (GPL-3.0)
 data/                    static datasets, downloaded once on demand (gitignored JSON)
 tests/AlbionProfit.Tests xUnit tests
 cache/                   disposable market snapshots (SQLite, gitignored)
@@ -55,9 +55,13 @@ Quotes are stored in SQLite with a separate freshness index. A live observation 
 
 `data/ATTRIBUTION.md` lists dataset sources and their licenses. Missing JSON files are downloaded once into `data/` on first use.
 
+## Characters and sessions
+
+Account-wide settings (server, premium, default tax) are stored once. Each character keeps its own specs, focus pool, city, caps, budget, carry weight, island size, labourers and learned preferences. The header switcher selects the active character; `CharacterSessionTracker` closes the previous session, opens a new one, refreshes the hot set and stamps later capture events. A detected in-game switch wins over a manual selection. The official gameinfo API can resolve a character id.
+
 ## Journal data
 
-Every journal entry carries its own UTC timestamp and a run basis (realized or projected). profit equals revenue minus cost. Per-session, per-month, per-year and all-time totals are kept in indexed pre-aggregated buckets, so the period switcher does not need a schema change or a full scan.
+Every journal entry carries its own UTC timestamp, character, session and a run basis (realized or projected). Profit equals revenue minus cost. Per-character and combined session/month/year/all-time totals are kept in indexed pre-aggregated buckets, so the period switcher neither mixes characters nor needs a full scan.
 
 ## License
 

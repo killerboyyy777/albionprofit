@@ -14,21 +14,26 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 ## Where things live
 
 - `src/AlbionProfit.App/Data/` — AODP client, rate limiter, SQLite market cache, snapshots, dataset downloader and item catalogue.
+- `src/AlbionProfit.App/Views/`, `Styles/`, `Common/` — native WPF shell ported or adapted from Statistics Analysis (GPL-3.0); each ported file carries an origin header.
+- `src/AlbionProfit.App/Profile/` — account settings, per-character profiles, gameinfo resolver and `CharacterSessionTracker`.
 - `src/AlbionProfit.App/Journal/` — journal store. Its schema is a durable contract.
-- `src/AlbionProfit.Web/wwwroot/` — provisional web scaffold. The shell phase removes this project; UI becomes native WPF.
 - `data/` — downloaded datasets (JSON gitignored); sources and licenses are in `data/ATTRIBUTION.md`. `cache/` and `store/` are runtime state and gitignored.
 
 ## Data pipeline invariants
 
 All AODP traffic goes through `AodpClient`. `SnapshotService` decides what to request; it never writes quotes directly. A live observation marks a key fresh in `market_freshness`, and REST must skip fresh keys and keep the live row. On-demand reads are coalesced by their id/query signature. The server stays a config value with Europe as the default.
 
-## UI shell direction (next phase)
+## UI shell
 
-Native WPF on `net8.0-windows` with `UseWPF`; drop `src/AlbionProfit.Web`. Port Statistics Analysis's `MainWindow.xaml` and `Styles/*.xaml` nearly directly: borderless custom chrome with drag region, min/max/close, double-click maximize, native resize and Aero Snap, a ~90px status header (server, character, capture state, location, each with a status dot), a collapsible left navigation (icon + label tabs folding to icons), content area and footer. Keep its dark blue-gray palette (`#1D2329`, `#181E24`, `#14191F`, borders `#323B44`, text `#F3F6F8`, accent `#3AA6E8`, red/green/orange semantics). Every view, including the Journal, is WPF.
+Native WPF on `net8.0-windows` with `UseWPF`; the web project is gone. The shell mirrors Statistics Analysis: borderless chrome with drag region, min/max/close, double-click maximize, native resize and Aero Snap via `WM_NCHITTEST`, a ~90px status header (server, character, capture state, location, each with a status dot), a collapsible left navigation (icon + label tabs folding to icons), content area and footer. Palette: `#1D2329` background, `#181E24` / `#14191F` surfaces, `#323B44` borders, `#F3F6F8` text, `#3AA6E8` accent, red/green/orange semantics. Every view, including the Journal, is WPF.
+
+## Character and session invariant
+
+Account settings are shared; character settings are per name. `CharacterSessionTracker` owns the active character: a detected in-game change always wins over a manual pin, closes the previous character's session, starts a new one, updates the header, refreshes the hot set and stamps later events. Journal rows and period buckets carry the character and session; combined views sum across characters but never mix sessions. Capture integrations implement `ICharacterChangeSource` and call `ObserveLiveOrderAsync(..., characterName)`.
 
 ## Journal invariant
 
-Journal rows are write-once facts with an explicit UTC timestamp, session id and basis (`realized` or `projected`). Period totals for session, month, year and all-time are maintained in `journal_period_totals` and rebuilt from entries on demand. A new module records entries through `JournalStore`, never by writing SQLite directly. Any change to this schema must preserve the ability to aggregate by period without a migration.
+Journal rows are write-once facts with an explicit UTC timestamp, character, session id and basis (`realized` or `projected`). Period totals for session, month, year and all-time are maintained per character in `journal_period_totals` and rebuilt from entries on demand; combined totals sum across characters. A new module records entries through `JournalStore`, never by writing SQLite directly. Any change to this schema must preserve the ability to aggregate by period without a migration.
 
 ## Verification
 

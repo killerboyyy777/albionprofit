@@ -5,10 +5,9 @@ using Microsoft.Data.Sqlite;
 namespace AlbionProfit.App.Journal;
 
 /// <summary>
-/// Durable journal. Entries carry their own UTC timestamps; session/month/year/all-time
-/// totals live in indexed pre-aggregated buckets. Adding an entry updates the four buckets
-/// in the same transaction, so the period switcher reads a couple of rows instead of
-/// scanning history. Deletes rebuild the buckets from entries.
+/// Durable journal. Entries carry their own UTC timestamp, character and session;
+/// session/month/year/all-time totals live in indexed pre-aggregated buckets keyed by
+/// character as well. A combined view sums across characters without mixing sessions.
 /// </summary>
 public sealed class JournalStore : IAsyncDisposable
 {
@@ -20,12 +19,11 @@ public sealed class JournalStore : IAsyncDisposable
         if (string.IsNullOrWhiteSpace(databasePath))
             throw new ArgumentException("A database path is required.", nameof(databasePath));
 
-        var builder = new SqliteConnectionStringBuilder
+        _connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
             Pooling = false
-        };
-        _connection = new SqliteConnection(builder.ToString());
+        }.ToString());
         _connection.Open();
 
         if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
@@ -38,43 +36,48 @@ public sealed class JournalStore : IAsyncDisposable
         using var create = _connection.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS journal_entries (
-                id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                ts_ms       INTEGER NOT NULL,
-                ts_iso      TEXT NOT NULL,
-                session_id  TEXT NOT NULL,
-                year        INTEGER NOT NULL,
-                month       INTEGER NOT NULL,
-                module      TEXT NOT NULL,
-                item_id     TEXT NOT NULL DEFAULT '',
-                basis       TEXT NOT NULL CHECK (basis IN ('Realized', 'Projected')),
-                quantity    REAL NOT NULL DEFAULT 0,
-                revenue     REAL NOT NULL DEFAULT 0,
-                cost        REAL NOT NULL DEFAULT 0,
-                profit      REAL NOT NULL,
-                note        TEXT NOT NULL DEFAULT ''
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts_ms          INTEGER NOT NULL,
+                ts_iso         TEXT NOT NULL,
+                session_id     TEXT NOT NULL,
+                character_name TEXT NOT NULL DEFAULT '',
+                year           INTEGER NOT NULL,
+                month          INTEGER NOT NULL,
+                module         TEXT NOT NULL,
+                item_id        TEXT NOT NULL DEFAULT '',
+                basis          TEXT NOT NULL CHECK (basis IN ('Realized', 'Projected')),
+                quantity       REAL NOT NULL DEFAULT 0,
+                revenue        REAL NOT NULL DEFAULT 0,
+                cost           REAL NOT NULL DEFAULT 0,
+                profit         REAL NOT NULL,
+                note           TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS ix_journal_ts ON journal_entries(ts_ms);
             CREATE INDEX IF NOT EXISTS ix_journal_session_ts ON journal_entries(session_id, ts_ms);
+            CREATE INDEX IF NOT EXISTS ix_journal_character_ts ON journal_entries(character_name, ts_ms);
+            CREATE INDEX IF NOT EXISTS ix_journal_character_session ON journal_entries(character_name, session_id);
             CREATE INDEX IF NOT EXISTS ix_journal_month_basis ON journal_entries(year, month, basis);
             CREATE INDEX IF NOT EXISTS ix_journal_basis_ts ON journal_entries(basis, ts_ms);
 
-            CREATE TABLE IF NOT EXISTS journal_period_totals (
-                period        TEXT NOT NULL,
-                period_key    TEXT NOT NULL,
-                basis         TEXT NOT NULL,
-                entries       INTEGER NOT NULL,
-                profit        REAL NOT NULL,
-                revenue       REAL NOT NULL,
-                cost          REAL NOT NULL,
-                updated_ts_ms INTEGER NOT NULL,
-                PRIMARY KEY (period, period_key, basis)
+            CREATE TABLE IF NOT EXISTS journal_sessions (
+                character_name TEXT NOT NULL,
+                session_id     TEXT NOT NULL,
+                started_utc    TEXT NOT NULL,
+                closed_utc     TEXT,
+                PRIMARY KEY (character_name, session_id)
             );
             """;
         create.ExecuteNonQuery();
+
+        MigrateSchema();
         RebuildBuckets();
     }
 
-    public async Task<long> AddAsync(NewJournalEntry entry, CancellationToken cancellationToken = default)
+    public async Task<long> AddAsync(
+        NewJournalEntry entry,
+        string characterName = "",
+        string? sessionId = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entry);
         if (string.IsNullOrWhiteSpace(entry.SessionId)) throw new ArgumentException("A session id is required.", nameof(entry));
@@ -83,6 +86,7 @@ public sealed class JournalStore : IAsyncDisposable
         var timestampMs = utc.ToUnixTimeMilliseconds();
         var iso = utc.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
         var basis = entry.Basis.ToString();
+        var actualSession = sessionId ?? entry.SessionId;
 
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -93,13 +97,16 @@ public sealed class JournalStore : IAsyncDisposable
             insert.Transaction = transaction;
             insert.CommandText = """
                 INSERT INTO journal_entries
-                    (ts_ms, ts_iso, session_id, year, month, module, item_id, basis, quantity, revenue, cost, profit, note)
+                    (ts_ms, ts_iso, session_id, character_name, year, month, module, item_id,
+                     basis, quantity, revenue, cost, profit, note)
                 VALUES
-                    ($ts, $iso, $session, $year, $month, $module, $item, $basis, $qty, $revenue, $cost, $profit, $note);
+                    ($ts, $iso, $session, $character, $year, $month, $module, $item,
+                     $basis, $qty, $revenue, $cost, $profit, $note);
                 """;
             insert.Parameters.AddWithValue("$ts", timestampMs);
             insert.Parameters.AddWithValue("$iso", iso);
-            insert.Parameters.AddWithValue("$session", entry.SessionId);
+            insert.Parameters.AddWithValue("$session", actualSession);
+            insert.Parameters.AddWithValue("$character", characterName ?? "");
             insert.Parameters.AddWithValue("$year", utc.Year);
             insert.Parameters.AddWithValue("$month", utc.Month);
             insert.Parameters.AddWithValue("$module", entry.Module);
@@ -111,14 +118,15 @@ public sealed class JournalStore : IAsyncDisposable
             insert.Parameters.AddWithValue("$profit", entry.Profit);
             insert.Parameters.AddWithValue("$note", entry.Note ?? "");
             await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
             await using var idCommand = _connection.CreateCommand();
             idCommand.Transaction = transaction;
             idCommand.CommandText = "SELECT last_insert_rowid()";
             var id = (long)(await idCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
 
-            foreach (var (period, key) in KeysFor(utc, entry.SessionId))
-                await UpsertBucketAsync(transaction, period, key, basis, entry.Profit, entry.Revenue, entry.Cost,
-                    timestampMs, cancellationToken).ConfigureAwait(false);
+            foreach (var (period, key) in KeysFor(utc, actualSession))
+                await UpsertBucketAsync(transaction, period, key, characterName ?? "", basis,
+                    entry.Profit, entry.Revenue, entry.Cost, timestampMs, cancellationToken).ConfigureAwait(false);
 
             transaction.Commit();
             return id;
@@ -130,20 +138,25 @@ public sealed class JournalStore : IAsyncDisposable
     }
 
     public async Task<JournalPeriodSummary> GetSummaryAsync(
-        JournalPeriod period, string? key = null, CancellationToken cancellationToken = default)
+        JournalPeriod period,
+        string? key = null,
+        string? characterName = null,
+        CancellationToken cancellationToken = default)
     {
         var resolved = await ResolveKeyAsync(period, key, cancellationToken).ConfigureAwait(false);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await using var command = _connection.CreateCommand();
-            command.CommandText = """
+            command.CommandText = $"""
                 SELECT basis, entries, profit, revenue, cost
                 FROM journal_period_totals
-                WHERE period = $period AND period_key = $key;
+                WHERE period = $period AND period_key = $key
+                {(characterName is null ? "" : "AND character_name = $character")};
                 """;
             command.Parameters.AddWithValue("$period", PeriodName(period));
             command.Parameters.AddWithValue("$key", resolved);
+            if (characterName is not null) command.Parameters.AddWithValue("$character", characterName);
 
             var realized = 0d;
             var projected = 0d;
@@ -157,9 +170,9 @@ public sealed class JournalStore : IAsyncDisposable
                 revenue += reader.GetDouble(3);
                 cost += reader.GetDouble(4);
                 if (reader.GetString(0) == nameof(ProfitBasis.Realized))
-                    realized = reader.GetDouble(2);
+                    realized += reader.GetDouble(2);
                 else
-                    projected = reader.GetDouble(2);
+                    projected += reader.GetDouble(2);
             }
 
             return new JournalPeriodSummary(period, resolved, entries, realized, projected, revenue, cost);
@@ -171,17 +184,21 @@ public sealed class JournalStore : IAsyncDisposable
     }
 
     public async Task<IReadOnlyList<JournalEntry>> ListAsync(
-        JournalPeriod period, string? key = null, CancellationToken cancellationToken = default)
+        JournalPeriod period,
+        string? key = null,
+        string? characterName = null,
+        CancellationToken cancellationToken = default)
     {
         var resolved = await ResolveKeyAsync(period, key, cancellationToken).ConfigureAwait(false);
-        var (where, parameters) = WhereClause(period, resolved);
+        var (where, parameters) = WhereClause(period, resolved, characterName);
 
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await using var command = _connection.CreateCommand();
             command.CommandText = $"""
-                SELECT id, ts_ms, session_id, module, item_id, basis, quantity, revenue, cost, profit, note
+                SELECT id, ts_ms, session_id, character_name, module, item_id, basis,
+                       quantity, revenue, cost, profit, note
                 FROM journal_entries
                 WHERE {where}
                 ORDER BY ts_ms DESC;
@@ -198,12 +215,13 @@ public sealed class JournalStore : IAsyncDisposable
                     reader.GetString(2),
                     reader.GetString(3),
                     reader.GetString(4),
-                    Enum.Parse<ProfitBasis>(reader.GetString(5)),
-                    reader.GetDouble(6),
+                    reader.GetString(5),
+                    Enum.Parse<ProfitBasis>(reader.GetString(6)),
                     reader.GetDouble(7),
                     reader.GetDouble(8),
                     reader.GetDouble(9),
-                    reader.GetString(10)));
+                    reader.GetDouble(10),
+                    reader.GetString(11)));
             }
             return entries;
         }
@@ -213,11 +231,11 @@ public sealed class JournalStore : IAsyncDisposable
         }
     }
 
-    /// <summary>Running realized/projected tally for the period switcher, one point per UTC day.</summary>
     public async Task<IReadOnlyList<TallyPoint>> GetRunningTallyAsync(
-        JournalPeriod period, string? key = null, CancellationToken cancellationToken = default)
+        JournalPeriod period, string? key = null, string? characterName = null,
+        CancellationToken cancellationToken = default)
     {
-        var entries = await ListAsync(period, key, cancellationToken).ConfigureAwait(false);
+        var entries = await ListAsync(period, key, characterName, cancellationToken).ConfigureAwait(false);
         var running = new SortedDictionary<DateTime, (double Realized, double Projected)>();
         foreach (var entry in entries)
         {
@@ -236,6 +254,50 @@ public sealed class JournalStore : IAsyncDisposable
             projected += pair.Value.Projected;
             return new TallyPoint(new DateTimeOffset(pair.Key, TimeSpan.Zero), realized, projected);
         }).ToArray();
+    }
+
+    public Task StartSessionAsync(string characterName, string sessionId, DateTimeOffset startedUtc,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync("""
+            INSERT OR IGNORE INTO journal_sessions(character_name, session_id, started_utc)
+            VALUES ($character, $session, $started);
+            """, command =>
+            {
+                command.Parameters.AddWithValue("$character", characterName);
+                command.Parameters.AddWithValue("$session", sessionId);
+                command.Parameters.AddWithValue("$started", Format(startedUtc));
+            }, cancellationToken);
+
+    public Task CloseSessionAsync(string characterName, string sessionId, DateTimeOffset closedUtc,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync("""
+            UPDATE journal_sessions SET closed_utc = $closed
+            WHERE character_name = $character AND session_id = $session AND closed_utc IS NULL;
+            """, command =>
+            {
+                command.Parameters.AddWithValue("$character", characterName);
+                command.Parameters.AddWithValue("$session", sessionId);
+                command.Parameters.AddWithValue("$closed", Format(closedUtc));
+            }, cancellationToken);
+
+    public async Task<string?> GetOpenSessionAsync(string characterName, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = """
+                SELECT session_id FROM journal_sessions
+                WHERE character_name = $character AND closed_utc IS NULL
+                ORDER BY started_utc DESC LIMIT 1;
+                """;
+            command.Parameters.AddWithValue("$character", characterName);
+            return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task<IReadOnlyList<string>> ListSessionsAsync(CancellationToken cancellationToken = default)
@@ -287,18 +349,19 @@ public sealed class JournalStore : IAsyncDisposable
     }
 
     public async Task ExportCsvAsync(
-        string path, JournalPeriod period, string? key = null, CancellationToken cancellationToken = default)
+        string path, JournalPeriod period, string? key = null, string? characterName = null,
+        CancellationToken cancellationToken = default)
     {
-        var entries = await ListAsync(period, key, cancellationToken).ConfigureAwait(false);
+        var entries = await ListAsync(period, key, characterName, cancellationToken).ConfigureAwait(false);
         await using var writer = new StreamWriter(path, false, Encoding.UTF8);
-        await writer.WriteLineAsync("id,timestamp_utc,session,module,item,basis,quantity,revenue,cost,profit,note");
+        await writer.WriteLineAsync("id,timestamp_utc,character,session,module,item,basis,quantity,revenue,cost,profit,note");
         foreach (var entry in entries)
         {
             await writer.WriteLineAsync(string.Join(",", new[]
             {
                 entry.Id.ToString(CultureInfo.InvariantCulture),
                 entry.Timestamp.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
-                Csv(entry.SessionId), Csv(entry.Module), Csv(entry.ItemId),
+                Csv(entry.CharacterName), Csv(entry.SessionId), Csv(entry.Module), Csv(entry.ItemId),
                 entry.Basis.ToString(),
                 entry.Quantity.ToString("R", CultureInfo.InvariantCulture),
                 entry.Revenue.ToString("R", CultureInfo.InvariantCulture),
@@ -309,7 +372,6 @@ public sealed class JournalStore : IAsyncDisposable
         }
     }
 
-    /// <summary>Rebuilds every bucket from entries. Used on open and after a delete.</summary>
     public async Task RebuildBucketsAsync(CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -332,16 +394,33 @@ public sealed class JournalStore : IAsyncDisposable
         command.ExecuteNonQuery();
     }
 
+    private async Task ExecuteAsync(string sql, Action<SqliteCommand> configure, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = sql;
+            configure(command);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     private async Task UpsertBucketAsync(
-        SqliteTransaction transaction, string period, string key, string basis,
+        SqliteTransaction transaction, string period, string key, string character, string basis,
         double profit, double revenue, double cost, long timestampMs, CancellationToken cancellationToken)
     {
         await using var command = _connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO journal_period_totals(period, period_key, basis, entries, profit, revenue, cost, updated_ts_ms)
-            VALUES ($p, $k, $b, 1, $profit, $revenue, $cost, $ts)
-            ON CONFLICT(period, period_key, basis) DO UPDATE SET
+            INSERT INTO journal_period_totals
+                (period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
+            VALUES ($p, $k, $b, $c, 1, $profit, $revenue, $cost, $ts)
+            ON CONFLICT(period, period_key, basis, character_name) DO UPDATE SET
                 entries = entries + 1,
                 profit = profit + excluded.profit,
                 revenue = revenue + excluded.revenue,
@@ -351,6 +430,7 @@ public sealed class JournalStore : IAsyncDisposable
         command.Parameters.AddWithValue("$p", period);
         command.Parameters.AddWithValue("$k", key);
         command.Parameters.AddWithValue("$b", basis);
+        command.Parameters.AddWithValue("$c", character);
         command.Parameters.AddWithValue("$profit", profit);
         command.Parameters.AddWithValue("$revenue", revenue);
         command.Parameters.AddWithValue("$cost", cost);
@@ -379,7 +459,8 @@ public sealed class JournalStore : IAsyncDisposable
         }
     }
 
-    private static (string Where, List<(string Name, object Value)>) WhereClause(JournalPeriod period, string key)
+    private static (string Where, List<(string Name, object Value)>) WhereClause(
+        JournalPeriod period, string key, string? characterName)
     {
         var parameters = new List<(string, object)>();
         var where = period switch
@@ -406,6 +487,12 @@ public sealed class JournalStore : IAsyncDisposable
         else if (period == JournalPeriod.Year)
             throw new ArgumentException("A year key must look like yyyy.", nameof(key));
 
+        if (characterName is not null)
+        {
+            where += " AND character_name = $character";
+            parameters.Add(("$character", (object)characterName));
+        }
+
         return (where, parameters);
     }
 
@@ -429,24 +516,90 @@ public sealed class JournalStore : IAsyncDisposable
             ? "\"" + value.Replace("\"", "\"\"") + "\""
             : value;
 
+    private void MigrateSchema()
+    {
+        if (!HasColumn("journal_entries", "character_name"))
+        {
+            using var add = _connection.CreateCommand();
+            add.CommandText = "ALTER TABLE journal_entries ADD COLUMN character_name TEXT NOT NULL DEFAULT ''";
+            add.ExecuteNonQuery();
+        }
+
+        // Buckets are rebuilt from entries at startup, so the old table can simply be replaced.
+        if (!HasColumn("journal_period_totals", "character_name"))
+        {
+            using var replace = _connection.CreateCommand();
+            replace.CommandText = """
+                DROP TABLE IF EXISTS journal_period_totals;
+                CREATE TABLE journal_period_totals (
+                    period        TEXT NOT NULL,
+                    period_key    TEXT NOT NULL,
+                    basis         TEXT NOT NULL,
+                    character_name TEXT NOT NULL DEFAULT '',
+                    entries       INTEGER NOT NULL,
+                    profit        REAL NOT NULL,
+                    revenue       REAL NOT NULL,
+                    cost          REAL NOT NULL,
+                    updated_ts_ms INTEGER NOT NULL,
+                    PRIMARY KEY (period, period_key, basis, character_name)
+                );
+                CREATE INDEX IF NOT EXISTS ix_journal_totals_character
+                    ON journal_period_totals(character_name, period, period_key);
+                """;
+            replace.ExecuteNonQuery();
+        }
+
+        using var totals = _connection.CreateCommand();
+        totals.CommandText = """
+            CREATE TABLE IF NOT EXISTS journal_period_totals (
+                period        TEXT NOT NULL,
+                period_key    TEXT NOT NULL,
+                basis         TEXT NOT NULL,
+                character_name TEXT NOT NULL DEFAULT '',
+                entries       INTEGER NOT NULL,
+                profit        REAL NOT NULL,
+                revenue       REAL NOT NULL,
+                cost          REAL NOT NULL,
+                updated_ts_ms INTEGER NOT NULL,
+                PRIMARY KEY (period, period_key, basis, character_name)
+            );
+            CREATE INDEX IF NOT EXISTS ix_journal_totals_character
+                ON journal_period_totals(character_name, period, period_key);
+            """;
+        totals.ExecuteNonQuery();
+    }
+
+    private bool HasColumn(string table, string column)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = $"PRAGMA table_info({table})";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            if (string.Equals(reader.GetString(1), column, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    private static string Format(DateTimeOffset value) =>
+        value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
     private const string RebuildSql = """
         DELETE FROM journal_period_totals;
 
-        INSERT INTO journal_period_totals(period, period_key, basis, entries, profit, revenue, cost, updated_ts_ms)
-        SELECT 'session', session_id, basis, COUNT(*), SUM(profit), SUM(revenue), SUM(cost), MAX(ts_ms)
-        FROM journal_entries GROUP BY session_id, basis;
+        INSERT INTO journal_period_totals(period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
+        SELECT 'session', session_id, basis, character_name, COUNT(*), SUM(profit), SUM(revenue), SUM(cost), MAX(ts_ms)
+        FROM journal_entries GROUP BY session_id, character_name, basis;
 
-        INSERT INTO journal_period_totals(period, period_key, basis, entries, profit, revenue, cost, updated_ts_ms)
-        SELECT 'month', printf('%04d-%02d', year, month), basis, COUNT(*), SUM(profit), SUM(revenue), SUM(cost), MAX(ts_ms)
-        FROM journal_entries GROUP BY year, month, basis;
+        INSERT INTO journal_period_totals(period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
+        SELECT 'month', printf('%04d-%02d', year, month), basis, character_name, COUNT(*), SUM(profit), SUM(revenue), SUM(cost), MAX(ts_ms)
+        FROM journal_entries GROUP BY year, month, character_name, basis;
 
-        INSERT INTO journal_period_totals(period, period_key, basis, entries, profit, revenue, cost, updated_ts_ms)
-        SELECT 'year', printf('%04d', year), basis, COUNT(*), SUM(profit), SUM(revenue), SUM(cost), MAX(ts_ms)
-        FROM journal_entries GROUP BY year, basis;
+        INSERT INTO journal_period_totals(period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
+        SELECT 'year', printf('%04d', year), basis, character_name, COUNT(*), SUM(profit), SUM(revenue), SUM(cost), MAX(ts_ms)
+        FROM journal_entries GROUP BY year, character_name, basis;
 
-        INSERT INTO journal_period_totals(period, period_key, basis, entries, profit, revenue, cost, updated_ts_ms)
-        SELECT 'all', 'all', basis, COUNT(*), SUM(profit), SUM(revenue), SUM(cost), MAX(ts_ms)
-        FROM journal_entries GROUP BY basis;
+        INSERT INTO journal_period_totals(period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
+        SELECT 'all', 'all', basis, character_name, COUNT(*), SUM(profit), SUM(revenue), SUM(cost), MAX(ts_ms)
+        FROM journal_entries GROUP BY character_name, basis;
         """;
 
     public ValueTask DisposeAsync()

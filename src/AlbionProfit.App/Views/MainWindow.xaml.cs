@@ -1,0 +1,87 @@
+using System.Windows;
+using AlbionProfit.App.Common;
+using AlbionProfit.App.Services;
+using AlbionProfit.App.ViewModels;
+
+namespace AlbionProfit.App.Views;
+
+/// <summary>
+/// Shell adapted from Statistics Analysis (Triky313/AlbionOnline-StatisticsAnalysis),
+/// GPL-3.0. Wiring is local: the service locator replaces SA's view-model/service graph.
+/// </summary>
+public partial class MainWindow : Window
+{
+    private readonly WindowChromeController _chrome;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        _chrome = new WindowChromeController(this, MaximizedButton, ResizeMode.NoResize);
+        Closing += MainWindow_Closing;
+
+        var viewModel = new MainWindowViewModel
+        {
+            ServerStatusText = AppServices.Account.Server,
+            CaptureStatusText = AppServices.Sessions.IsCaptureActive
+                ? "Capture connected"
+                : "Capture offline (Photon port pending)",
+            CharacterStatusText = string.IsNullOrWhiteSpace(AppServices.Sessions.CurrentCharacter)
+                ? "No character set"
+                : AppServices.Sessions.CurrentCharacter,
+            IsCharacterDetected = !string.IsNullOrWhiteSpace(AppServices.Sessions.CurrentCharacter),
+            LocationStatusText = "Location unknown"
+        };
+
+        AddModules(viewModel);
+        DataContext = viewModel;
+    }
+
+    private static void AddModules(MainWindowViewModel viewModel)
+    {
+        Add(viewModel, "Dashboard", "▣", "Session overview: P&L, hot-set coverage and market freshness.");
+        Add(viewModel, "Flipper", "⇄", "City-to-city and city-to-Black-Market arbitrage from the snapshot.");
+        Add(viewModel, "Sniper", "◎", "Cheap live sell orders with Black Market resale margin.");
+        Add(viewModel, "Crafting", "⚒", "Full recipe tree with station fee, return rate and focus.");
+        Add(viewModel, "Refining", "◈", "Refining margins with the +40 refining specialization.");
+        Add(viewModel, "Cooking / Alchemy", "⚗", "Batch meals and potions with nutrition and focus.");
+        Add(viewModel, "Enchanting", "✦", "Rune, soul and relic upgrade steps with quality kept.");
+        Add(viewModel, "Laborers / Journals", "▤", "Journal fill costs, fame per resource and labourer types.");
+        Add(viewModel, "Island", "△", "Farming plots and pastures; processing buildings come later.");
+        Add(viewModel, "Transport", "⛟", "Routes with carry weight, budget and tax.");
+        Add(viewModel, "Optimizer", "∑", "Ranked opportunities with configurable weights.");
+        Add(viewModel, "Journal", "▦", "Session, month, year and all-time P&L with CSV export.");
+        Add(viewModel, "Trade Monitor", "⇅", "Ported trade monitoring from live capture (later phase).");
+        Add(viewModel, "Storage / Gathering", "▥", "Storage and gathering history (later phase).");
+        Add(viewModel, "Loot Log", "☠", "Loot events with 120 s dedup and player reconciliation (later).");
+
+        var profileView = new ProfileView { DataContext = AppServices.ProfileViewModel };
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Profile",
+            Glyph = "☺",
+            Description = "Character settings and the hot-set source.",
+            View = profileView
+        });
+        Add(viewModel, "Settings", "⚙", "Server, data refresh and display settings (later phase).");
+
+        viewModel.SelectedModule = viewModel.Modules[0];
+    }
+
+    private static void Add(MainWindowViewModel viewModel, string title, string glyph, string description) =>
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = title,
+            Glyph = glyph,
+            Description = description,
+            View = new PlaceholderView { Title = title, Description = description }
+        });
+
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void MaximizeButton_Click(object sender, RoutedEventArgs e) => _chrome.ToggleMaximize();
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e) => _chrome.Dispose();
+}

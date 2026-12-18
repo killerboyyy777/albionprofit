@@ -1,0 +1,153 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows.Input;
+using AlbionProfit.App.Common;
+using AlbionProfit.App.Profile;
+using AlbionProfit.App.Services;
+
+namespace AlbionProfit.App.ViewModels;
+
+public sealed class ModuleItem
+{
+    public string Title { get; init; } = "";
+
+    public string Glyph { get; init; } = "";
+
+    public string Description { get; init; } = "";
+
+    public object View { get; init; } = new();
+}
+
+public sealed class MainWindowViewModel : INotifyPropertyChanged
+{
+    private bool _isNavigationMenuOpen = true;
+    private ModuleItem? _selectedModule;
+    private string _serverStatusText = "europe";
+    private string _characterStatusText = "No character";
+    private string _captureStatusText = "Capture offline";
+    private string _locationStatusText = "Location unknown";
+    private bool _isServerDetected = true;
+    private CharacterProfile? _activeCharacter;
+    private bool _syncingCharacter;
+
+    public MainWindowViewModel()
+    {
+        ToggleNavigationCommand = new RelayCommand(() => IsNavigationMenuOpen = !IsNavigationMenuOpen);
+
+        foreach (var character in AppServices.ProfileViewModel.Characters) Characters.Add(character);
+        _activeCharacter = AppServices.ProfileViewModel.ActiveCharacter;
+        AppServices.Sessions.CharacterSwitched += Sessions_CharacterSwitched;
+    }
+
+    public ObservableCollection<CharacterProfile> Characters { get; } = [];
+
+    public CharacterProfile? ActiveCharacter
+    {
+        get => _activeCharacter;
+        set
+        {
+            if (_syncingCharacter || ReferenceEquals(_activeCharacter, value)) return;
+            _activeCharacter = value;
+            OnPropertyChanged(nameof(ActiveCharacter));
+            if (value is not null) _ = AppServices.Sessions.ManualSwitchAsync(value.Name);
+        }
+    }
+
+    private void Sessions_CharacterSwitched(object? sender, CharacterChangedEventArgs e)
+    {
+        _syncingCharacter = true;
+        _activeCharacter = Characters.FirstOrDefault(c => string.Equals(c.Name, e.CharacterName, StringComparison.Ordinal));
+        OnPropertyChanged(nameof(ActiveCharacter));
+        CharacterStatusText = e.CharacterName;
+        IsCharacterDetected = true;
+        _syncingCharacter = false;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public bool IsNavigationMenuOpen
+    {
+        get => _isNavigationMenuOpen;
+        set
+        {
+            if (SetProperty(ref _isNavigationMenuOpen, value))
+                OnPropertyChanged(nameof(NavigationMenuWidth));
+        }
+    }
+
+    public double NavigationMenuWidth => _isNavigationMenuOpen ? 190 : 54;
+
+    public ICommand ToggleNavigationCommand { get; }
+
+    public ObservableCollection<ModuleItem> Modules { get; } = [];
+
+    public ModuleItem? SelectedModule
+    {
+        get => _selectedModule;
+        set => SetProperty(ref _selectedModule, value);
+    }
+
+    public string ServerStatusText
+    {
+        get => _serverStatusText;
+        set => SetProperty(ref _serverStatusText, value);
+    }
+
+    public string CharacterStatusText
+    {
+        get => _characterStatusText;
+        set => SetProperty(ref _characterStatusText, value);
+    }
+
+    public string CaptureStatusText
+    {
+        get => _captureStatusText;
+        set => SetProperty(ref _captureStatusText, value);
+    }
+
+    public string LocationStatusText
+    {
+        get => _locationStatusText;
+        set => SetProperty(ref _locationStatusText, value);
+    }
+
+    public bool IsServerDetected
+    {
+        get => _isServerDetected;
+        set => SetProperty(ref _isServerDetected, value);
+    }
+
+    private bool _isCharacterDetected;
+    private bool _isCaptureDetected;
+    private bool _isLocationDetected;
+
+    public bool IsCharacterDetected
+    {
+        get => _isCharacterDetected;
+        set => SetProperty(ref _isCharacterDetected, value);
+    }
+
+    public bool IsCaptureDetected
+    {
+        get => _isCaptureDetected;
+        set => SetProperty(ref _isCaptureDetected, value);
+    }
+
+    public bool IsLocationDetected
+    {
+        get => _isLocationDetected;
+        set => SetProperty(ref _isLocationDetected, value);
+    }
+
+    private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return false;
+        field = value;
+        OnPropertyChanged(name);
+        return true;
+    }
+
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}

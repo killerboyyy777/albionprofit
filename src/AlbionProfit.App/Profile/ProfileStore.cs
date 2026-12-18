@@ -1,0 +1,322 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace AlbionProfit.App.Profile;
+
+/// <summary>
+/// Durable account settings plus one row per character, keyed by character name.
+/// Exactly one character is active; the capture and the hot set follow that row.
+/// </summary>
+public sealed class ProfileStore : IAsyncDisposable
+{
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
+
+    private readonly SqliteConnection _connection;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    public ProfileStore(string databasePath)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath))
+            throw new ArgumentException("A database path is required.", nameof(databasePath));
+
+        _connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Pooling = false
+        }.ToString());
+        _connection.Open();
+
+        using var create = _connection.CreateCommand();
+        create.CommandText = """
+            CREATE TABLE IF NOT EXISTS account_settings (
+                id              INTEGER PRIMARY KEY CHECK (id = 1),
+                server          TEXT NOT NULL DEFAULT 'europe',
+                premium         INTEGER NOT NULL DEFAULT 0,
+                default_tax     REAL NOT NULL DEFAULT 0.08
+            );
+            CREATE TABLE IF NOT EXISTS characters (
+                name            TEXT PRIMARY KEY,
+                player_id       TEXT NOT NULL DEFAULT '',
+                focus_pool      INTEGER NOT NULL DEFAULT 30000,
+                city            TEXT NOT NULL DEFAULT 'Bridgewatch',
+                budget          REAL NOT NULL DEFAULT 1000000,
+                carry_weight    REAL NOT NULL DEFAULT 400,
+                island_size     INTEGER NOT NULL DEFAULT 1,
+                tier_caps       TEXT NOT NULL DEFAULT '{}',
+                enchant_caps    TEXT NOT NULL DEFAULT '{}',
+                spec_levels     TEXT NOT NULL DEFAULT '{}',
+                laborer_counts  TEXT NOT NULL DEFAULT '{}',
+                preferences     TEXT NOT NULL DEFAULT '{}',
+                is_active       INTEGER NOT NULL DEFAULT 0,
+                updated_utc     TEXT NOT NULL
+            );
+            INSERT OR IGNORE INTO account_settings(id, server, premium, default_tax)
+            VALUES (1, 'europe', 0, 0.08);
+            """;
+        create.ExecuteNonQuery();
+
+        MigrateLegacySingleCharacter();
+    }
+
+    public async Task<ProfileState> LoadStateAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var account = new AccountSettings();
+            await using (var accountCommand = _connection.CreateCommand())
+            {
+                accountCommand.CommandText = "SELECT server, premium, default_tax FROM account_settings WHERE id = 1";
+                await using var reader = await accountCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    account.Server = reader.GetString(0);
+                    account.Premium = reader.GetInt64(1) != 0;
+                    account.DefaultTaxRate = reader.GetDouble(2);
+                }
+            }
+
+            var characters = new List<CharacterProfile>();
+            CharacterProfile? active = null;
+            await using (var command = _connection.CreateCommand())
+            {
+                command.CommandText = "SELECT * FROM characters ORDER BY is_active DESC, name";
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    var character = new CharacterProfile
+                    {
+                        Name = reader.GetString(reader.GetOrdinal("name")),
+                        PlayerId = reader.GetString(reader.GetOrdinal("player_id")),
+                        FocusPool = (int)reader.GetInt64(reader.GetOrdinal("focus_pool")),
+                        City = reader.GetString(reader.GetOrdinal("city")),
+                        Budget = reader.GetDouble(reader.GetOrdinal("budget")),
+                        CarryWeight = reader.GetDouble(reader.GetOrdinal("carry_weight")),
+                        IslandSize = (int)reader.GetInt64(reader.GetOrdinal("island_size")),
+                        TierCaps = ReadMap(reader, "tier_caps"),
+                        EnchantCaps = ReadMap(reader, "enchant_caps"),
+                        SpecLevels = ReadMap(reader, "spec_levels"),
+                        LaborerCounts = ReadMap(reader, "laborer_counts"),
+                        LearnedPreferences = ReadStringMap(reader, "preferences")
+                    };
+                    characters.Add(character);
+                    if (reader.GetInt64(reader.GetOrdinal("is_active")) != 0) active = character;
+                }
+            }
+
+            active ??= characters.FirstOrDefault();
+            return new ProfileState(account, characters, active);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task SaveAccountAsync(AccountSettings account, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO account_settings(id, server, premium, default_tax) VALUES (1, $server, $premium, $tax)
+                ON CONFLICT(id) DO UPDATE SET
+                    server = excluded.server, premium = excluded.premium, default_tax = excluded.default_tax;
+                """;
+            command.Parameters.AddWithValue("$server", account.Server ?? "europe");
+            command.Parameters.AddWithValue("$premium", account.Premium ? 1 : 0);
+            command.Parameters.AddWithValue("$tax", account.DefaultTaxRate);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task SaveCharacterAsync(CharacterProfile character, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(character);
+        if (string.IsNullOrWhiteSpace(character.Name))
+            throw new ArgumentException("A character name is required.", nameof(character));
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var transaction = _connection.BeginTransaction();
+            await using var command = _connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO characters
+                    (name, player_id, focus_pool, city, budget, carry_weight, island_size,
+                     tier_caps, enchant_caps, spec_levels, laborer_counts, preferences, is_active, updated_utc)
+                VALUES
+                    ($name, $player, $focus, $city, $budget, $weight, $island,
+                     $tiers, $enchants, $specs, $laborers, $preferences,
+                     CASE WHEN NOT EXISTS (SELECT 1 FROM characters WHERE is_active = 1) THEN 1 ELSE 0 END,
+                     $updated)
+                ON CONFLICT(name) DO UPDATE SET
+                    player_id = excluded.player_id, focus_pool = excluded.focus_pool,
+                    city = excluded.city, budget = excluded.budget,
+                    carry_weight = excluded.carry_weight, island_size = excluded.island_size,
+                    tier_caps = excluded.tier_caps, enchant_caps = excluded.enchant_caps,
+                    spec_levels = excluded.spec_levels, laborer_counts = excluded.laborer_counts,
+                    preferences = excluded.preferences, updated_utc = excluded.updated_utc;
+                """;
+            AddCharacterParameters(command, character);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            transaction.Commit();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task SetActiveAsync(string name, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var transaction = _connection.BeginTransaction();
+            await using var find = _connection.CreateCommand();
+            find.Transaction = transaction;
+            find.CommandText = "SELECT COUNT(*) FROM characters WHERE name = $name";
+            find.Parameters.AddWithValue("$name", name);
+            if ((long)(await find.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))! == 0)
+                throw new InvalidOperationException($"Character '{name}' is not in the profile.");
+
+            await using var clear = _connection.CreateCommand();
+            clear.Transaction = transaction;
+            clear.CommandText = "UPDATE characters SET is_active = 0 WHERE is_active = 1";
+            await clear.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            await using var activate = _connection.CreateCommand();
+            activate.Transaction = transaction;
+            activate.CommandText = "UPDATE characters SET is_active = 1 WHERE name = $name";
+            activate.Parameters.AddWithValue("$name", name);
+            await activate.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            transaction.Commit();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task DeleteCharacterAsync(string name, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var transaction = _connection.BeginTransaction();
+            await using var delete = _connection.CreateCommand();
+            delete.Transaction = transaction;
+            delete.CommandText = "DELETE FROM characters WHERE name = $name";
+            delete.Parameters.AddWithValue("$name", name);
+            await delete.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            await using var ensureActive = _connection.CreateCommand();
+            ensureActive.Transaction = transaction;
+            ensureActive.CommandText = """
+                UPDATE characters SET is_active = 1
+                WHERE NOT EXISTS (SELECT 1 FROM characters WHERE is_active = 1)
+                  AND name = (SELECT name FROM characters ORDER BY name LIMIT 1);
+                """;
+            await ensureActive.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            transaction.Commit();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private void AddCharacterParameters(SqliteCommand command, CharacterProfile character)
+    {
+        command.Parameters.AddWithValue("$name", character.Name);
+        command.Parameters.AddWithValue("$player", character.PlayerId ?? "");
+        command.Parameters.AddWithValue("$focus", character.FocusPool);
+        command.Parameters.AddWithValue("$city", character.City ?? "");
+        command.Parameters.AddWithValue("$budget", character.Budget);
+        command.Parameters.AddWithValue("$weight", character.CarryWeight);
+        command.Parameters.AddWithValue("$island", character.IslandSize);
+        command.Parameters.AddWithValue("$tiers", Serialize(character.TierCaps));
+        command.Parameters.AddWithValue("$enchants", Serialize(character.EnchantCaps));
+        command.Parameters.AddWithValue("$specs", Serialize(character.SpecLevels));
+        command.Parameters.AddWithValue("$laborers", Serialize(character.LaborerCounts));
+        command.Parameters.AddWithValue("$preferences",
+            JsonSerializer.Serialize(character.LearnedPreferences ?? new Dictionary<string, string>(StringComparer.Ordinal), Json));
+        command.Parameters.AddWithValue("$updated", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+    }
+
+    private static Dictionary<string, int> ReadMap(SqliteDataReader reader, string column) =>
+        JsonSerializer.Deserialize<Dictionary<string, int>>(reader.GetString(reader.GetOrdinal(column)), Json)
+        ?? new Dictionary<string, int>(StringComparer.Ordinal);
+
+    private static Dictionary<string, string> ReadStringMap(SqliteDataReader reader, string column) =>
+        JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(reader.GetOrdinal(column)), Json)
+        ?? new Dictionary<string, string>(StringComparer.Ordinal);
+
+    private static string Serialize(Dictionary<string, int> map) =>
+        JsonSerializer.Serialize(map ?? new Dictionary<string, int>(StringComparer.Ordinal), Json);
+
+    private void MigrateLegacySingleCharacter()
+    {
+        using var table = _connection.CreateCommand();
+        table.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'character_profile'";
+        if ((long)table.ExecuteScalar()! == 0) return;
+
+        using var read = _connection.CreateCommand();
+        read.CommandText = "SELECT * FROM character_profile WHERE id = 1";
+        using var reader = read.ExecuteReader();
+        if (!reader.Read()) return;
+
+        var name = reader.GetString(reader.GetOrdinal("character_name"));
+        using var migrate = _connection.CreateCommand();
+        migrate.CommandText = """
+            INSERT OR IGNORE INTO characters
+                (name, focus_pool, city, budget, carry_weight, island_size,
+                 tier_caps, enchant_caps, spec_levels, laborer_counts, is_active, updated_utc)
+            VALUES ($name, $focus, $city, $budget, $weight, $island,
+                    $tiers, $enchants, $specs, $laborers, 1, $updated);
+            """;
+        migrate.Parameters.AddWithValue("$name", string.IsNullOrWhiteSpace(name) ? "Unnamed" : name);
+        migrate.Parameters.AddWithValue("$focus", reader.GetInt64(reader.GetOrdinal("focus_pool")));
+        migrate.Parameters.AddWithValue("$city", reader.GetString(reader.GetOrdinal("city")));
+        migrate.Parameters.AddWithValue("$budget", reader.GetDouble(reader.GetOrdinal("budget")));
+        migrate.Parameters.AddWithValue("$weight", reader.GetDouble(reader.GetOrdinal("carry_weight")));
+        migrate.Parameters.AddWithValue("$island", reader.GetInt64(reader.GetOrdinal("island_size")));
+        migrate.Parameters.AddWithValue("$tiers", reader.GetString(reader.GetOrdinal("tier_caps")));
+        migrate.Parameters.AddWithValue("$enchants", reader.GetString(reader.GetOrdinal("enchant_caps")));
+        migrate.Parameters.AddWithValue("$specs", reader.GetString(reader.GetOrdinal("spec_levels")));
+        migrate.Parameters.AddWithValue("$laborers", reader.GetString(reader.GetOrdinal("laborer_counts")));
+        migrate.Parameters.AddWithValue("$updated", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+        reader.Close();
+        migrate.ExecuteNonQuery();
+
+        using var account = _connection.CreateCommand();
+        account.CommandText = """
+            UPDATE account_settings SET
+                server = (SELECT server FROM character_profile WHERE id = 1),
+                premium = (SELECT premium FROM character_profile WHERE id = 1),
+                default_tax = (SELECT tax_rate FROM character_profile WHERE id = 1)
+            WHERE id = 1;
+            """;
+        account.ExecuteNonQuery();
+
+        using var drop = _connection.CreateCommand();
+        drop.CommandText = "DROP TABLE character_profile";
+        drop.ExecuteNonQuery();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _connection.Dispose();
+        _gate.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

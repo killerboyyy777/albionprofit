@@ -106,7 +106,7 @@ public sealed class JournalStoreTests
             await store.ExportCsvAsync(path, JournalPeriod.Session, "s1");
             var lines = await File.ReadAllLinesAsync(path);
             Assert.Equal(3, lines.Length);
-            Assert.StartsWith("id,timestamp_utc,session", lines[0]);
+            Assert.StartsWith("id,timestamp_utc,character,session", lines[0]);
             Assert.Contains(lines, line => line.Contains("\"sold, one\""));
         }
         finally

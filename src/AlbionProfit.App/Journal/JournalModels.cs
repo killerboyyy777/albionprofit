@@ -35,6 +35,7 @@ public sealed record JournalEntry(
     long Id,
     DateTimeOffset Timestamp,
     string SessionId,
+    string CharacterName,
     string Module,
     string ItemId,
     ProfitBasis Basis,

@@ -18,7 +18,8 @@ public sealed record MarketQuote(
     DateTimeOffset? BuyPriceMaxAt,
     DateTimeOffset ObservedUtc,
     QuoteSource Source,
-    long FreshUntilMs)
+    long FreshUntilMs,
+    string CharacterName = "")
 {
     public string Key => KeyFor(ItemId, Location, Quality);
 

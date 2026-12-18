@@ -93,13 +93,15 @@ public sealed class SnapshotService
         long sellPriceMin,
         long buyPriceMax,
         DateTimeOffset? observedAt = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string characterName = "")
     {
         var now = _time.UtcNow;
         var quote = new MarketQuote(
             _options.Server, itemId, location, quality,
             sellPriceMin, observedAt, buyPriceMax, observedAt,
-            now, QuoteSource.Live, (now + _options.LiveFreshnessTtl).ToUnixTimeMilliseconds());
+            now, QuoteSource.Live, (now + _options.LiveFreshnessTtl).ToUnixTimeMilliseconds(),
+            characterName);
         await _store.UpsertQuotesAsync([quote], cancellationToken).ConfigureAwait(false);
     }
 

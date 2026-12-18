@@ -64,6 +64,7 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 observed_utc  TEXT NOT NULL,
                 source        TEXT NOT NULL,
                 fresh_until_ms INTEGER NOT NULL,
+                character_name TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (server, item_id, location, quality)
             );
             CREATE INDEX IF NOT EXISTS ix_market_quotes_fresh ON market_quotes(server, fresh_until_ms);
@@ -87,6 +88,23 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
             );
             """;
         create.ExecuteNonQuery();
+
+        if (!HasColumn("market_quotes", "character_name"))
+        {
+            using var add = _connection.CreateCommand();
+            add.CommandText = "ALTER TABLE market_quotes ADD COLUMN character_name TEXT NOT NULL DEFAULT ''";
+            add.ExecuteNonQuery();
+        }
+    }
+
+    private bool HasColumn(string table, string column)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = $"PRAGMA table_info({table})";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            if (string.Equals(reader.GetString(1), column, StringComparison.Ordinal)) return true;
+        return false;
     }
 
     public async Task<CachedResponse?> GetAsync(string key, CancellationToken cancellationToken = default)
@@ -186,10 +204,10 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
             command.CommandText = """
                 INSERT INTO market_quotes
                     (server, item_id, location, quality, sell_min, sell_at, buy_max, buy_at,
-                     observed_utc, source, fresh_until_ms)
+                     observed_utc, source, fresh_until_ms, character_name)
                 VALUES
                     ($server, $item, $location, $quality, $sell, $sellAt, $buy, $buyAt,
-                     $observed, $source, $fresh)
+                     $observed, $source, $fresh, $character)
                 ON CONFLICT(server, item_id, location, quality) DO UPDATE SET
                     sell_min = excluded.sell_min, sell_at = excluded.sell_at,
                     buy_max = excluded.buy_max, buy_at = excluded.buy_at,
@@ -221,6 +239,7 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 command.Parameters.AddWithValue("$observed", Format(quote.ObservedUtc));
                 command.Parameters.AddWithValue("$source", source);
                 command.Parameters.AddWithValue("$fresh", quote.FreshUntilMs);
+                command.Parameters.AddWithValue("$character", quote.CharacterName ?? "");
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
                 freshCommand.Parameters.Clear();
@@ -258,7 +277,7 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
             await using var command = _connection.CreateCommand();
             command.CommandText = """
                 SELECT item_id, location, quality, sell_min, sell_at, buy_max, buy_at,
-                       observed_utc, source, fresh_until_ms
+                       observed_utc, source, fresh_until_ms, character_name
                 FROM market_quotes WHERE server = $server;
                 """;
             command.Parameters.AddWithValue("$server", server);
@@ -279,7 +298,8 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                     reader.GetInt64(5), ParseOptional(reader, 6),
                     DateTimeOffset.Parse(reader.GetString(7), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
                     Enum.Parse<QuoteSource>(reader.GetString(8)),
-                    reader.GetInt64(9)));
+                    reader.GetInt64(9),
+                    reader.GetString(10)));
             }
             return quotes;
         }
