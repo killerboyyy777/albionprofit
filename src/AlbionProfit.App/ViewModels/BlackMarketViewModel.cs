@@ -1,0 +1,94 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows.Data;
+using System.Windows.Input;
+using AlbionProfit.App.Calc;
+using AlbionProfit.App.Common;
+using AlbionProfit.App.Profile;
+using AlbionProfit.App.Services;
+
+namespace AlbionProfit.App.ViewModels;
+
+public sealed class BlackMarketViewModel : INotifyPropertyChanged
+{
+    private FlipResult? _selectedRow;
+    private string _status = "Caerleon buy orders to Black Market buy orders.";
+
+    public BlackMarketViewModel()
+    {
+        ScanCommand = new RelayCommand(ScanAsync);
+        AddToWatchlistCommand = new RelayCommand(AddToWatchlistAsync, _ => SelectedRow is not null);
+        RowsView = CollectionViewSource.GetDefaultView(Rows);
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public ObservableCollection<FlipResult> Rows { get; } = [];
+
+    public ICollectionView RowsView { get; }
+
+    public ICommand ScanCommand { get; }
+
+    public ICommand AddToWatchlistCommand { get; }
+
+    public FlipResult? SelectedRow
+    {
+        get => _selectedRow;
+        set
+        {
+            if (SetProperty(ref _selectedRow, value))
+                (AddToWatchlistCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        }
+    }
+
+    public string Status
+    {
+        get => _status;
+        set => SetProperty(ref _status, value);
+    }
+
+    public async Task ScanAsync()
+    {
+        var ids = AppServices.CurrentHotSet.Take(150).ToArray();
+        if (ids.Length == 0)
+        {
+            Status = "No hot-set items yet. Save a profile or add a watchlist item first.";
+            return;
+        }
+
+        Status = "Scanning snapshot and orderbooks…";
+        try
+        {
+            var results = await AppServices.BlackMarket.ScanAsync(
+                AppServices.Account.Server, ids, AppServices.Account,
+                AppServices.ActiveCharacter ?? new CharacterProfile(),
+                AppServices.TimePerFlip, TimeSpan.FromMinutes(10),
+                AppServices.FlipFilters, default).ConfigureAwait(true);
+
+            Rows.Clear();
+            foreach (var row in results.Where(row => row.IsAllowed)) Rows.Add(row);
+            RowsView.Refresh();
+            Status = $"{Rows.Count} instant flips · orderbook used where the snapshot was old";
+        }
+        catch (Exception exception)
+        {
+            Status = exception.Message;
+        }
+    }
+
+    private async Task AddToWatchlistAsync()
+    {
+        if (SelectedRow is null) return;
+        await AppServices.AddToWatchlistAsync(SelectedRow.ItemId).ConfigureAwait(true);
+        Status = $"{SelectedRow.ItemId} added to watchlist and hot set.";
+    }
+
+    private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return false;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        return true;
+    }
+}

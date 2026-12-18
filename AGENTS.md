@@ -13,11 +13,16 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 
 ## Where things live
 
-- `src/AlbionProfit.App/Data/` — AODP client, rate limiter, SQLite market cache, snapshots, dataset downloader and item catalogue.
+- `src/AlbionProfit.App/Data/` — AODP client, rate limiter, SQLite market cache, snapshots, dataset downloader, item catalogue and watchlist.
+- `src/AlbionProfit.App/Calc/` — flip calculator, snapshot/Black Market scanners and history statistics.
 - `src/AlbionProfit.App/Views/`, `Styles/`, `Common/` — native WPF shell ported or adapted from Statistics Analysis (GPL-3.0); each ported file carries an origin header.
 - `src/AlbionProfit.App/Profile/` — account settings, per-character profiles, gameinfo resolver and `CharacterSessionTracker`.
 - `src/AlbionProfit.App/Journal/` — journal store. Its schema is a durable contract.
 - `data/` — downloaded datasets (JSON gitignored); sources and licenses are in `data/ATTRIBUTION.md`. `cache/` and `store/` are runtime state and gitignored.
+
+## Market math invariants
+
+`FlipCalculator` is the only place that computes flip profit. Sales tax is 8% without premium and 4% with it; the 2.5% setup fee applies only to posted orders, never to filled ones. ROI is net profit divided by buy price; silver/hour uses a configurable round-trip time. Every opportunity passes volume, age, tier/enchant and troll-median filters before it reaches a view. Black Market flips use orderbook orders when the snapshot is stale.
 
 ## Data pipeline invariants
 

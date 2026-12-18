@@ -63,6 +63,18 @@ public sealed class AodpClient
         CancellationToken cancellationToken = default) =>
         GetAsync<AodpPrice>("prices", itemIds, query, _options.PriceCacheTtl, cancellationToken);
 
+    public Task<IReadOnlyList<AodpOrderbook>> GetOrderbooksAsync(
+        IReadOnlyList<string> itemIds,
+        AodpQuery? query = null,
+        CancellationToken cancellationToken = default) =>
+        GetAsync<AodpOrderbook>("orderbook", itemIds, query, _options.OrderbookCacheTtl, cancellationToken);
+
+    public Task<IReadOnlyList<AodpHistoryBlock>> GetHistoryDataAsync(
+        IReadOnlyList<string> itemIds,
+        AodpQuery? query = null,
+        CancellationToken cancellationToken = default) =>
+        GetAsync<AodpHistoryBlock>("history", itemIds, query, _options.HistoryCacheTtl, cancellationToken);
+
     public Task<IReadOnlyList<T>> GetHistoryAsync<T>(
         IReadOnlyList<string> itemIds,
         AodpQuery? query = null,

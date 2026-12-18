@@ -1,7 +1,9 @@
 using System.Net.Http;
+using AlbionProfit.App.Calc;
 using AlbionProfit.App.Data;
 using AlbionProfit.App.Journal;
 using AlbionProfit.App.Profile;
+using AlbionProfit.App.ViewModels;
 
 namespace AlbionProfit.App.Services;
 
@@ -9,6 +11,7 @@ namespace AlbionProfit.App.Services;
 public static class AppServices
 {
     private static IReadOnlyList<string> _hotSet = [];
+    private static IReadOnlyList<string> _watchlistIds = [];
 
     public static string CacheDirectory { get; private set; } = "";
 
@@ -31,6 +34,20 @@ public static class AppServices
     public static ProfileViewModel ProfileViewModel { get; private set; } = null!;
 
     public static CharacterSessionTracker Sessions { get; private set; } = null!;
+
+    public static WatchlistStore Watchlist { get; private set; } = null!;
+
+    public static FlipScanner Flipper { get; private set; } = null!;
+
+    public static BlackMarketScanner BlackMarket { get; private set; } = null!;
+
+    public static FlipperViewModel FlipperViewModel { get; private set; } = null!;
+
+    public static BlackMarketViewModel BlackMarketViewModel { get; private set; } = null!;
+
+    public static FlipFilterOptions FlipFilters { get; } = new();
+
+    public static TimeSpan TimePerFlip { get; set; } = TimeSpan.FromSeconds(90);
 
     public static AccountSettings Account => ProfileState.Account;
 
@@ -72,18 +89,32 @@ public static class AppServices
         ProfileViewModel = new ProfileViewModel(Profiles, ProfileState, identityResolver);
 
         Snapshots = new SnapshotService(Aodp, Market, time, new SnapshotOptions { Server = Account.Server });
+        Flipper = new FlipScanner(Market, Aodp, Catalog, time);
+        BlackMarket = new BlackMarketScanner(Market, Aodp, Catalog, time);
+        FlipperViewModel = new FlipperViewModel();
+        BlackMarketViewModel = new BlackMarketViewModel();
+
+        Watchlist = new WatchlistStore(Path.Combine(StoreDirectory, "watchlist.db"));
+        _watchlistIds = await Watchlist.ListAsync(cancellationToken).ConfigureAwait(true);
 
         Sessions = new CharacterSessionTracker(Profiles, ProfileViewModel, Journal, RefreshHotSet);
         await Sessions.StartWithCharacterAsync(ActiveCharacter?.Name ?? "").ConfigureAwait(true);
         RefreshHotSet();
     }
 
+    /// <summary>Adds an inspected row to the watchlist and folds it into the hot set.</summary>
+    public static async Task AddToWatchlistAsync(string itemId, CancellationToken cancellationToken = default)
+    {
+        await Watchlist.AddAsync(itemId, cancellationToken).ConfigureAwait(true);
+        _watchlistIds = await Watchlist.ListAsync(cancellationToken).ConfigureAwait(true);
+        RefreshHotSet();
+    }
+
     private static void RefreshHotSet()
     {
         var active = ActiveCharacter;
-        _hotSet = active is null
-            ? []
-            : ProfileHotSet.Derive(Catalog, active, 250);
+        var derived = active is null ? [] : ProfileHotSet.Derive(Catalog, active, 250);
+        _hotSet = derived.Concat(_watchlistIds).Distinct(StringComparer.Ordinal).Take(500).ToArray();
     }
 
     /// <summary>Seam for the ported capture: auto-switch uses detected, manual selection does not.</summary>

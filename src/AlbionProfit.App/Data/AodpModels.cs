@@ -26,6 +26,63 @@ public sealed record AodpPrice
     public string BuyPriceMaxDate { get; init; } = "";
 }
 
+public sealed record AodpOrder
+{
+    [JsonPropertyName("price")]
+    public long Price { get; init; }
+
+    [JsonPropertyName("amount")]
+    public long Amount { get; init; }
+
+    [JsonPropertyName("updated_at")]
+    public string UpdatedAt { get; init; } = "";
+}
+
+public sealed record AodpOrderbook
+{
+    [JsonPropertyName("item_id")]
+    public string ItemId { get; init; } = "";
+
+    [JsonPropertyName("city")]
+    public string City { get; init; } = "";
+
+    [JsonPropertyName("quality")]
+    public int Quality { get; init; }
+
+    [JsonPropertyName("sell")]
+    public List<AodpOrder>? Sell { get; init; }
+
+    [JsonPropertyName("buy")]
+    public List<AodpOrder>? Buy { get; init; }
+}
+
+public sealed record AodpHistoryPoint
+{
+    [JsonPropertyName("item_count")]
+    public long ItemCount { get; init; }
+
+    [JsonPropertyName("avg_price")]
+    public double AvgPrice { get; init; }
+
+    [JsonPropertyName("timestamp")]
+    public string Timestamp { get; init; } = "";
+}
+
+public sealed record AodpHistoryBlock
+{
+    [JsonPropertyName("location")]
+    public string Location { get; init; } = "";
+
+    [JsonPropertyName("item_id")]
+    public string ItemId { get; init; } = "";
+
+    [JsonPropertyName("quality")]
+    public int Quality { get; init; }
+
+    [JsonPropertyName("data")]
+    public List<AodpHistoryPoint>? Data { get; init; }
+}
+
 /// <summary>Query parameters shared by the stats endpoints. Values are encoded by ToQueryString.</summary>
 public sealed record AodpQuery
 {

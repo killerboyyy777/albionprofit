@@ -40,7 +40,20 @@ public partial class MainWindow : Window
     private static void AddModules(MainWindowViewModel viewModel)
     {
         Add(viewModel, "Dashboard", "▣", "Session overview: P&L, hot-set coverage and market freshness.");
-        Add(viewModel, "Flipper", "⇄", "City-to-city and city-to-Black-Market arbitrage from the snapshot.");
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Flipper",
+            Glyph = "⇄",
+            Description = "City-to-city and city-to-Black-Market arbitrage from the snapshot.",
+            View = new FlipperView { DataContext = AppServices.FlipperViewModel }
+        });
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Black Market",
+            Glyph = "₿",
+            Description = "Caerleon buy to Black Market instant sell, orderbook-backed when stale.",
+            View = new BlackMarketView { DataContext = AppServices.BlackMarketViewModel }
+        });
         Add(viewModel, "Sniper", "◎", "Cheap live sell orders with Black Market resale margin.");
         Add(viewModel, "Crafting", "⚒", "Full recipe tree with station fee, return rate and focus.");
         Add(viewModel, "Refining", "◈", "Refining margins with the +40 refining specialization.");
