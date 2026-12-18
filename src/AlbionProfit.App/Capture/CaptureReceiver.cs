@@ -1,0 +1,111 @@
+using System.Globalization;
+using AlbionProfit.App.Capture.PhotonPackageParser;
+using AlbionProfit.App.Profile;
+
+namespace AlbionProfit.App.Capture;
+
+/// <summary>
+/// Decodes the packet shapes we need today: character detection and market orders.
+/// The real market-order operation code and parameter layout still need in-game
+/// verification; the synthetic layout below is exercised by the unit tests.
+/// </summary>
+public sealed class MarketOrderEventDecoder
+{
+    public byte? OperationCode { get; set; }
+
+    public bool TryDecode(byte operationCode, IReadOnlyDictionary<byte, object> parameters,
+        DateTimeOffset timestamp, string character, out MarketOrderEvent domainEvent)
+    {
+        domainEvent = null!;
+        if (!OperationCode.HasValue || operationCode != OperationCode.Value) return false;
+        return TryDecode(parameters, timestamp, character, out domainEvent);
+    }
+
+    public bool TryDecode(IReadOnlyDictionary<byte, object> parameters, DateTimeOffset timestamp,
+        string character, out MarketOrderEvent domainEvent)
+    {
+        domainEvent = null!;
+        if (!TryText(parameters, 0, out var itemId)
+            || !TryText(parameters, 1, out var city)
+            || !TryNumber(parameters, 2, out var quality)
+            || !TryNumber(parameters, 3, out var sellPrice)
+            || !TryNumber(parameters, 4, out var sellAmount)
+            || !TryNumber(parameters, 5, out var buyPrice)
+            || !TryNumber(parameters, 6, out var buyAmount))
+            return false;
+
+        domainEvent = new MarketOrderEvent(itemId, city, (int)quality, (long)sellPrice, (long)sellAmount,
+            (long)buyPrice, (long)buyAmount, timestamp, character);
+        return true;
+    }
+
+    private static bool TryText(IReadOnlyDictionary<byte, object> parameters, byte key, out string value)
+    {
+        value = "";
+        if (!parameters.TryGetValue(key, out var raw)) return false;
+        value = raw as string ?? (raw as byte[] is { } bytes ? Encoding.UTF8.GetString(bytes) : "");
+        return value.Length > 0;
+    }
+
+    private static bool TryNumber(IReadOnlyDictionary<byte, object> parameters, byte key, out long value)
+    {
+        value = 0;
+        return parameters.TryGetValue(key, out var raw)
+               && raw is not null
+               && long.TryParse(Convert.ToString(raw, CultureInfo.InvariantCulture),
+                   NumberStyles.Any, CultureInfo.InvariantCulture, out value);
+    }
+}
+
+/// <summary>Photon parser that publishes domain events for character and market changes.</summary>
+public sealed class CaptureReceiver : PhotonParser, ICharacterChangeSource
+{
+    public const byte NewCharacterEventCode = 29;
+
+    private readonly IEventBus _bus;
+    private readonly MarketOrderEventDecoder _orders = new();
+    private readonly Func<string> _activeCharacter;
+    private readonly Func<string> _server;
+
+    public CaptureReceiver(
+        IEventBus bus,
+        Func<string>? activeCharacter = null,
+        Func<string>? server = null)
+    {
+        _bus = bus ?? throw new ArgumentNullException(nameof(bus));
+        _activeCharacter = activeCharacter ?? (() => "");
+        _server = server ?? (() => "europe");
+    }
+
+    public MarketOrderEventDecoder Orders => _orders;
+
+    public event EventHandler<CharacterChangedEventArgs>? CharacterChanged;
+
+    protected override void OnRequest(byte operationCode, Dictionary<byte, object> parameters)
+    {
+    }
+
+    protected override void OnResponse(byte operationCode, short returnCode, string debugMessage,
+        Dictionary<byte, object> parameters)
+    {
+        if (_orders.TryDecode(operationCode, parameters, DateTimeOffset.UtcNow, _activeCharacter(), out var order))
+            _ = _bus.PublishAsync(order);
+    }
+
+    protected override void OnEvent(byte code, Dictionary<byte, object> parameters)
+    {
+        if (code != NewCharacterEventCode) return;
+        var name = parameters.TryGetValue(1, out var rawName)
+            ? rawName as string ?? (rawName as byte[] is { } bytes ? Encoding.UTF8.GetString(bytes) : "")
+            : "";
+        if (name.Length == 0) return;
+
+        var playerId = parameters.TryGetValue(7, out var rawId) ? Convert.ToString(rawId, CultureInfo.InvariantCulture) ?? "" : "";
+        var guild = parameters.TryGetValue(8, out var rawGuild) ? rawGuild as string : null;
+        var server = _server();
+        var timestamp = DateTimeOffset.UtcNow;
+
+        _ = _bus.PublishAsync(new CharacterDetectedEvent(name, playerId, guild, server, timestamp));
+        CharacterChanged?.Invoke(this, new CharacterChangedEventArgs(name));
+    }
+}

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
+using AlbionProfit.App.Capture;
 using AlbionProfit.App.Common;
 using AlbionProfit.App.Profile;
 using AlbionProfit.App.Services;
@@ -38,7 +39,21 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         foreach (var character in AppServices.ProfileViewModel.Characters) Characters.Add(character);
         _activeCharacter = AppServices.ProfileViewModel.ActiveCharacter;
         AppServices.Sessions.CharacterSwitched += Sessions_CharacterSwitched;
+        AppServices.Capture.StatusChanged += Capture_StatusChanged;
     }
+
+    /// <summary>Header dots for capture/server/character state.</summary>
+    public void ApplyCaptureStatus(CaptureStatusEvent status)
+    {
+        IsCaptureDetected = status.GameDataDetected;
+        CaptureStatusText = status.IsRunning
+            ? status.GameDataDetected ? "Capture live" : "Capture listening"
+            : "Capture offline";
+        if (!string.IsNullOrWhiteSpace(status.Server)) ServerStatusText = status.Server;
+        if (!string.IsNullOrWhiteSpace(status.Character)) CharacterStatusText = status.Character;
+    }
+
+    private void Capture_StatusChanged(object? sender, CaptureStatusEvent status) => ApplyCaptureStatus(status);
 
     public ObservableCollection<CharacterProfile> Characters { get; } = [];
 

@@ -14,11 +14,16 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 ## Where things live
 
 - `src/AlbionProfit.App/Data/` — AODP client, rate limiter, SQLite market cache, snapshots, dataset downloader, item catalogue and watchlist.
-- `src/AlbionProfit.App/Calc/` — flip calculator, snapshot/Black Market scanners and history statistics.
+- `src/AlbionProfit.App/Calc/` — flip calculator, snapshot/Black Market scanners, sniper math and history statistics.
+- `src/AlbionProfit.App/Capture/` — Photon parser/protocol ported from Statistics Analysis (GPL-3.0), event bus, host and handlers.
 - `src/AlbionProfit.App/Views/`, `Styles/`, `Common/` — native WPF shell ported or adapted from Statistics Analysis (GPL-3.0); each ported file carries an origin header.
 - `src/AlbionProfit.App/Profile/` — account settings, per-character profiles, gameinfo resolver and `CharacterSessionTracker`.
 - `src/AlbionProfit.App/Journal/` — journal store. Its schema is a durable contract.
 - `data/` — downloaded datasets (JSON gitignored); sources and licenses are in `data/ATTRIBUTION.md`. `cache/` and `store/` are runtime state and gitignored.
+
+## Capture invariants
+
+`CaptureReceiver` is the only producer of character and market-order domain events; handlers go through `EventBus`. Character detection auto-switches the active session; manual selection still works when no capture is running. Market orders feed `ObserveLiveOrderAsync` with the character active at the time. Capture backends are injected through `ICaptureBackend` — the Npcap/raw-socket implementations still need the SA packet libraries and in-game verification. Every ported file keeps its GPL-3.0 origin header.
 
 ## Market math invariants
 

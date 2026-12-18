@@ -1,5 +1,6 @@
 using System.Net.Http;
 using AlbionProfit.App.Calc;
+using AlbionProfit.App.Capture;
 using AlbionProfit.App.Data;
 using AlbionProfit.App.Journal;
 using AlbionProfit.App.Profile;
@@ -44,6 +45,16 @@ public static class AppServices
     public static FlipperViewModel FlipperViewModel { get; private set; } = null!;
 
     public static BlackMarketViewModel BlackMarketViewModel { get; private set; } = null!;
+
+    public static SniperViewModel SniperViewModel { get; private set; } = null!;
+
+    public static SettingsViewModel SettingsViewModel { get; private set; } = null!;
+
+    public static IEventBus CaptureBus { get; private set; } = null!;
+
+    public static CaptureReceiver CaptureReceiver { get; private set; } = null!;
+
+    public static CaptureHost Capture { get; private set; } = null!;
 
     public static FlipFilterOptions FlipFilters { get; } = new();
 
@@ -100,6 +111,18 @@ public static class AppServices
         Sessions = new CharacterSessionTracker(Profiles, ProfileViewModel, Journal, RefreshHotSet);
         await Sessions.StartWithCharacterAsync(ActiveCharacter?.Name ?? "").ConfigureAwait(true);
         RefreshHotSet();
+
+        CaptureBus = new EventBus();
+        CaptureReceiver = new CaptureReceiver(CaptureBus,
+            () => ActiveCharacter?.Name ?? "", () => Account.Server);
+        Capture = new CaptureHost(CaptureBus, CaptureReceiver);
+        var characterHandler = new CharacterDetectionHandler(Sessions);
+        var orderHandler = new MarketOrderHandler(Snapshots);
+        CaptureBus.Subscribe<CharacterDetectedEvent>(domainEvent => _ = characterHandler.HandleAsync(domainEvent));
+        CaptureBus.Subscribe<MarketOrderEvent>(domainEvent => _ = orderHandler.HandleAsync(domainEvent));
+
+        SniperViewModel = new SniperViewModel();
+        SettingsViewModel = new SettingsViewModel();
     }
 
     /// <summary>Adds an inspected row to the watchlist and folds it into the hot set.</summary>

@@ -12,7 +12,7 @@ A local Windows tool that answers one question for a single Albion Online charac
 
 ## Current status
 
-The AODP data layer, snapshot pipeline, item catalogue and the native WPF shell are in place. The Profile, Flipper and Black Market views are fully wired to SQLite and REST; the other tabs have skeleton views. Market modules and calculators are built incrementally; see the tab list below for the intended shape.
+The AODP data layer, snapshot pipeline, item catalogue, native WPF shell and capture foundation are in place. The Profile, Flipper, Black Market, Sniper and Settings views are wired; the other tabs have skeleton views. Market modules and calculators are built incrementally; see the tab list below for the intended shape.
 
 Planned tabs: Flipper, Sniper, Black Market instant flips, Deal scanner, Crafting, Refining, Cooking/alchemy, Enchanting, Laborers/journals, Island (farming and pastures first), Transport, Optimizer, Journal, Profile.
 
@@ -23,6 +23,7 @@ Later phases also add ported trade monitoring, item search, storage and gatherin
 ```
 src/AlbionProfit.App     WPF shell and C# core (data, profile, calculators, scanner, journal)
   Calc/                  flip calculator, snapshot scanner, Black Market scanner, history stats
+  Capture/               ported Photon parser/protocol, event bus, capture host and handlers
   Views/Styles/Common    shell ported/adapted from Statistics Analysis (GPL-3.0)
 data/                    static datasets, downloaded once on demand (gitignored JSON)
 tests/AlbionProfit.Tests xUnit tests
@@ -59,6 +60,12 @@ Quotes are stored in SQLite with a separate freshness index. A live observation 
 ## Flip math
 
 A flip buys at a city's lowest standing sell order and exits either by filling a buy order (sales tax only: 8%, or 4% with premium) or by posting a sell order (sales tax plus a 2.5% setup fee). Results show net profit, ROI and silver/hour from a configurable round-trip time. Filters use 7-day volume, order age, the active character's tier/enchant caps and a troll-order cutoff at a configurable multiple of the 7-day median. Black Market instant flips fall back to the orderbook endpoint when the snapshot is old.
+
+## Capture foundation
+
+The Photon package parser and Protocol18 libraries are ported from Statistics Analysis (GPL-3.0). Parsed packets become domain events on an in-process bus: character detection drives `CharacterSessionTracker`, and market orders feed the live freshness index and the Sniper view. Npcap and raw-socket provider selection, start/stop and header status events are in place; capture backends are injected so everything is testable headless.
+
+Still needs verification with the game running: the live market-order operation code and parameter layout (the decoder currently uses a documented synthetic layout), the character event code and parameter positions, and the Npcap/raw-socket backends themselves (the injected backends are not yet ported from SA's `LibpcapPacketProvider` and `SocketsPacketProvider`). Encrypted packets are skipped by the ported parser, as in the original.
 
 ## Characters and sessions
 

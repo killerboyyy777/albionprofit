@@ -54,7 +54,13 @@ public partial class MainWindow : Window
             Description = "Caerleon buy to Black Market instant sell, orderbook-backed when stale.",
             View = new BlackMarketView { DataContext = AppServices.BlackMarketViewModel }
         });
-        Add(viewModel, "Sniper", "◎", "Cheap live sell orders with Black Market resale margin.");
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Sniper",
+            Glyph = "◎",
+            Description = "Cheap live sell orders with Black Market resale margin.",
+            View = new SniperView { DataContext = AppServices.SniperViewModel }
+        });
         Add(viewModel, "Crafting", "⚒", "Full recipe tree with station fee, return rate and focus.");
         Add(viewModel, "Refining", "◈", "Refining margins with the +40 refining specialization.");
         Add(viewModel, "Cooking / Alchemy", "⚗", "Batch meals and potions with nutrition and focus.");
@@ -76,7 +82,13 @@ public partial class MainWindow : Window
             Description = "Character settings and the hot-set source.",
             View = profileView
         });
-        Add(viewModel, "Settings", "⚙", "Server, data refresh and display settings (later phase).");
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Settings",
+            Glyph = "⚙",
+            Description = "Capture source selection and start/stop controls.",
+            View = new SettingsView { DataContext = AppServices.SettingsViewModel }
+        });
 
         viewModel.SelectedModule = viewModel.Modules[0];
     }
