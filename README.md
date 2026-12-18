@@ -95,6 +95,10 @@ Still needs verification with the game running: the live market-order operation 
 
 Account-wide settings (server, premium, default tax) are stored once. Each character keeps its own specs, focus pool, city, caps, budget, carry weight, island size, labourers and learned preferences. The header switcher selects the active character; `CharacterSessionTracker` closes the previous session, opens a new one, refreshes the hot set and stamps later capture events. A detected in-game switch wins over a manual selection. The official gameinfo API can resolve a character id.
 
+## Deal scanner and alerts
+
+Per-character watchlist rules (item, quality, city, max buy, min margin) are editable from a Watchlist panel and the Flipper/Black Market views. `DealScanner` runs on a configurable interval, evaluates the hot set and watchlist through the shared rules with doability applied, and raises in-app alerts when profit/ROI and module thresholds are met. Alerts appear in a header badge and an Alert Center panel with dismiss, snooze and jump-to-item; duplicates are suppressed until a deal changes materially. Settings persist the interval, thresholds and module toggles per account.
+
 ## Journal data
 
 `JournalService` records trade/craft/refine/island/loot/manual entries with character, session, timestamp, item, quantity, realized silver and projected silver. The Journal view switches between session/month/year/all-time and between one character and all characters, shows realized/projected KPIs and best item, supports manual add/edit/delete, and exports/imports the filtered CSV. Wallet changes from capture and "mark taken/placed" actions from the calculator views already feed it; automatic trade/loot capture feeds plug into `IJournalFeed`. Per-character and combined period totals are kept in indexed buckets, so the switcher neither mixes characters nor needs a full scan.

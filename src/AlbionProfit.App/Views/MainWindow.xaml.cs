@@ -41,6 +41,18 @@ public partial class MainWindow : Window
     {
         viewModel.Modules.Add(new ModuleItem
         {
+            Title = "Alerts", Glyph = "⚑",
+            Description = "In-app deal alerts with dismiss, snooze and jump-to-item.",
+            View = new AlertCenterView { DataContext = AppServices.AlertCenterViewModel }
+        });
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Watchlist", Glyph = "★",
+            Description = "Per-character item rules with price and margin thresholds.",
+            View = new WatchlistView { DataContext = AppServices.WatchlistViewModel }
+        });
+        viewModel.Modules.Add(new ModuleItem
+        {
             Title = "Dashboard", Glyph = "▣",
             Description = "Best opportunities now, snapshot age and capture state.",
             View = new DashboardView { DataContext = AppServices.DashboardViewModel }

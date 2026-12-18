@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Windows;
 using System.Windows.Input;
 using AlbionProfit.App.Capture;
 using AlbionProfit.App.Common;
@@ -41,6 +42,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         _activeCharacter = AppServices.ProfileViewModel.ActiveCharacter;
         AppServices.Sessions.CharacterSwitched += Sessions_CharacterSwitched;
         AppServices.Capture.StatusChanged += Capture_StatusChanged;
+        AppServices.Alerts.Changed += Alerts_Changed;
         RefreshWallet();
     }
 
@@ -56,6 +58,20 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     }
 
     private void Capture_StatusChanged(object? sender, CaptureStatusEvent status) => ApplyCaptureStatus(status);
+
+    public int AlertCount => AppServices.Alerts.Visible(DateTimeOffset.UtcNow).Count;
+
+    public ICommand ShowAlertsCommand { get; } = new RelayCommand(() =>
+    {
+        var window = Application.Current?.MainWindow;
+        if (window?.DataContext is MainWindowViewModel viewModel)
+        {
+            var alertModule = viewModel.Modules.FirstOrDefault(module => module.Title == "Alerts");
+            if (alertModule is not null) viewModel.SelectedModule = alertModule;
+        }
+    });
+
+    private void Alerts_Changed(object? sender, EventArgs e) => OnPropertyChanged(nameof(AlertCount));
 
     public string WalletText
     {

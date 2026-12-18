@@ -17,6 +17,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     {
         StartCommand = new RelayCommand(Start);
         StopCommand = new RelayCommand(Stop);
+        SaveAlertsCommand = new RelayCommand(SaveAlerts);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -38,6 +39,16 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public ICommand StartCommand { get; }
 
     public ICommand StopCommand { get; }
+
+    public ICommand SaveAlertsCommand { get; }
+
+    public AlertSettings Alerts => AppServices.AlertSettings;
+
+    private async void SaveAlerts()
+    {
+        await AppServices.SaveAlertSettingsAsync(Alerts).ConfigureAwait(true);
+        Status = "Alert thresholds and module toggles saved.";
+    }
 
     public bool StartWithGame
     {

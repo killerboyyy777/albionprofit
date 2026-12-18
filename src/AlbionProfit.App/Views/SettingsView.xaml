@@ -27,6 +27,35 @@
                   IsChecked="{Binding StartAtLogin}"
                   Foreground="{StaticResource SolidColorBrush.Text.1}" />
 
+        <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                   Text="Deal scanner (per account)" />
+        <StackPanel Orientation="Horizontal">
+            <Label Content="Interval s" Style="{StaticResource FormLabelStyle}" />
+            <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Alerts.ScanIntervalSeconds}" />
+            <Label Content="Min profit" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+            <TextBox Width="90" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Alerts.MinProfit}" />
+            <Label Content="Min ROI %" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+            <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Alerts.MinRoi}" />
+            <Button Margin="12,0,0,0" Content="Save alerts" Style="{StaticResource PrimaryButtonStyle}"
+                    Command="{Binding SaveAlertsCommand}" />
+        </StackPanel>
+        <WrapPanel Margin="0,6,0,0">
+            <CheckBox Content="Flipper" IsChecked="{Binding Alerts.Flipper}" Margin="0,0,12,0"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            <CheckBox Content="Black Market" IsChecked="{Binding Alerts.BlackMarket}" Margin="0,0,12,0"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            <CheckBox Content="Crafting" IsChecked="{Binding Alerts.Crafting}" Margin="0,0,12,0"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            <CheckBox Content="Refining" IsChecked="{Binding Alerts.Refining}" Margin="0,0,12,0"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            <CheckBox Content="Island" IsChecked="{Binding Alerts.Island}" Margin="0,0,12,0"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            <CheckBox Content="Transport" IsChecked="{Binding Alerts.Transport}" Margin="0,0,12,0"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            <CheckBox Content="Optimizer" IsChecked="{Binding Alerts.Optimizer}"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+        </WrapPanel>
+
         <TextBlock Margin="0,16,0,0" Foreground="{StaticResource SolidColorBrush.Accent.Green.3}"
                    Text="{Binding Status}" TextWrapping="Wrap" />
     </StackPanel>

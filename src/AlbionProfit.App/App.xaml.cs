@@ -45,6 +45,7 @@ public partial class App : Application
         AppServices.FlushAsync().GetAwaiter().GetResult();
         _tray?.Dispose();
         AppServices.GameWatcher?.Dispose();
+        AppServices.Scanner?.StopMonitoring();
         base.OnExit(e);
     }
 }

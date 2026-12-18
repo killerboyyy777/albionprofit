@@ -17,7 +17,9 @@ public sealed record Opportunity(
     IReadOnlyList<string>? RequiredMaterials = null,
     double RequiredWeight = 0,
     int RequiredIslandSize = 0,
-    int RequiredLaborerSlots = 0)
+    int RequiredLaborerSlots = 0,
+    int Quality = 1,
+    string Origin = "")
 {
     public double AgeHours(DateTimeOffset now) => Math.Max(0, (now - DataAsOf).TotalHours);
 }

@@ -24,6 +24,15 @@ public sealed class WatchlistStore : IAsyncDisposable
                 item_id   TEXT PRIMARY KEY,
                 added_utc TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS watch_rules (
+                character TEXT NOT NULL,
+                item_id TEXT NOT NULL,
+                quality INTEGER NOT NULL DEFAULT 1,
+                city TEXT NOT NULL DEFAULT '',
+                max_buy INTEGER NOT NULL DEFAULT 0,
+                min_margin REAL NOT NULL DEFAULT 0,
+                PRIMARY KEY (character, item_id, quality, city)
+            );
             """;
         create.ExecuteNonQuery();
     }
@@ -82,6 +91,93 @@ public sealed class WatchlistStore : IAsyncDisposable
         {
             _gate.Release();
         }
+    }
+
+    public async Task AddRuleAsync(WatchRule rule, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO watch_rules(character, item_id, quality, city, max_buy, min_margin)
+                VALUES ($character, $item, $quality, $city, $max, $margin)
+                ON CONFLICT(character, item_id, quality, city) DO UPDATE SET
+                    max_buy = excluded.max_buy, min_margin = excluded.min_margin;
+                """;
+            AddRuleParameters(command, rule);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await using var legacy = _connection.CreateCommand();
+            legacy.CommandText = """
+                INSERT INTO watchlist(item_id, added_utc) VALUES ($item, $added)
+                ON CONFLICT(item_id) DO NOTHING;
+                """;
+            legacy.Parameters.AddWithValue("$item", rule.ItemId);
+            legacy.Parameters.AddWithValue("$added",
+                DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            await legacy.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<WatchRule>> ListRulesAsync(string character, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = """
+                SELECT character, item_id, quality, city, max_buy, min_margin FROM watch_rules
+                WHERE character = $character ORDER BY item_id, city;
+                """;
+            command.Parameters.AddWithValue("$character", character);
+            var rules = new List<WatchRule>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                rules.Add(new WatchRule(reader.GetString(0), reader.GetString(1), reader.GetInt32(2),
+                    reader.GetString(3), reader.GetInt64(4), reader.GetDouble(5)));
+            return rules;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<bool> RemoveRuleAsync(string character, string itemId, int quality, string city,
+        CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = """
+                DELETE FROM watch_rules
+                WHERE character = $character AND item_id = $item AND quality = $quality AND city = $city;
+                """;
+            command.Parameters.AddWithValue("$character", character);
+            command.Parameters.AddWithValue("$item", itemId);
+            command.Parameters.AddWithValue("$quality", quality);
+            command.Parameters.AddWithValue("$city", city);
+            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static void AddRuleParameters(SqliteCommand command, WatchRule rule)
+    {
+        command.Parameters.AddWithValue("$character", rule.Character);
+        command.Parameters.AddWithValue("$item", rule.ItemId);
+        command.Parameters.AddWithValue("$quality", rule.Quality);
+        command.Parameters.AddWithValue("$city", rule.City ?? "");
+        command.Parameters.AddWithValue("$max", rule.MaxBuyPrice);
+        command.Parameters.AddWithValue("$margin", rule.MinMarginPercent);
     }
 
     public ValueTask DisposeAsync()

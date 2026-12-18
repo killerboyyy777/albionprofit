@@ -40,6 +40,20 @@ public static class AppServices
 
     public static IJournalFeed JournalFeed { get; private set; } = null!;
 
+    public static AlertSettingsStore AlertSettingsStore { get; private set; } = null!;
+
+    public static AlertSettings AlertSettings { get; private set; } = new();
+
+    public static AlertCenter Alerts { get; private set; } = null!;
+
+    public static DealScanner Scanner { get; private set; } = null!;
+
+    public static ITimeSource Clock { get; private set; } = null!;
+
+    public static AlertCenterViewModel AlertCenterViewModel { get; private set; } = null!;
+
+    public static WatchlistViewModel WatchlistViewModel { get; private set; } = null!;
+
     public static ProfileState ProfileState { get; private set; } = null!;
 
     public static ProfileViewModel ProfileViewModel { get; private set; } = null!;
@@ -145,7 +159,12 @@ public static class AppServices
         Journal = new JournalStore(Path.Combine(StoreDirectory, "journal.db"));
         JournalService = new JournalService(Journal);
         JournalFeed = new DeferredJournalFeed(JournalService);
+
+        AlertSettingsStore = new AlertSettingsStore(Path.Combine(StoreDirectory, "alerts.db"));
+        AlertSettings = await AlertSettingsStore.LoadAsync(Account.Server, cancellationToken).ConfigureAwait(true);
+        Alerts = new AlertCenter();
         var time = new SystemTimeSource();
+        Clock = time;
         var aodpOptions = new AodpOptions();
         Aodp = new AodpClient(
             AodpClient.CreateHttpClient(aodpOptions),
@@ -202,6 +221,16 @@ public static class AppServices
         OptimizerStore = new OptimizerStore(Path.Combine(StoreDirectory, "optimizer.db"));
         Collector = new OpportunityCollector();
         Optimizer = new OptimizerService(ItemAllowed);
+        Scanner = new DealScanner(
+            Clock,
+            cancellationToken => Collector.CollectAsync(cancellationToken),
+            opportunity => Doability.Evaluate(opportunity, ActiveCharacter ?? new CharacterProfile(),
+                ActiveCharacter?.Filters),
+            () => AlertSettings,
+            _ => Watchlist.ListRulesAsync(ActiveCharacter?.Name ?? "").GetAwaiter().GetResult(),
+            Alerts);
+        AlertCenterViewModel = new AlertCenterViewModel();
+        WatchlistViewModel = new WatchlistViewModel();
         JournalViewModel = new JournalViewModel();
         OptimizerViewModel = new OptimizerViewModel();
         DashboardViewModel = new DashboardViewModel();
@@ -238,7 +267,18 @@ public static class AppServices
         JournalService.AddAsync(new JournalEntryInput(kind, DateTimeOffset.UtcNow,
             Sessions.CurrentCharacter, Sessions.CurrentSessionId, itemId, 1, 0, silver, "placed"));
 
-    public static void StartLifecycleWatcher() => GameWatcher.StartMonitoring();
+    public static async Task SaveAlertSettingsAsync(AlertSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        await AlertSettingsStore.SaveAsync(Account.Server, settings, cancellationToken).ConfigureAwait(true);
+        AlertSettings = settings;
+    }
+
+    public static void StartLifecycleWatcher()
+    {
+        GameWatcher.StartMonitoring();
+        Scanner.StartMonitoring();
+    }
 
     /// <summary>Checkpoints every SQLite database so shutdown never loses journal data.</summary>
     public static async Task FlushAsync(CancellationToken cancellationToken = default)
@@ -289,9 +329,11 @@ public static class AppServices
     }
 
     /// <summary>Adds an inspected row to the watchlist and folds it into the hot set.</summary>
-    public static async Task AddToWatchlistAsync(string itemId, CancellationToken cancellationToken = default)
+    public static async Task AddToWatchlistAsync(string itemId, string city = "", int quality = 1,
+        CancellationToken cancellationToken = default)
     {
-        await Watchlist.AddAsync(itemId, cancellationToken).ConfigureAwait(true);
+        await Watchlist.AddRuleAsync(new WatchRule(ActiveCharacter?.Name ?? "", itemId, quality, city, 0, 0),
+            cancellationToken).ConfigureAwait(true);
         _watchlistIds = await Watchlist.ListAsync(cancellationToken).ConfigureAwait(true);
         RefreshHotSet();
     }

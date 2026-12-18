@@ -22,7 +22,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="210" />
-                <ColumnDefinition Width="112" />
+                <ColumnDefinition Width="230" />
             </Grid.ColumnDefinitions>
             <Grid Style="{StaticResource MainHeader.Background}" />
 
@@ -68,6 +68,8 @@
 
             <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right"
                         VerticalAlignment="Top" Margin="0,4,8,0">
+                <Button Content="{Binding AlertCount, StringFormat='Alerts: {0}'}" Margin="0,0,6,0"
+                        Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ShowAlertsCommand}" />
                 <Button x:Name="MinimizeButton" Content="0" Style="{StaticResource WindowButtonStyle}"
                         Click="MinimizeButton_Click" ToolTip="Minimize" />
                 <Button x:Name="MaximizedButton" Content="1" Style="{StaticResource WindowButtonStyle}"
