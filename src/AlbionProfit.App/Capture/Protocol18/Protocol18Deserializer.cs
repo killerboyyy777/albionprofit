@@ -10,6 +10,32 @@ public static class Protocol18Deserializer
 {
     private const byte MaxSlimCustomTypeCode = 228;
 
+    /// <summary>Upper bound on a single decoded length prefix, independent of payload size.</summary>
+    private const int MaxDecodedLength = 16 * 1024 * 1024;
+
+    /// <summary>
+    /// Reads a length prefix but never allocates from it: a corrupt packet must not be
+    /// able to request an unbounded buffer.
+    /// </summary>
+    private static int ReadLength(ref Protocol18Reader input)
+    {
+        uint raw = ReadCompressedUInt32(ref input);
+        if (raw > MaxDecodedLength)
+            throw new InvalidDataException($"Declared length {raw} exceeds the {MaxDecodedLength} byte cap.");
+        var length = (int) raw;
+        if (length > input.Remaining)
+            throw new InvalidDataException(
+                $"Declared length {length} exceeds the {input.Remaining} bytes remaining in the payload.");
+        return length;
+    }
+
+    private static void EnsureRemaining(ref Protocol18Reader input, int byteLength)
+    {
+        if (byteLength > input.Remaining)
+            throw new InvalidDataException(
+                $"Declared payload of {byteLength} bytes exceeds the {input.Remaining} bytes remaining.");
+    }
+
     private static readonly ThreadLocal<byte[]> ScalarBuffer = new(() => new byte[sizeof(long)]);
 
     private static readonly byte[] BoolMasks =
@@ -255,7 +281,7 @@ public static class Protocol18Deserializer
 
     private static string DeserializeString(ref Protocol18Reader input)
     {
-        int stringLength = checked((int) ReadCompressedUInt32(ref input));
+        int stringLength = ReadLength(ref input);
         if (stringLength == 0)
         {
             return string.Empty;
@@ -269,7 +295,7 @@ public static class Protocol18Deserializer
 
     private static byte[] DeserializeByteArray(ref Protocol18Reader input)
     {
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
         if (arrayLength == 0)
         {
             return [];
@@ -283,7 +309,8 @@ public static class Protocol18Deserializer
 
     private static short[] DeserializeShortArray(ref Protocol18Reader input)
     {
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
+        EnsureRemaining(ref input, checked(arrayLength * sizeof(short)));
         var array = new short[arrayLength];
         for (int i = 0; i < arrayLength; i++)
         {
@@ -295,8 +322,9 @@ public static class Protocol18Deserializer
 
     private static float[] DeserializeFloatArray(ref Protocol18Reader input)
     {
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
         int byteLength = checked(arrayLength * sizeof(float));
+        EnsureRemaining(ref input, byteLength);
         var array = new float[arrayLength];
         if (byteLength == 0)
         {
@@ -320,8 +348,9 @@ public static class Protocol18Deserializer
 
     private static double[] DeserializeDoubleArray(ref Protocol18Reader input)
     {
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
         int byteLength = checked(arrayLength * sizeof(double));
+        EnsureRemaining(ref input, byteLength);
         var array = new double[arrayLength];
         if (byteLength == 0)
         {
@@ -345,7 +374,8 @@ public static class Protocol18Deserializer
 
     private static bool[] DeserializeBooleanArray(ref Protocol18Reader input)
     {
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
+        EnsureRemaining(ref input, (arrayLength + 7) / 8);
         var array = new bool[arrayLength];
         int fullByteCount = arrayLength / 8;
         int index = 0;
@@ -379,7 +409,7 @@ public static class Protocol18Deserializer
 
     private static string[] DeserializeStringArray(ref Protocol18Reader input)
     {
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
         var array = new string[arrayLength];
         for (int i = 0; i < arrayLength; i++)
         {
@@ -391,7 +421,7 @@ public static class Protocol18Deserializer
 
     private static int[] DeserializeCompressedIntArray(ref Protocol18Reader input)
     {
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
         var array = new int[arrayLength];
         for (int i = 0; i < arrayLength; i++)
         {
@@ -403,7 +433,7 @@ public static class Protocol18Deserializer
 
     private static long[] DeserializeCompressedLongArray(ref Protocol18Reader input)
     {
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
         var array = new long[arrayLength];
         for (int i = 0; i < arrayLength; i++)
         {
@@ -415,7 +445,7 @@ public static class Protocol18Deserializer
 
     private static object[] DeserializeObjectArray(ref Protocol18Reader input)
     {
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
         var array = new object[arrayLength];
         for (int i = 0; i < arrayLength; i++)
         {
@@ -427,7 +457,7 @@ public static class Protocol18Deserializer
 
     private static Hashtable[] DeserializeHashtableArray(ref Protocol18Reader input)
     {
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
         var array = new Hashtable[arrayLength];
         for (int i = 0; i < arrayLength; i++)
         {
@@ -440,7 +470,7 @@ public static class Protocol18Deserializer
     private static IDictionary[] DeserializeDictionaryArray(ref Protocol18Reader input)
     {
         Type dictionaryType = DeserializeDictionaryType(ref input, out Protocol18Type keyTypeCode, out Protocol18Type valueTypeCode);
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
         var array = (IDictionary[]) Array.CreateInstance(dictionaryType, arrayLength);
 
         for (int i = 0; i < arrayLength; i++)
@@ -459,7 +489,7 @@ public static class Protocol18Deserializer
 
     private static Array? DeserializeArrayInArray(ref Protocol18Reader input)
     {
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
         Array? result = null;
         Type? resultType = null;
 
@@ -488,7 +518,7 @@ public static class Protocol18Deserializer
 
     private static Hashtable DeserializeHashtable(ref Protocol18Reader input)
     {
-        int size = checked((int) ReadCompressedUInt32(ref input));
+        int size = ReadLength(ref input);
         var output = new Hashtable(size);
 
         for (int i = 0; i < size; i++)
@@ -518,7 +548,7 @@ public static class Protocol18Deserializer
 
     private static void DeserializeDictionaryElements(ref Protocol18Reader input, IDictionary dictionary, Protocol18Type keyTypeCode, Protocol18Type valueTypeCode)
     {
-        int size = checked((int) ReadCompressedUInt32(ref input));
+        int size = ReadLength(ref input);
         for (int i = 0; i < size; i++)
         {
             object? key = keyTypeCode == Protocol18Type.Unknown
@@ -666,7 +696,7 @@ public static class Protocol18Deserializer
         byte typeCode = slimTypeCode == 0
             ? ReadByte(ref input)
             : (byte) (slimTypeCode - (byte) Protocol18Type.CustomTypeSlim);
-        int length = checked((int) ReadCompressedUInt32(ref input));
+        int length = ReadLength(ref input);
         byte[] data = ReadBytes(ref input, length);
 
         return new Protocol18CustomType(typeCode, data);
@@ -674,13 +704,13 @@ public static class Protocol18Deserializer
 
     private static Protocol18CustomType[] DeserializeCustomTypeArray(ref Protocol18Reader input)
     {
-        int arrayLength = checked((int) ReadCompressedUInt32(ref input));
+        int arrayLength = ReadLength(ref input);
         byte typeCode = ReadByte(ref input);
         var array = new Protocol18CustomType[arrayLength];
 
         for (int i = 0; i < arrayLength; i++)
         {
-            int length = checked((int) ReadCompressedUInt32(ref input));
+            int length = ReadLength(ref input);
             byte[] data = ReadBytes(ref input, length);
             array[i] = new Protocol18CustomType(typeCode, data);
         }
@@ -725,41 +755,29 @@ public static class Protocol18Deserializer
     private static uint ReadCompressedUInt32(ref Protocol18Reader input)
     {
         uint value = 0;
-        int shift = 0;
-
-        while (shift != 35)
+        for (var shift = 0; shift < 35; shift += 7)
         {
             byte current = ReadByte(ref input);
             value |= (uint) (current & 0x7F) << shift;
-            shift += 7;
-
-            if ((current & 0x80) == 0)
-            {
-                return value;
-            }
+            if ((current & 0x80) == 0) return value;
         }
 
-        return value;
+        // The fifth byte still had its continuation bit set: the value is truncated.
+        throw new InvalidDataException("Compressed UInt32 continues past its final byte.");
     }
 
     private static ulong ReadCompressedUInt64(ref Protocol18Reader input)
     {
         ulong value = 0;
-        int shift = 0;
-
-        while (shift != 70)
+        for (var shift = 0; shift < 70; shift += 7)
         {
             byte current = ReadByte(ref input);
             value |= (ulong) (current & 0x7F) << shift;
-            shift += 7;
-
-            if ((current & 0x80) == 0)
-            {
-                return value;
-            }
+            if ((current & 0x80) == 0) return value;
         }
 
-        return value;
+        // The tenth byte still had its continuation bit set: the value is truncated.
+        throw new InvalidDataException("Compressed UInt64 continues past its final byte.");
     }
 
     private static ushort ReadUShort(ref Protocol18Reader input)
@@ -819,3 +837,4 @@ internal sealed class Protocol18CustomType(byte typeCode, byte[] data)
         return $"Protocol18CustomType({TypeCode}, {Data.Length} bytes)";
     }
 }
+

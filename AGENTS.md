@@ -79,8 +79,11 @@ All journal writes go through `JournalService`, which stamps kind, character, se
 
 ## Remaining game-dependent validation
 
-Everything in the five audit batches that can be closed in code is fixed. The only
-items still open need a live game to verify:
+Every code-level finding from the five audit batches has been re-checked against the
+code and closed, including Protocol18 length-prefix caps and remaining-byte validation,
+strict compressed-integer decoding, `Protocol18Stream` range validation, and the
+quality-value, island-city, whole-journal and opportunity data-age work from earlier
+increments. The only items still open need a live game to verify:
 
 - Real Npcap and raw-socket capture backends: the ported Statistics Analysis packet
   libraries and a running Albion client are needed to exercise them end to end. The

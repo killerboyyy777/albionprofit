@@ -13,6 +13,9 @@ internal ref struct Protocol18Reader
 
     public int Position { get; private set; }
 
+    /// <summary>Bytes still available; length prefixes are validated against this.</summary>
+    public int Remaining => _source.Length - Position;
+
     public byte ReadByte()
     {
         if (Position >= _source.Length)

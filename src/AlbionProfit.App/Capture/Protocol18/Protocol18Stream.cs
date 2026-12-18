@@ -28,6 +28,8 @@ public class Protocol18Stream : Stream
         get => _position;
         set
         {
+            if (value < 0 || value > int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(value), "Position must be within the buffer range.");
             _position = (int) value;
             if (_length < _position)
             {
@@ -73,37 +75,29 @@ public class Protocol18Stream : Stream
 
     public override long Seek(long offset, SeekOrigin origin)
     {
-        int newLength;
-
-        switch (origin)
+        long target = origin switch
         {
-            case SeekOrigin.Begin:
-                newLength = (int) offset;
-                break;
-            case SeekOrigin.Current:
-                newLength = _position + (int) offset;
-                break;
-            case SeekOrigin.End:
-                newLength = _length + (int) offset;
-                break;
-            default:
-                throw new ArgumentException("Invalid seek origin");
-        }
-        if (newLength < 0)
+            SeekOrigin.Begin => offset,
+            SeekOrigin.Current => (long) _position + offset,
+            SeekOrigin.End => (long) _length + offset,
+            _ => throw new ArgumentException("Invalid seek origin", nameof(origin))
+        };
+        // Streams allow seeking past the end; validation only guards the addressable range.
+        if (target < 0 || target > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(offset), "Seek position is outside the buffer range.");
+        _position = (int) target;
+        if (_length < _position)
         {
-            throw new ArgumentException("Seek before begin");
+            _length = _position;
+            ExpandIfNeeded(_length);
         }
-        if (newLength > _length)
-        {
-            throw new ArgumentException("Seek after end");
-        }
-        _position = newLength;
-
         return _position;
     }
 
     public override void SetLength(long value)
     {
+        if (value < 0 || value > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(value), "Length must be within the buffer range.");
         _length = (int) value;
         ExpandIfNeeded(_length);
         if (_position > _length)
@@ -114,17 +108,24 @@ public class Protocol18Stream : Stream
 
     public override void Write(byte[] buffer, int offset, int count)
     {
-        int sum = _position + count;
-        ExpandIfNeeded(sum);
-        if (sum > _length)
+        ArgumentNullException.ThrowIfNull(buffer);
+        if (offset < 0 || count < 0 || offset > buffer.Length - count)
+            throw new ArgumentOutOfRangeException(nameof(count), "Write range is outside the buffer.");
+        long end = (long) _position + count;
+        if (end > int.MaxValue)
+            throw new IOException("Write would exceed the maximum buffer size.");
+        ExpandIfNeeded(end);
+        if (end > _length)
         {
-            _length = sum;
+            _length = (int) end;
         }
         Buffer.BlockCopy(buffer, offset, _buffer, _position, count);
-        _position = sum;
+        _position = (int) end;
     }
 
-    internal ReadOnlySpan<byte> RemainingSpan => _buffer.AsSpan(_position, _length - _position);
+    internal ReadOnlySpan<byte> RemainingSpan => _position >= _length
+        ? ReadOnlySpan<byte>.Empty
+        : _buffer.AsSpan(_position, _length - _position);
 
     internal void Advance(int count)
     {

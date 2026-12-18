@@ -1,5 +1,6 @@
 using AlbionProfit.App.Capture;
 using AlbionProfit.App.Capture.PhotonPackageParser;
+using AlbionProfit.App.Capture.Protocol18;
 using AlbionProfit.App.Journal;
 using Xunit;
 
@@ -143,6 +144,45 @@ public sealed class AuditHardeningTests
         {
             File.Delete(path);
         }
+    }
+
+    [Fact]
+    public void HugeLengthPrefixIsRejectedBeforeAnyAllocation()
+    {
+        // Protocol18 type 7 (string) with a 0xFFFFFFFF length prefix and no body.
+        byte[] payload = [7, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F];
+        Assert.Throws<InvalidDataException>(() => Protocol18Deserializer.Deserialize(payload));
+    }
+
+    [Fact]
+    public void LengthPrefixBeyondRemainingBytesIsRejected()
+    {
+        // Declares 1000 bytes but supplies one.
+        byte[] payload = [7, 0xE8, 0x07];
+        Assert.Throws<InvalidDataException>(() => Protocol18Deserializer.Deserialize(payload));
+    }
+
+    [Fact]
+    public void CompressedIntegersWithSurvivingContinuationBitThrow()
+    {
+        byte[] int32 = [9, .. Enumerable.Repeat((byte) 0xFF, 5)];
+        byte[] int64 = [10, .. Enumerable.Repeat((byte) 0xFF, 10)];
+        Assert.Throws<InvalidDataException>(() => Protocol18Deserializer.Deserialize(int32));
+        Assert.Throws<InvalidDataException>(() => Protocol18Deserializer.Deserialize(int64));
+    }
+
+    [Fact]
+    public void StreamValidatesPositionSeekAndWriteRanges()
+    {
+        var stream = new Protocol18Stream(4);
+        Assert.Throws<ArgumentOutOfRangeException>(() => stream.Position = -1);
+        Assert.Throws<ArgumentOutOfRangeException>(() => stream.Seek(-1, SeekOrigin.Begin));
+        Assert.Throws<ArgumentOutOfRangeException>(() => stream.SetLength(-1));
+
+        Assert.Equal(8, stream.Seek(8, SeekOrigin.Begin)); // past-end seek is valid Stream behaviour
+        stream.Write([1, 2, 3, 4], 0, 4);
+        Assert.Equal(12, stream.Length);
+        Assert.Equal(12, stream.Position);
     }
 
     private sealed class FakeBackend : ICaptureBackend
