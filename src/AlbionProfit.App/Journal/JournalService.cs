@@ -46,9 +46,11 @@ public sealed class JournalService
                     year = monthStart.Year;
                     month = monthStart.Month;
                 }
+                else return []; // an invalid key must never degrade into "all entries"
                 break;
             case JournalPeriod.Year:
                 if (int.TryParse(filter.Key, out var parsedYear)) year = parsedYear;
+                else return [];
                 break;
         }
 

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using AlbionProfit.App.Calc;
+using AlbionProfit.App.Capture;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -161,21 +162,41 @@ public sealed class SnapshotService
 
         while (!cancellationToken.IsCancellationRequested)
         {
-            var now = _time.UtcNow;
-            var lastBaseline = await _store.GetLastRefreshAsync(_options.Server, "baseline", cancellationToken).ConfigureAwait(false);
-            var lastHot = await _store.GetLastRefreshAsync(_options.Server, "hotset", cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var now = _time.UtcNow;
+                var lastBaseline = await _store.GetLastRefreshAsync(_options.Server, "baseline", cancellationToken).ConfigureAwait(false);
+                var lastHot = await _store.GetLastRefreshAsync(_options.Server, "hotset", cancellationToken).ConfigureAwait(false);
 
-            if (IsBaselineDue(now, lastBaseline))
-                await RefreshBaselineAsync(catalog.MarketableIds, cancellationToken).ConfigureAwait(false);
+                if (IsBaselineDue(now, lastBaseline))
+                    await RefreshBaselineAsync(catalog.MarketableIds, cancellationToken).ConfigureAwait(false);
 
-            if (lastHot is null || now - lastHot.Value >= _options.HotSetInterval)
-                await RefreshHotSetAsync(await hotSetProvider(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+                if (lastHot is null || now - lastHot.Value >= _options.HotSetInterval)
+                    await RefreshHotSetAsync(await hotSetProvider(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
 
-            // Recompute after the work: stale pre-refresh state produced a 1 s busy loop.
-            var nextNow = _time.UtcNow;
-            var refreshedBaseline = await _store.GetLastRefreshAsync(_options.Server, "baseline", cancellationToken).ConfigureAwait(false);
-            var refreshedHot = await _store.GetLastRefreshAsync(_options.Server, "hotset", cancellationToken).ConfigureAwait(false);
-            await _time.DelayAsync(DelayUntil(nextNow, refreshedBaseline, refreshedHot), cancellationToken).ConfigureAwait(false);
+                // Recompute after the work: stale pre-refresh state produced a 1 s busy loop.
+                var nextNow = _time.UtcNow;
+                var refreshedBaseline = await _store.GetLastRefreshAsync(_options.Server, "baseline", cancellationToken).ConfigureAwait(false);
+                var refreshedHot = await _store.GetLastRefreshAsync(_options.Server, "hotset", cancellationToken).ConfigureAwait(false);
+                await _time.DelayAsync(DelayUntil(nextNow, refreshedBaseline, refreshedHot), cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                // One AODP/SQLite failure must not fault the background loop permanently.
+                CaptureLog.WriteError(typeof(SnapshotService), exception);
+                try
+                {
+                    await _time.DelayAsync(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+            }
         }
     }
 

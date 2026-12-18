@@ -101,7 +101,8 @@
 
         <Border Grid.Row="2" Style="{StaticResource FooterStyle}">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Left" Text="AlbionProfit · Europe · GPL-3.0"
+                <TextBlock DockPanel.Dock="Left"
+                           Text="{Binding ServerStatusText, StringFormat='AlbionProfit · {0} · GPL-3.0'}"
                            Style="{StaticResource FooterTextStyle}" />
                 <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
                            Text="In-app alerts only · all processing local"

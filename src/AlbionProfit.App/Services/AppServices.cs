@@ -270,18 +270,22 @@ public static class AppServices
         TradeEvents = new TradeEventHandler(Events, JournalService, Sessions);
         LootEvents = new LootEventHandler(Events, JournalService, Sessions, itemId =>
             SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
-                task.Result.GetValueOrDefault(itemId) / 100d, TaskScheduler.Default));
+                (double) task.Result.GetValueOrDefault(itemId), TaskScheduler.Default));
 
         History = new HistoryStore(Path.Combine(StoreDirectory, "history.db"));
         StorageEvents = new StorageEventHandler(History, Profiles, Sessions);
         GatheringEvents = new GatheringEventHandler(History, JournalService, Sessions, itemId =>
             SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
-                task.Result.GetValueOrDefault(itemId) / 100d, TaskScheduler.Default));
+                (double) task.Result.GetValueOrDefault(itemId), TaskScheduler.Default));
 
         CaptureBus = new EventBus();
         CaptureReceiver = new CaptureReceiver(CaptureBus,
             () => ActiveCharacter?.Name ?? "", () => Account.Server);
         Capture = new CaptureHost(CaptureBus, CaptureReceiver);
+        Capture.StatusChanged += (_, status) =>
+        {
+            if (!status.IsRunning) Sessions.StopCapture();
+        };
         var characterHandler = new CharacterDetectionHandler(Sessions);
         var orderHandler = new MarketOrderHandler(Snapshots);
         // Async handler overloads are awaited by the bus pump, so capture side effects

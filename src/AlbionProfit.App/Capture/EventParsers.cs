@@ -72,8 +72,9 @@ public static class LootEventParser
             valueOf?.Invoke(itemId) * quantity ?? 0);
     }
 
+    /// <summary>Includes the value bucket so a material price change yields a new event.</summary>
     public static string Fingerprint(LootEvent loot) =>
-        $"{loot.LooterName}|{loot.VictimName}|{loot.ItemId}|{loot.Quantity}";
+        $"{loot.LooterName}|{loot.VictimName}|{loot.ItemId}|{loot.Quantity}|{loot.Value}";
 
     private static string Text(IReadOnlyDictionary<byte, object> parameters, byte key) =>
         parameters.TryGetValue(key, out var raw) ? ValueText.Decode(raw) : "";

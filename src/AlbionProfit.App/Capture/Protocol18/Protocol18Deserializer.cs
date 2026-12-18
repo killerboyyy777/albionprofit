@@ -758,6 +758,9 @@ public static class Protocol18Deserializer
         for (var shift = 0; shift < 35; shift += 7)
         {
             byte current = ReadByte(ref input);
+            // The fifth byte can only carry the top four bits of a 32-bit value.
+            if (shift == 28 && (current & 0x7F) > 0x0F)
+                throw new InvalidDataException("Compressed UInt32 final byte overflows 32 bits.");
             value |= (uint) (current & 0x7F) << shift;
             if ((current & 0x80) == 0) return value;
         }
@@ -772,6 +775,9 @@ public static class Protocol18Deserializer
         for (var shift = 0; shift < 70; shift += 7)
         {
             byte current = ReadByte(ref input);
+            // The tenth byte can only carry the top bit of a 64-bit value.
+            if (shift == 63 && (current & 0x7F) > 0x01)
+                throw new InvalidDataException("Compressed UInt64 final byte overflows 64 bits.");
             value |= (ulong) (current & 0x7F) << shift;
             if ((current & 0x80) == 0) return value;
         }

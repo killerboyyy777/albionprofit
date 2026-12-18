@@ -142,6 +142,7 @@ public sealed class CraftViewModel : INotifyPropertyChanged
             var input = new CraftInput
             {
                 ItemId = ItemId,
+                City = City,
                 Specialty = Specialty,
                 Focus = Focus,
                 DailyBonus = DailyBonus,
@@ -161,7 +162,7 @@ public sealed class CraftViewModel : INotifyPropertyChanged
                 ? RefiningCalculator.Calculate(input, AppServices.CraftCatalog)
                 : CraftingCalculator.Calculate(input, AppServices.CraftCatalog);
 
-            CheapestCity = await FindCheapestCityAsync(materials).ConfigureAwait(true);
+            CheapestCity = await FindCheapestCityAsync(materials, spec).ConfigureAwait(true);
             Status = Result.MissingMaterial is not null
                 ? $"No price for {Result.MissingMaterial}; cost is incomplete."
                 : Result.FeeKnown ? "Cost uses exact station fee." : "Item value missing: station fee excluded.";
@@ -205,7 +206,7 @@ public sealed class CraftViewModel : INotifyPropertyChanged
         return quotes.Where(quote => quote.BuyPriceMax > 0).Select(quote => quote.BuyPriceMax).DefaultIfEmpty(0).Max();
     }
 
-    private async Task<string> FindCheapestCityAsync(string[] materials)
+    private async Task<string> FindCheapestCityAsync(string[] materials, int spec)
     {
         var best = double.MaxValue;
         var bestCity = "";
@@ -214,9 +215,9 @@ public sealed class CraftViewModel : INotifyPropertyChanged
             var prices = await PricesAsync(materials, city).ConfigureAwait(true);
             var input = new CraftInput
             {
-                ItemId = ItemId, Specialty = Specialty, Focus = Focus, DailyBonus = DailyBonus,
+                ItemId = ItemId, City = city, Specialty = Specialty, Focus = Focus, DailyBonus = DailyBonus,
                 HideoutBonus = HideoutBonus, FeePer100Nutrition = FeePer100Nutrition,
-                SpecLevel = SpecLevel, Premium = AppServices.Premium, Refining = IsRefining,
+                SpecLevel = spec, Premium = AppServices.Premium, Refining = IsRefining,
                 MaterialPrices = prices
             };
             var cost = CraftingCalculator.Calculate(input, AppServices.CraftCatalog).TotalSilverCost;

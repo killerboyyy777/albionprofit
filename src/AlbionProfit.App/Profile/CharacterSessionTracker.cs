@@ -88,6 +88,14 @@ public sealed class CharacterSessionTracker : IDisposable
 
     public void DetectedChange(string name) => _ = DetectedChangeAsync(name);
 
+    /// <summary>Capture stopped: release the detected identity so manual switching works again.</summary>
+    public void StopCapture()
+    {
+        if (_source is not null) _source.CharacterChanged -= Source_CharacterChanged;
+        _source = null;
+        _captureActive = false;
+    }
+
     /// <summary>Closes the current session for a graceful shutdown; no further entries are stamped.</summary>
     public async Task CloseActiveSessionAsync(CancellationToken cancellationToken = default)
     {
@@ -160,7 +168,7 @@ public sealed class CharacterSessionTracker : IDisposable
 
     public void Dispose()
     {
-        if (_source is not null) _source.CharacterChanged -= Source_CharacterChanged;
+        StopCapture();
         _switchGate.Dispose();
     }
 }

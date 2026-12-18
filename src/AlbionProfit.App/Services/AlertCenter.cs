@@ -52,13 +52,15 @@ public sealed class AlertCenter
         var fingerprint = $"{opportunity.Module}|{opportunity.ItemId}|{opportunity.Target}";
         lock (_gate)
         {
-            var existing = _alerts.FirstOrDefault(alert => alert.Fingerprint == fingerprint && !alert.Dismissed);
+            // Include dismissed alerts: otherwise the next scan recreates a dismissed deal.
+            var existing = _alerts.FirstOrDefault(alert => alert.Fingerprint == fingerprint);
             if (existing is not null)
             {
                 var change = Math.Abs(existing.Profit - opportunity.ExpectedProfit) /
                              Math.Max(1, Math.Abs(existing.Profit));
                 if (change <= 0.05)
                 {
+                    if (existing.Dismissed) return existing; // honour the dismissal
                     existing.Roi = opportunity.RoiPercent;
                     return existing; // deduplicated until the deal changes materially
                 }

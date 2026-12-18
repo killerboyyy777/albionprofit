@@ -129,7 +129,7 @@ public sealed class JournalViewModel : INotifyPropertyChanged
 
     private JournalFilter Filter() => new(
         Period,
-        Period == JournalPeriod.Session ? AppServices.Sessions.CurrentSessionId : null,
+        JournalPeriods.KeyFor(Period, DateTimeOffset.UtcNow, AppServices.Sessions.CurrentSessionId),
         string.Equals(Character, "All characters", StringComparison.Ordinal) ? null : Character);
 
     private void Refresh()

@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using AlbionProfit.App.Calc;
 
 namespace AlbionProfit.App.Profile;
@@ -61,7 +62,7 @@ public sealed class CharacterProfile
 
 public sealed record ProfileState(
     AccountSettings Account,
-    List<CharacterProfile> Characters,
+    ObservableCollection<CharacterProfile> Characters,
     CharacterProfile? Active);
 
 /// <summary>Identity resolved by the official gameinfo API.</summary>

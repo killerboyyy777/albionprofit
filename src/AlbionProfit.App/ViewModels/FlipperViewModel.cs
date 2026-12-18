@@ -105,9 +105,28 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
             Count = 21
         };
         var blocks = await AppServices.Aodp.GetHistoryDataAsync([row.ItemId], query).ConfigureAwait(true);
-        var days = blocks.SelectMany(block => (block.Data ?? []).Select(point =>
-            new PriceDay(DateTimeOffset.Parse(point.Timestamp, CultureInfo.InvariantCulture,
-                DateTimeStyles.AdjustToUniversal), point.AvgPrice, point.AvgPrice))).ToArray();
+        // One PriceDay needs both city averages for the same date, otherwise the replay
+        // sees a zero spread and reports 0% no matter how stable the route was.
+        var days = blocks
+            .Where(block => string.Equals(block.Location, row.BuyCity, StringComparison.Ordinal)
+                            || string.Equals(block.Location, row.SellCity, StringComparison.Ordinal))
+            .SelectMany(block => (block.Data ?? []).Select(point => new
+            {
+                Date = DateTimeOffset.Parse(point.Timestamp, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal).UtcDateTime.Date,
+                block.Location,
+                point.AvgPrice
+            }))
+            .GroupBy(point => point.Date)
+            .Select(group =>
+            {
+                var buy = group.FirstOrDefault(point => string.Equals(point.Location, row.BuyCity, StringComparison.Ordinal))?.AvgPrice ?? 0;
+                var sell = group.FirstOrDefault(point => string.Equals(point.Location, row.SellCity, StringComparison.Ordinal))?.AvgPrice ?? 0;
+                return new PriceDay(new DateTimeOffset(group.Key, TimeSpan.Zero), buy, sell);
+            })
+            .Where(day => day.Buy > 0 && day.Sell > 0)
+            .OrderBy(day => day.Date)
+            .ToArray();
         var result = StabilityReplay.Replay(row.BuyPrice, row.SellPrice,
             AppServices.Premium ? 0.04 : 0.08, days);
         StabilityText = result.Days == 0 ? "Not enough history for a stability check"

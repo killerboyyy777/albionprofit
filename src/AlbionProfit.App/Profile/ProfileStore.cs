@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text.Json;
 using AlbionProfit.App.Calc;
@@ -105,7 +106,7 @@ public sealed class ProfileStore : IAsyncDisposable
                 }
             }
 
-            var characters = new List<CharacterProfile>();
+            var characters = new ObservableCollection<CharacterProfile>();
             CharacterProfile? active = null;
             await using (var command = _connection.CreateCommand())
             {

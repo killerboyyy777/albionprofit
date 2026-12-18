@@ -26,6 +26,10 @@ public sealed class AlertSettings
 
     public bool Optimizer { get; set; } = true;
 
+    public bool Enchanting { get; set; }
+
+    public bool Laborers { get; set; }
+
     public bool IsEnabled(string module) => module switch
     {
         "Flipper" => Flipper,
@@ -35,6 +39,8 @@ public sealed class AlertSettings
         "Island" => Island,
         "Transport" => Transport,
         "Optimizer" => Optimizer,
+        "Enchanting" => Enchanting,
+        "Laborers" => Laborers,
         _ => false
     };
 }

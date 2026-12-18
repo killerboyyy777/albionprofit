@@ -65,7 +65,8 @@ public sealed class DoabilityService
             : covered;
         if (filters.Affordability && opportunity.RequiredSilver > profile.WalletSilver && !materialsCover)
             reasons.Add("Not affordable");
-        if (filters.MaterialsVsMoney && materials.Count > 0 && !covered
+        var hasMaterialRequirement = materials.Count > 0 || quantities is { Count: > 0 };
+        if (filters.MaterialsVsMoney && hasMaterialRequirement && !materialsCover
             && opportunity.RequiredSilver > profile.WalletSilver)
             reasons.Add("No materials or money");
         if (filters.CarryWeight && opportunity.RequiredWeight > profile.CarryWeight)

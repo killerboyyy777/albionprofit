@@ -91,11 +91,12 @@ public sealed class OpportunityCollector
                 var bm = await SnapshotPrices.BuyOrderAsync(AppServices.Market, server, id, "Black Market", ct).ConfigureAwait(true);
                 var input = CraftInputFor(id, prices, account) with { BmBuyPrice = bm, CitySellPrice = exits.GetValueOrDefault(id) };
                 var craft = CraftingCalculator.Calculate(input, AppServices.CraftCatalog);
+                if (craft.MissingMaterial is not null) continue; // never rank an incomplete cost
                 var channel = BestChannel.Pick((long)Math.Max(0, craft.CostPerUnit), bm,
                     exits.GetValueOrDefault(id), AppServices.Premium ? 0.04 : account.DefaultTaxRate);
                 Add(target, "Crafting", "craft", id, channel.Name, channel.NetProfit,
-                    craft.CostPerUnit > 0 ? craft.MarginBm / craft.CostPerUnit * 100 : 0,
-                    craft.MarginBm / Math.Max(time.TotalHours, 0.01), 1, 3, now, craft.FeeKnown ? 0.9 : 0.6);
+                    craft.CostPerUnit > 0 ? channel.NetProfit / craft.CostPerUnit * 100 : 0,
+                    channel.NetProfit / Math.Max(time.TotalHours, 0.01), 1, 3, now, craft.FeeKnown ? 0.9 : 0.6);
             }
             catch (Exception exception)
             {
@@ -119,6 +120,7 @@ public sealed class OpportunityCollector
                     .Distinct().ToArray();
                 var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, priceIds, null, ct).ConfigureAwait(true);
                 var chain = EnchantCalculator.CalculateChain(id, prices, AppServices.CraftCatalog, account.Premium);
+                if (!chain.AllPricesKnown) continue; // incomplete chains must not reach the optimizer
                 Add(target, "Enchanting", "enchant-chain", id, "@3", chain.TotalProfit,
                     chain.TotalCost > 0 ? chain.TotalProfit / chain.TotalCost * 100 : 0,
                     chain.TotalProfit / Math.Max(time.TotalHours, 0.01), 2, 3, now, 0.7);

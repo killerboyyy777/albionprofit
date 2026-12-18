@@ -52,7 +52,11 @@
                       Foreground="{StaticResource SolidColorBrush.Text.1}" />
             <CheckBox Content="Transport" IsChecked="{Binding Alerts.Transport}" Margin="0,0,12,0"
                       Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <CheckBox Content="Optimizer" IsChecked="{Binding Alerts.Optimizer}"
+            <CheckBox Content="Optimizer" IsChecked="{Binding Alerts.Optimizer}" Margin="0,0,12,0"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            <CheckBox Content="Enchanting" IsChecked="{Binding Alerts.Enchanting}" Margin="0,0,12,0"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            <CheckBox Content="Laborers" IsChecked="{Binding Alerts.Laborers}"
                       Foreground="{StaticResource SolidColorBrush.Text.1}" />
         </WrapPanel>
 

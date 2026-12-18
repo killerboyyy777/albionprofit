@@ -66,7 +66,7 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
         }
     }
 
-    public IList<CharacterProfile> Characters { get; } = new ObservableCollection<CharacterProfile>();
+    public ObservableCollection<CharacterProfile> Characters { get; }
 
     public ObservableCollection<CategorySetting> Categories { get; } = [];
 

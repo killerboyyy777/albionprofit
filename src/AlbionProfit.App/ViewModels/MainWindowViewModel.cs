@@ -39,7 +39,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     {
         ToggleNavigationCommand = new RelayCommand(() => IsNavigationMenuOpen = !IsNavigationMenuOpen);
 
-        foreach (var character in AppServices.ProfileViewModel.Characters) Characters.Add(character);
+        // Bind to the live collection so characters added at runtime appear in the header.
+        Characters = AppServices.ProfileViewModel.Characters;
         _activeCharacter = AppServices.ProfileViewModel.ActiveCharacter;
         AppServices.Sessions.CharacterSwitched += Sessions_CharacterSwitched;
         AppServices.Capture.StatusChanged += Capture_StatusChanged;
@@ -102,7 +103,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public void RefreshWallet() =>
         WalletText = $"{(AppServices.ActiveCharacter?.WalletSilver ?? 0).ToString("N0", CultureInfo.InvariantCulture)} silver";
 
-    public ObservableCollection<CharacterProfile> Characters { get; } = [];
+    public ObservableCollection<CharacterProfile> Characters { get; }
 
     public CharacterProfile? ActiveCharacter
     {

@@ -23,7 +23,7 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 
 ## Capture invariants
 
-`CaptureReceiver` is the only producer of character and market-order domain events; handlers go through `EventBus`. Character detection auto-switches the active session; manual selection still works when no capture is running. Market orders feed `ObserveLiveOrderAsync` with the character active at the time. Capture backends are injected through `ICaptureBackend` — the Npcap/raw-socket implementations still need the SA packet libraries and in-game verification. Every ported file keeps its GPL-3.0 origin header.
+`CaptureReceiver` is the only producer of character and market-order domain events; handlers go through `EventBus`. Character detection auto-switches the active session; manual selection still works when no capture is running. Market orders feed `ObserveLiveOrderAsync` with the character active at the time. `WalletChangedEvent` has a handler that updates the character and journal, but no in-game producer yet: the wallet event opcode is pending live validation (see the game-dependent list below). Capture backends are injected through `ICaptureBackend` — the Npcap/raw-socket implementations still need the SA packet libraries and in-game verification. Every ported file keeps its GPL-3.0 origin header.
 
 ## History invariants
 
@@ -43,7 +43,7 @@ No view or calculator reads raw asks: `MarketStore.GetQuotesAsync` cleans sell a
 
 ## Filter and wallet invariants
 
-All price inputs pass through `PriceCleaner` before they reach a calculator or table; manual overrides win and stale orders are ignored. Premium defaults off per character; tax is 4% with premium and 8% without, and the 2.5% setup fee applies only to posted orders. `DoabilityService` applies only the per-character switches that are enabled, and never drops a reason: hidden rows can be revealed. Wallet changes from capture update the character and write a Journal entry.
+All price inputs pass through `PriceCleaner` before they reach a calculator or table; stale orders are ignored. Premium defaults off per character; tax is 4% with premium and 8% without, and the 2.5% setup fee applies only to posted orders. `DoabilityService` applies only the per-character switches that are enabled, and never drops a reason: hidden rows can be revealed. Wallet changes from capture update the character and write a Journal entry.
 
 ## Lifecycle invariants
 
@@ -89,8 +89,9 @@ increments. The only items still open need a live game to verify:
   libraries and a running Albion client are needed to exercise them end to end. The
   `ICaptureBackend` seam and a fake provider are in place and tested.
 - Live Photon operation codes and parameter layouts for the trade, loot, storage,
-  gathering, character and market-order decoders. Codes are configurable; their values
-  are unverified until captured in game.
+  gathering, character, market-order and wallet decoders. Codes are configurable;
+  their values are unverified until captured in game. `WalletChangedEvent` currently
+  has a handler but no producer.
 - Item and city extension keys used by the history and loot parsers need in-game
   validation.
 

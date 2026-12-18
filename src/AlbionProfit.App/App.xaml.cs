@@ -44,6 +44,10 @@ public partial class App : Application
         // the continuation never needs the blocked UI thread. Capture stops first.
         try
         {
+            // Capture must stop before any checkpoint or dispose: a live backend can
+            // otherwise raise events into stores that are already closing.
+            AppServices.Capture?.Stop();
+            AppServices.Capture?.Dispose();
             Task.Run(async () =>
             {
                 await AppServices.StopBackgroundServicesAsync().ConfigureAwait(false);

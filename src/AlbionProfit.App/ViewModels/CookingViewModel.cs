@@ -62,6 +62,8 @@ public sealed class CookingViewModel : INotifyPropertyChanged
     private async Task CalculateAsync()
     {
         if (string.IsNullOrWhiteSpace(ItemId)) return;
+        var category = AppServices.Catalog.Items.GetValueOrDefault(ItemId)?.Category ?? "misc";
+        var spec = SpecLevel > 0 ? SpecLevel : AppServices.ActiveCharacter?.SpecLevels.GetValueOrDefault(category, 0) ?? 0;
         var materials = AppServices.CraftCatalog.ResolveTree(ItemId).Select(line => line.Id).Distinct().ToArray();
         var prices = await SnapshotPrices.LoadAsync(AppServices.Market, AppServices.Account.Server, materials, City).ConfigureAwait(true);
         var sell = await SnapshotPrices.LoadAsync(AppServices.Market, AppServices.Account.Server, [ItemId]).ConfigureAwait(true);
@@ -71,11 +73,11 @@ public sealed class CookingViewModel : INotifyPropertyChanged
         foreach (var city in Cities)
         {
             var cityPrices = await SnapshotPrices.LoadAsync(AppServices.Market, AppServices.Account.Server, materials, city).ConfigureAwait(true);
-            var cost = CraftingCalculator.Calculate(Input(ItemId, cityPrices), AppServices.CraftCatalog).CostPerUnit;
+            var cost = CraftingCalculator.Calculate(Input(ItemId, cityPrices, spec, city), AppServices.CraftCatalog).CostPerUnit;
             if (cost < best) { best = cost; bestCity = city; }
         }
 
-        Result = CookingCalculator.Calculate(Input(ItemId, prices) with
+        Result = CookingCalculator.Calculate(Input(ItemId, prices, spec, City) with
         {
             CitySellPrice = sell.GetValueOrDefault(ItemId),
             BmBuyPrice = bm
@@ -84,14 +86,15 @@ public sealed class CookingViewModel : INotifyPropertyChanged
         Status = Result.MissingMaterial is not null ? $"No price for {Result.MissingMaterial}." : $"Batch of {Result.Batch}.";
     }
 
-    private CraftInput Input(string id, IReadOnlyDictionary<string, long> prices) => new()
+    private CraftInput Input(string id, IReadOnlyDictionary<string, long> prices, int spec, string city) => new()
     {
         ItemId = id,
+        City = city,
         Specialty = Specialty,
         Focus = Focus,
         DailyBonus = DailyBonus,
         FeePer100Nutrition = Fee,
-        SpecLevel = SpecLevel,
+        SpecLevel = spec,
         Premium = AppServices.Premium,
         Refining = false,
         MaterialPrices = prices

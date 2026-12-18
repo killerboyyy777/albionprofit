@@ -70,6 +70,7 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
         if (Selected is null) return;
         AppServices.Watchlist.RemoveRuleAsync(Selected.Character, Selected.ItemId, Selected.Quality, Selected.City)
             .GetAwaiter().GetResult();
+        AppServices.RefreshWatchlistHotSetAsync().GetAwaiter().GetResult();
         Refresh();
     }
 
