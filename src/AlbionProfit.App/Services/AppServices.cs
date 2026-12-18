@@ -40,6 +40,12 @@ public static class AppServices
 
     public static IJournalFeed JournalFeed { get; private set; } = null!;
 
+    public static EventStore Events { get; private set; } = null!;
+
+    public static TradeEventHandler TradeEvents { get; private set; } = null!;
+
+    public static LootEventHandler LootEvents { get; private set; } = null!;
+
     public static AlertSettingsStore AlertSettingsStore { get; private set; } = null!;
 
     public static AlertSettings AlertSettings { get; private set; } = new();
@@ -53,6 +59,10 @@ public static class AppServices
     public static AlertCenterViewModel AlertCenterViewModel { get; private set; } = null!;
 
     public static WatchlistViewModel WatchlistViewModel { get; private set; } = null!;
+
+    public static TradeMonitorViewModel TradeMonitorViewModel { get; private set; } = null!;
+
+    public static LootLogViewModel LootLogViewModel { get; private set; } = null!;
 
     public static ProfileState ProfileState { get; private set; } = null!;
 
@@ -195,6 +205,12 @@ public static class AppServices
         await Sessions.StartWithCharacterAsync(ActiveCharacter?.Name ?? "").ConfigureAwait(true);
         RefreshHotSet();
 
+        Events = new EventStore(Path.Combine(StoreDirectory, "events.db"));
+        TradeEvents = new TradeEventHandler(Events, JournalService, Sessions);
+        LootEvents = new LootEventHandler(Events, JournalService, Sessions, itemId =>
+            SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
+                task.Result.GetValueOrDefault(itemId) / 100d, TaskScheduler.Default));
+
         CaptureBus = new EventBus();
         CaptureReceiver = new CaptureReceiver(CaptureBus,
             () => ActiveCharacter?.Name ?? "", () => Account.Server);
@@ -203,6 +219,8 @@ public static class AppServices
         var orderHandler = new MarketOrderHandler(Snapshots);
         CaptureBus.Subscribe<CharacterDetectedEvent>(domainEvent => _ = characterHandler.HandleAsync(domainEvent));
         CaptureBus.Subscribe<MarketOrderEvent>(domainEvent => _ = orderHandler.HandleAsync(domainEvent));
+        CaptureBus.Subscribe<TradeEvent>(domainEvent => _ = TradeEvents.HandleAsync(domainEvent));
+        CaptureBus.Subscribe<LootEvent>(domainEvent => _ = LootEvents.HandleAsync(domainEvent));
         var walletHandler = new WalletHandler(Profiles, Journal, Sessions);
         CaptureBus.Subscribe<WalletChangedEvent>(domainEvent => _ = walletHandler.HandleAsync(domainEvent)
             .ContinueWith(_ => Application.Current?.Dispatcher.Invoke(() =>
@@ -229,6 +247,8 @@ public static class AppServices
             () => AlertSettings,
             _ => Watchlist.ListRulesAsync(ActiveCharacter?.Name ?? "").GetAwaiter().GetResult(),
             Alerts);
+        TradeMonitorViewModel = new TradeMonitorViewModel();
+        LootLogViewModel = new LootLogViewModel();
         AlertCenterViewModel = new AlertCenterViewModel();
         WatchlistViewModel = new WatchlistViewModel();
         JournalViewModel = new JournalViewModel();

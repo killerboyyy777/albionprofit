@@ -1,0 +1,85 @@
+using System.Globalization;
+
+namespace AlbionProfit.App.Capture;
+
+/// <summary>
+/// Trade/mail parsing adapted from Statistics Analysis (Triky313/AlbionOnline-StatisticsAnalysis),
+/// Network/Operations/Responses/ReadMailResponse.cs and GetMailInfosResponse.cs, GPL-3.0.
+/// The mail body layout QUANTITY|ITEM|TOTAL_PRICE|UNIT_PRICE is preserved; SAP-style arrays
+/// are accepted for mail lists.
+/// </summary>
+public static class TradeEventParser
+{
+    public static TradeEvent? ParseMailBody(string body, string character, string session,
+        DateTimeOffset timestamp, string mailId)
+    {
+        var parts = body.Split('|');
+        if (parts.Length < 2) return null;
+        if (!long.TryParse(parts[0], NumberStyles.Any, CultureInfo.InvariantCulture, out var quantity)
+            || quantity <= 0) return null;
+        var itemId = parts[1].Trim();
+        var total = parts.Length > 2 && long.TryParse(parts[2], NumberStyles.Any, CultureInfo.InvariantCulture,
+            out var parsedTotal) ? parsedTotal : 0;
+        var unit = parts.Length > 3 && long.TryParse(parts[3], NumberStyles.Any, CultureInfo.InvariantCulture,
+            out var parsedUnit) ? parsedUnit : total / quantity;
+
+        return new TradeEvent(character, session, timestamp, "mail", itemId, quantity, unit, 0, mailId);
+    }
+
+    public static IReadOnlyList<(long MailId, string Subject, string Type, DateTimeOffset Timestamp)> ParseMailInfos(
+        IReadOnlyDictionary<byte, object> parameters)
+    {
+        var ids = AsLongArray(parameters.GetValueOrDefault<byte, object>(3));
+        var subjects = parameters.GetValueOrDefault<byte, object>(7) as string[] ?? [];
+        var types = parameters.GetValueOrDefault<byte, object>(11) as string[] ?? [];
+        var stamps = AsLongArray(parameters.GetValueOrDefault<byte, object>(12));
+        var count = new[] { ids.Length, subjects.Length, types.Length, stamps.Length }.Min();
+        return Enumerable.Range(0, count)
+            .Select(index => (ids[index], subjects[index], types[index],
+                DateTimeOffset.FromUnixTimeMilliseconds(stamps[index])))
+            .ToArray();
+    }
+
+    private static long[] AsLongArray(object? value) => value switch
+    {
+        long[] array => array,
+        int[] array => Array.ConvertAll(array, item => (long)item),
+        _ => []
+    };
+}
+
+/// <summary>
+/// Loot parsing adapted from Statistics Analysis GrabbedLootEvent.cs, GPL-3.0, with the
+/// ao-loot-logger identity fields (looter/victim guild, alliance, name) added as optional keys.
+/// </summary>
+public static class LootEventParser
+{
+    public static LootEvent? Parse(IReadOnlyDictionary<byte, object> parameters, string character,
+        string session, DateTimeOffset timestamp, Func<string, double>? valueOf = null)
+    {
+        var victim = Text(parameters, 1);
+        var looter = Text(parameters, 2);
+        var itemId = Text(parameters, 4);
+        if (looter.Length == 0 || itemId.Length == 0) return null;
+        var quantity = Number(parameters, 5);
+        if (quantity <= 0) quantity = 1;
+
+        return new LootEvent(
+            character, session, timestamp, itemId, quantity,
+            looter, Text(parameters, 20), Text(parameters, 21),
+            victim, Text(parameters, 22), Text(parameters, 23),
+            bool.TryParse(Text(parameters, 24), out var group) && group,
+            valueOf?.Invoke(itemId) * quantity ?? 0);
+    }
+
+    public static string Fingerprint(LootEvent loot, DateTimeOffset now) =>
+        $"{loot.LooterName}|{loot.VictimName}|{loot.ItemId}|{loot.Quantity}|{now.ToUnixTimeSeconds() / 120}";
+
+    private static string Text(IReadOnlyDictionary<byte, object> parameters, byte key) =>
+        parameters.TryGetValue(key, out var raw) ? raw?.ToString() ?? "" : "";
+
+    private static long Number(IReadOnlyDictionary<byte, object> parameters, byte key) =>
+        parameters.TryGetValue(key, out var raw)
+        && long.TryParse(raw?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
+            ? value : 0;
+}

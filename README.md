@@ -95,6 +95,10 @@ Still needs verification with the game running: the live market-order operation 
 
 Account-wide settings (server, premium, default tax) are stored once. Each character keeps its own specs, focus pool, city, caps, budget, carry weight, island size, labourers and learned preferences. The header switcher selects the active character; `CharacterSessionTracker` closes the previous session, opens a new one, refreshes the hot set and stamps later capture events. A detected in-game switch wins over a manual selection. The official gameinfo API can resolve a character id.
 
+## Capture event handlers
+
+Trade/mail payloads (sales, purchases, mails) and loot events are parsed from synthetic packet shapes adapted from Statistics Analysis's mail and `GrabbedLootEvent` handling (GPL-3.0), with ao-loot-logger style looter/victim guild, alliance and name fields plus 120-second dedup. `TradeEvent` and `LootEvent` records are stored in SQLite, valued from AODP prices, stamped with the active character and session, and fed into the Journal automatically. Trade Monitor shows per-session/period trades, per-item ranking and profit by hour; Loot Log filters by tier, shows per-player totals and exports CSV. Operation codes for live packets are configurable and still need in-game validation.
+
 ## Deal scanner and alerts
 
 Per-character watchlist rules (item, quality, city, max buy, min margin) are editable from a Watchlist panel and the Flipper/Black Market views. `DealScanner` runs on a configurable interval, evaluates the hot set and watchlist through the shared rules with doability applied, and raises in-app alerts when profit/ROI and module thresholds are met. Alerts appear in a header badge and an Alert Center panel with dismiss, snooze and jump-to-item; duplicates are suppressed until a deal changes materially. Settings persist the interval, thresholds and module toggles per account.

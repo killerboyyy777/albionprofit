@@ -134,9 +134,19 @@ public partial class MainWindow : Window
             Description = "Session, month, year and all-time P&L per character or combined, with CSV export.",
             View = new JournalView { DataContext = AppServices.JournalViewModel }
         });
-        Add(viewModel, "Trade Monitor", "⇅", "Ported trade monitoring from live capture (later phase).");
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Trade Monitor", Glyph = "⇅",
+            Description = "Captured sales, purchases and mails with per-item and hourly ranking.",
+            View = new TradeMonitorView { DataContext = AppServices.TradeMonitorViewModel }
+        });
         Add(viewModel, "Storage / Gathering", "▥", "Storage and gathering history (later phase).");
-        Add(viewModel, "Loot Log", "☠", "Loot events with 120 s dedup and player reconciliation (later).");
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Loot Log", Glyph = "☠",
+            Description = "Loot events with 120 s dedup, valuation, player totals and CSV export.",
+            View = new LootLogView { DataContext = AppServices.LootLogViewModel }
+        });
 
         var profileView = new ProfileView { DataContext = AppServices.ProfileViewModel };
         viewModel.Modules.Add(new ModuleItem

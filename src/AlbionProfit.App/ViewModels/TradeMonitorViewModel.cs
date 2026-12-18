@@ -1,0 +1,82 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows.Data;
+using System.Windows.Input;
+using AlbionProfit.App.Capture;
+using AlbionProfit.App.Common;
+using AlbionProfit.App.Services;
+
+namespace AlbionProfit.App.ViewModels;
+
+public sealed record ItemRanking(string ItemId, long Quantity, double NetSilver);
+
+public sealed record HourBucket(int Hour, double NetSilver, int Trades);
+
+public sealed class TradeMonitorViewModel : INotifyPropertyChanged
+{
+    private bool _mineOnly = true;
+    private string _status = "Captured sales, purchases and mails.";
+
+    public TradeMonitorViewModel()
+    {
+        RefreshCommand = new RelayCommand(Refresh);
+        RowsView = CollectionViewSource.GetDefaultView(Rows);
+        Refresh();
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public ObservableCollection<TradeEvent> Rows { get; } = [];
+
+    public ObservableCollection<ItemRanking> Ranking { get; } = [];
+
+    public ObservableCollection<HourBucket> ByHour { get; } = [];
+
+    public ICollectionView RowsView { get; }
+
+    public ICommand RefreshCommand { get; }
+
+    public bool MineOnly { get => _mineOnly; set { _mineOnly = value; OnPropertyChanged(); Refresh(); } }
+
+    public string Status { get => _status; set => SetProperty(ref _status, value); }
+
+    private void Refresh()
+    {
+        var trades = AppServices.Events.QueryTradesAsync(
+            MineOnly ? AppServices.Sessions.CurrentCharacter : null,
+            MineOnly ? AppServices.Sessions.CurrentSessionId : null).GetAwaiter().GetResult();
+
+        Rows.Clear();
+        foreach (var trade in trades) Rows.Add(trade);
+        RowsView.Refresh();
+
+        Ranking.Clear();
+        foreach (var group in trades.GroupBy(trade => trade.ItemId, StringComparer.Ordinal)
+                     .Select(group => new ItemRanking(group.Key, group.Sum(trade => trade.Quantity),
+                         group.Sum(trade => (trade.PricePerUnit * trade.Quantity - trade.Tax)
+                                            * (trade.Kind == "purchase" ? -1 : 1))))
+                     .OrderByDescending(row => row.NetSilver))
+            Ranking.Add(group);
+
+        ByHour.Clear();
+        foreach (var bucket in trades.GroupBy(trade => trade.Timestamp.Hour)
+                     .Select(group => new HourBucket(group.Key,
+                         group.Sum(trade => trade.PricePerUnit * trade.Quantity - trade.Tax), group.Count()))
+                     .OrderBy(row => row.Hour))
+            ByHour.Add(bucket);
+
+        Status = $"{trades.Count} trades · {Ranking.Count} items";
+    }
+
+    private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return false;
+        field = value;
+        OnPropertyChanged(name);
+        return true;
+    }
+
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}

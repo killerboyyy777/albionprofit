@@ -79,6 +79,13 @@ public sealed class CaptureReceiver : PhotonParser, ICharacterChangeSource
 
     public MarketOrderEventDecoder Orders => _orders;
 
+    /// <summary>Set from recorded packets during in-game validation; disabled by default.</summary>
+    public byte? MailReadOperationCode { get; set; }
+
+    public byte? MailInfosOperationCode { get; set; }
+
+    public byte? LootEventCode { get; set; }
+
     public event EventHandler<CharacterChangedEventArgs>? CharacterChanged;
 
     protected override void OnRequest(byte operationCode, Dictionary<byte, object> parameters)
@@ -88,12 +95,28 @@ public sealed class CaptureReceiver : PhotonParser, ICharacterChangeSource
     protected override void OnResponse(byte operationCode, short returnCode, string debugMessage,
         Dictionary<byte, object> parameters)
     {
-        if (_orders.TryDecode(operationCode, parameters, DateTimeOffset.UtcNow, _activeCharacter(), out var order))
+        var now = DateTimeOffset.UtcNow;
+        if (_orders.TryDecode(operationCode, parameters, now, _activeCharacter(), out var order))
             _ = _bus.PublishAsync(order);
+
+        if (MailReadOperationCode.HasValue && operationCode == MailReadOperationCode.Value
+            && parameters.TryGetValue(1, out var body) && body is not null)
+        {
+            var trade = TradeEventParser.ParseMailBody(body.ToString() ?? "", _activeCharacter(), "", now,
+                parameters.TryGetValue(0, out var id) ? id?.ToString() ?? "" : "");
+            if (trade is not null) _ = _bus.PublishAsync(trade);
+        }
+
     }
 
     protected override void OnEvent(byte code, Dictionary<byte, object> parameters)
     {
+        if (LootEventCode.HasValue && code == LootEventCode.Value)
+        {
+            var loot = LootEventParser.Parse(parameters, _activeCharacter(), "", DateTimeOffset.UtcNow);
+            if (loot is not null) _ = _bus.PublishAsync(loot);
+        }
+
         if (code != NewCharacterEventCode) return;
         var name = parameters.TryGetValue(1, out var rawName)
             ? rawName as string ?? (rawName as byte[] is { } bytes ? Encoding.UTF8.GetString(bytes) : "")
