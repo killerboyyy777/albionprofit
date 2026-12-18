@@ -1,5 +1,7 @@
 namespace AlbionProfit.App.Data;
 
+public sealed record MarketNormal(string ItemId, int Quality, long Normal, double Volume7d, DateTimeOffset ComputedUtc);
+
 public enum QuoteSource
 {
     Rest,
@@ -40,6 +42,10 @@ public interface IMarketQuoteStore
 
     /// <summary>Keys marked fresh by a live observation; REST must skip these.</summary>
     Task<HashSet<string>> GetFreshKeysAsync(string server, long nowMs, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyDictionary<string, MarketNormal>> GetNormalsAsync(CancellationToken cancellationToken = default);
+
+    Task SetNormalsAsync(IEnumerable<MarketNormal> normals, CancellationToken cancellationToken = default);
 
     Task<DateTimeOffset?> GetLastRefreshAsync(string server, string kind, CancellationToken cancellationToken = default);
 

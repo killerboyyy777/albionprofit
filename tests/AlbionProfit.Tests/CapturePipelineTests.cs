@@ -73,7 +73,7 @@ public sealed class CapturePipelineTests
             await store.GetFreshKeysAsync("europe", time.UtcNow.ToUnixTimeMilliseconds()));
 
         await snapshots.RefreshBaselineAsync(["T4_CLOTH"]);
-        Assert.Empty(handlerStub.Requests);
+        Assert.DoesNotContain(handlerStub.Requests, request => request.Url.Contains("/prices/"));
     }
 
     [Fact]

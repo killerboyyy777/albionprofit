@@ -91,7 +91,9 @@ public sealed class OpportunityCollector
                 var bm = await SnapshotPrices.BuyOrderAsync(AppServices.Market, server, id, "Black Market", ct).ConfigureAwait(true);
                 var input = CraftInputFor(id, prices, account) with { BmBuyPrice = bm, CitySellPrice = exits.GetValueOrDefault(id) };
                 var craft = CraftingCalculator.Calculate(input, AppServices.CraftCatalog);
-                Add(target, "Crafting", "craft", id, "Black Market", craft.MarginBm,
+                var channel = BestChannel.Pick((long)Math.Max(0, craft.CostPerUnit), bm,
+                    exits.GetValueOrDefault(id), account.Premium ? 0.04 : account.DefaultTaxRate);
+                Add(target, "Crafting", "craft", id, channel.Name, channel.NetProfit,
                     craft.CostPerUnit > 0 ? craft.MarginBm / craft.CostPerUnit * 100 : 0,
                     craft.MarginBm / Math.Max(time.TotalHours, 0.01), 1, 3, now, craft.FeeKnown ? 0.9 : 0.6);
             }

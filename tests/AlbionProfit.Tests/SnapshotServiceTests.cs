@@ -57,7 +57,7 @@ public sealed class SnapshotServiceTests
 
         await service.RefreshBaselineAsync(["T4_CLOTH"]);
 
-        var url = Assert.Single(handler.Requests).Url;
+        var url = Assert.Single(handler.Requests, request => request.Url.Contains("/prices/")).Url;
         Assert.Contains("Black%20Market", url);
         Assert.Contains("Thetford", url);
         Assert.Contains("qualities=1,2,3,4,5", url);
@@ -78,7 +78,7 @@ public sealed class SnapshotServiceTests
         var written = await service.RefreshBaselineAsync(["T4_CLOTH"]);
 
         Assert.Equal(0, written);
-        Assert.Empty(handler.Requests);
+        Assert.DoesNotContain(handler.Requests, request => request.Url.Contains("/prices/"));
         var live = Assert.Single(await store.GetQuotesAsync("europe", ["T4_CLOTH"], locations, qualities));
         Assert.Equal(500, live.SellPriceMin);
         Assert.Equal(QuoteSource.Live, live.Source);
@@ -86,7 +86,7 @@ public sealed class SnapshotServiceTests
         time.Advance(TimeSpan.FromMinutes(6));
         await service.RefreshBaselineAsync(["T4_CLOTH"]);
 
-        Assert.Single(handler.Requests);
+        Assert.Single(handler.Requests, request => request.Url.Contains("/prices/"));
         var rest = Assert.Single(await store.GetQuotesAsync("europe", ["T4_CLOTH"], locations, qualities));
         Assert.Equal(1000, rest.SellPriceMin);
         Assert.Equal(QuoteSource.Rest, rest.Source);

@@ -25,6 +25,10 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 
 `CaptureReceiver` is the only producer of character and market-order domain events; handlers go through `EventBus`. Character detection auto-switches the active session; manual selection still works when no capture is running. Market orders feed `ObserveLiveOrderAsync` with the character active at the time. Capture backends are injected through `ICaptureBackend` — the Npcap/raw-socket implementations still need the SA packet libraries and in-game verification. Every ported file keeps its GPL-3.0 origin header.
 
+## Price invariants
+
+No view or calculator reads raw asks: `MarketStore.GetQuotesAsync` cleans sell and buy prices through `PriceCleaner` using stored monthly normals. `SnapshotService.RefreshNormalsAsync` rebuilds those normals from daily history. Quality expectations, stability replay and channel choice are pure helpers in `Calc/` so they remain testable without the UI.
+
 ## Filter and wallet invariants
 
 All price inputs pass through `PriceCleaner` before they reach a calculator or table; manual overrides win and stale orders are ignored. Premium defaults off per character; tax is 4% with premium and 8% without, and the 2.5% setup fee applies only to posted orders. `DoabilityService` applies only the per-character switches that are enabled, and never drops a reason: hidden rows can be revealed. Wallet changes from capture update the character and write a Journal entry.

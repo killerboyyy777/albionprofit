@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AlbionProfit.App.Calc;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -52,8 +53,40 @@ public sealed class SnapshotService
     public async Task<int> RefreshBaselineAsync(IReadOnlyList<string> marketableIds, CancellationToken cancellationToken = default)
     {
         var written = await RefreshAsync(marketableIds, DefaultQuery, cancellationToken).ConfigureAwait(false);
+        await RefreshNormalsAsync(marketableIds.Take(200).ToArray(), cancellationToken).ConfigureAwait(false);
         await _store.SetLastRefreshAsync(_options.Server, "baseline", _time.UtcNow, cancellationToken).ConfigureAwait(false);
         return written;
+    }
+
+    /// <summary>Builds and stores the monthly normal price per item/quality from daily history.</summary>
+    public async Task<int> RefreshNormalsAsync(
+        IReadOnlyList<string> itemIds, CancellationToken cancellationToken = default)
+    {
+        if (itemIds.Count == 0) return 0;
+        var query = new AodpQuery
+        {
+            Locations = _options.Locations,
+            Qualities = [1, 2, 3, 4, 5],
+            TimeScale = "24",
+            Count = 30
+        };
+        var blocks = await _client.GetHistoryDataAsync(itemIds, query, cancellationToken).ConfigureAwait(false);
+        var now = _time.UtcNow;
+        var normals = new List<MarketNormal>();
+        foreach (var group in blocks.GroupBy(block => (block.ItemId, block.Quality)))
+        {
+            var points = group.SelectMany(block => (block.Data ?? []).Select(point =>
+                    new DailyCityAverage(
+                        block.Location, ParseOrderDate(point.Timestamp) ?? now,
+                        (long)Math.Round(point.AvgPrice), point.ItemCount)))
+                .ToArray();
+            var normal = PriceCleaner.MonthlyNormal(points, now);
+            if (normal <= 0) continue;
+            normals.Add(new MarketNormal(group.Key.ItemId, group.Key.Quality, normal,
+                PriceCleaner.Volume7d(points, now), now));
+        }
+        await _store.SetNormalsAsync(normals, cancellationToken).ConfigureAwait(false);
+        return normals.Count;
     }
 
     public async Task<int> RefreshHotSetAsync(IReadOnlyList<string> hotIds, CancellationToken cancellationToken = default)

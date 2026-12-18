@@ -1,4 +1,5 @@
 using System.Globalization;
+using AlbionProfit.App.Calc;
 using Microsoft.Data.Sqlite;
 
 namespace AlbionProfit.App.Data;
@@ -79,6 +80,15 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 PRIMARY KEY (server, item_id, location, quality)
             );
             CREATE INDEX IF NOT EXISTS ix_market_freshness_expiry ON market_freshness(server, fresh_until_ms);
+
+            CREATE TABLE IF NOT EXISTS market_normals (
+                item_id TEXT NOT NULL,
+                quality INTEGER NOT NULL,
+                normal INTEGER NOT NULL,
+                volume_7d REAL NOT NULL DEFAULT 0,
+                computed_utc TEXT NOT NULL,
+                PRIMARY KEY (item_id, quality)
+            );
 
             CREATE TABLE IF NOT EXISTS market_refresh_state (
                 server  TEXT NOT NULL,
@@ -282,6 +292,18 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 """;
             command.Parameters.AddWithValue("$server", server);
 
+            var normals = new Dictionary<string, long>(StringComparer.Ordinal);
+            await using (var normalCommand = _connection.CreateCommand())
+            {
+                normalCommand.CommandText = "SELECT item_id, quality, normal FROM market_normals";
+                await using var normalReader = await normalCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await normalReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    normals[MarketQuote.KeyFor(normalReader.GetString(0), "", normalReader.GetInt32(1))] =
+                        normalReader.GetInt64(2);
+            }
+
+            var cleaner = new PriceCleaner();
+            var now = DateTimeOffset.UtcNow;
             var quotes = new List<MarketQuote>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -292,10 +314,20 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 if (!wantedItems.Contains(item) || !wantedLocations.Contains(location) || !wantedQualities.Contains(quality))
                     continue;
 
+                var normal = normals.GetValueOrDefault(MarketQuote.KeyFor(item, "", quality));
+                var artifact = item.Contains("ARTEFACT", StringComparison.Ordinal)
+                               || item.Contains("AVALON", StringComparison.Ordinal);
+                var sell = cleaner.CleanAsk(reader.GetInt64(3), normal, ParseOptional(reader, 4), now,
+                    PriceKind.CityAsk, artifact).Value;
+                var rawBuy = reader.GetInt64(5);
+                var buy = rawBuy > 0
+                    ? cleaner.BlackMarket(rawBuy, null, null, normal).Value
+                    : 0;
+
                 quotes.Add(new MarketQuote(
                     server, item, location, quality,
-                    reader.GetInt64(3), ParseOptional(reader, 4),
-                    reader.GetInt64(5), ParseOptional(reader, 6),
+                    sell, ParseOptional(reader, 4),
+                    buy, ParseOptional(reader, 6),
                     DateTimeOffset.Parse(reader.GetString(7), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
                     Enum.Parse<QuoteSource>(reader.GetString(8)),
                     reader.GetInt64(9),
@@ -328,6 +360,67 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 keys.Add(MarketQuote.KeyFor(reader.GetString(0), reader.GetString(1), reader.GetInt32(2)));
             return keys;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<IReadOnlyDictionary<string, MarketNormal>> GetNormalsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = "SELECT item_id, quality, normal, volume_7d, computed_utc FROM market_normals";
+            var result = new Dictionary<string, MarketNormal>(StringComparer.Ordinal);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var normal = new MarketNormal(
+                    reader.GetString(0), reader.GetInt32(1), reader.GetInt64(2), reader.GetDouble(3),
+                    Parse(reader.GetString(4)));
+                result[MarketQuote.KeyFor(normal.ItemId, "", normal.Quality)] = normal;
+            }
+            return result;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task SetNormalsAsync(
+        IEnumerable<MarketNormal> normals, CancellationToken cancellationToken = default)
+    {
+        var values = normals.ToArray();
+        if (values.Length == 0) return;
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var transaction = _connection.BeginTransaction();
+            await using var command = _connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO market_normals(item_id, quality, normal, volume_7d, computed_utc)
+                VALUES ($item, $quality, $normal, $volume, $at)
+                ON CONFLICT(item_id, quality) DO UPDATE SET
+                    normal = excluded.normal, volume_7d = excluded.volume_7d,
+                    computed_utc = excluded.computed_utc;
+                """;
+            foreach (var normal in values)
+            {
+                command.Parameters.Clear();
+                command.Parameters.AddWithValue("$item", normal.ItemId);
+                command.Parameters.AddWithValue("$quality", normal.Quality);
+                command.Parameters.AddWithValue("$normal", normal.Normal);
+                command.Parameters.AddWithValue("$volume", normal.Volume7d);
+                command.Parameters.AddWithValue("$at", Format(normal.ComputedUtc));
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+            transaction.Commit();
         }
         finally
         {

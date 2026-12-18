@@ -18,6 +18,7 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
     private ExitGesture _gesture = ExitGesture.FillBuyOrder;
     private FlipResult? _selectedRow;
     private string _status = "Scan the SQLite snapshot to find flips.";
+    private string _stabilityText = "";
 
     public FlipperViewModel()
     {
@@ -75,6 +76,30 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
         set => SetProperty(ref _status, value);
     }
 
+    public string StabilityText
+    {
+        get => _stabilityText;
+        set => SetProperty(ref _stabilityText, value);
+    }
+
+    private async Task LoadStabilityAsync(FlipResult row)
+    {
+        var query = new AlbionProfit.App.Data.AodpQuery
+        {
+            Locations = [row.BuyCity, row.SellCity],
+            Qualities = [row.Quality],
+            TimeScale = "24",
+            Count = 21
+        };
+        var blocks = await AppServices.Aodp.GetHistoryDataAsync([row.ItemId], query).ConfigureAwait(true);
+        var days = blocks.SelectMany(block => (block.Data ?? []).Select(point =>
+            new PriceDay(DateTimeOffset.Parse(point.Timestamp), point.AvgPrice, point.AvgPrice))).ToArray();
+        var result = StabilityReplay.Replay(row.BuyPrice, row.SellPrice,
+            AppServices.Account.Premium ? 0.04 : 0.08, days);
+        StabilityText = result.Days == 0 ? "Not enough history for a stability check"
+            : $"Profitable on {result.ProfitableDays}/{result.Days} recent days ({result.HitRate:P0})";
+    }
+
     public async Task ScanAsync()
     {
         var ids = AppServices.CurrentHotSet.Take(150).ToArray();
@@ -110,6 +135,7 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
             RowsView.Refresh();
             Status = $"{Rows.Count} allowed flips · {results.Count - Rows.Count} filtered out"
                      + (hidden > 0 ? $" · {hidden} hidden by doability" : "");
+            if (Rows.Count > 0) await LoadStabilityAsync(Rows[0]).ConfigureAwait(true);
         }
         catch (Exception exception)
         {

@@ -1,10 +1,15 @@
+using AlbionProfit.App.Calc;
 using AlbionProfit.App.Data;
 
 namespace AlbionProfit.App.Services;
 
-/// <summary>Cheapest or city-specific standing sell price for a set of item ids.</summary>
+/// <summary>
+/// Single price gateway: every view and calculator receives cleaned asks, never raw ones.
+/// </summary>
 public static class SnapshotPrices
 {
+    private static readonly PriceCleaner Cleaner = new();
+
     public static async Task<IReadOnlyDictionary<string, long>> LoadAsync(
         MarketStore store,
         string server,
@@ -15,14 +20,30 @@ public static class SnapshotPrices
         if (itemIds.Count == 0) return new Dictionary<string, long>(StringComparer.Ordinal);
         var quotes = await store.GetQuotesAsync(
             server, itemIds, AodpOptions.DefaultLocations, [1], cancellationToken).ConfigureAwait(false);
+        var normals = await store.GetNormalsAsync(cancellationToken).ConfigureAwait(false);
+        var now = DateTimeOffset.UtcNow;
+
         return quotes.Where(quote => quote.SellPriceMin > 0)
-            .GroupBy(quote => quote.ItemId, StringComparer.Ordinal)
+            .Select(quote => new
+            {
+                quote.ItemId,
+                quote.Location,
+                Price = Cleaner.CleanAsk(
+                    quote.SellPriceMin,
+                    Normal(normals, quote.ItemId, quote.Quality),
+                    quote.SellPriceMinAt,
+                    now,
+                    PriceKind.CityAsk,
+                    artifact: IsArtifact(quote.ItemId)).Value
+            })
+            .Where(entry => entry.Price > 0)
+            .GroupBy(entry => entry.ItemId, StringComparer.Ordinal)
             .ToDictionary(
                 group => group.Key,
                 group => city is null
-                    ? group.Min(quote => quote.SellPriceMin)
-                    : group.FirstOrDefault(quote => string.Equals(quote.Location, city, StringComparison.Ordinal))?.SellPriceMin
-                      ?? group.Min(quote => quote.SellPriceMin),
+                    ? group.Min(entry => entry.Price)
+                    : group.Where(entry => string.Equals(entry.Location, city, StringComparison.Ordinal))
+                        .Select(entry => entry.Price).DefaultIfEmpty(group.Min(entry => entry.Price)).Min(),
                 StringComparer.Ordinal);
     }
 
@@ -30,6 +51,17 @@ public static class SnapshotPrices
         MarketStore store, string server, string itemId, string city, CancellationToken cancellationToken = default)
     {
         var quotes = await store.GetQuotesAsync(server, [itemId], [city], [1], cancellationToken).ConfigureAwait(false);
-        return quotes.Where(quote => quote.BuyPriceMax > 0).Select(quote => quote.BuyPriceMax).DefaultIfEmpty(0).Max();
+        var normals = await store.GetNormalsAsync(cancellationToken).ConfigureAwait(false);
+        var normal = Normal(normals, itemId, 1);
+        var live = quotes.Where(quote => quote.BuyPriceMax > 0).Select(quote => quote.BuyPriceMax)
+            .DefaultIfEmpty(0).Max();
+        return Cleaner.BlackMarket(live > 0 ? live : null, null, null, normal).Value;
     }
+
+    private static long Normal(IReadOnlyDictionary<string, MarketNormal> normals, string itemId, int quality) =>
+        normals.GetValueOrDefault(MarketQuote.KeyFor(itemId, "", quality))?.Normal ?? 0;
+
+    private static bool IsArtifact(string itemId) =>
+        itemId.Contains("ARTEFACT", StringComparison.Ordinal)
+        || itemId.Contains("AVALON", StringComparison.Ordinal);
 }

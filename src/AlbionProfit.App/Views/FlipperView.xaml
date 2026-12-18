@@ -69,6 +69,8 @@
                                    Text="{Binding SelectedRow.RejectReason, StringFormat='Filter: {0}'}" />
                         <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
                                    Text="{Binding SelectedRow.Median7d, StringFormat='7d median: {0:N0}'}" />
+                        <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                                   Text="{Binding StabilityText}" />
                     </StackPanel>
                 </DockPanel>
             </Border>
