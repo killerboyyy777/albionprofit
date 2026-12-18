@@ -140,7 +140,18 @@ public partial class MainWindow : Window
             Description = "Captured sales, purchases and mails with per-item and hourly ranking.",
             View = new TradeMonitorView { DataContext = AppServices.TradeMonitorViewModel }
         });
-        Add(viewModel, "Storage / Gathering", "▥", "Storage and gathering history (later phase).");
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Storage History", Glyph = "▥",
+            Description = "Container changes, running balances and materials on hand.",
+            View = new StorageHistoryView { DataContext = AppServices.StorageHistoryViewModel }
+        });
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Gathering", Glyph = "⛏",
+            Description = "Gathered resources with per-resource totals and AODP valuation.",
+            View = new GatheringView { DataContext = AppServices.GatheringViewModel }
+        });
         viewModel.Modules.Add(new ModuleItem
         {
             Title = "Loot Log", Glyph = "☠",

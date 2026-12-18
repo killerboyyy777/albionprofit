@@ -46,6 +46,12 @@ public static class AppServices
 
     public static LootEventHandler LootEvents { get; private set; } = null!;
 
+    public static HistoryStore History { get; private set; } = null!;
+
+    public static StorageEventHandler StorageEvents { get; private set; } = null!;
+
+    public static GatheringEventHandler GatheringEvents { get; private set; } = null!;
+
     public static AlertSettingsStore AlertSettingsStore { get; private set; } = null!;
 
     public static AlertSettings AlertSettings { get; private set; } = new();
@@ -63,6 +69,10 @@ public static class AppServices
     public static TradeMonitorViewModel TradeMonitorViewModel { get; private set; } = null!;
 
     public static LootLogViewModel LootLogViewModel { get; private set; } = null!;
+
+    public static StorageHistoryViewModel StorageHistoryViewModel { get; private set; } = null!;
+
+    public static GatheringViewModel GatheringViewModel { get; private set; } = null!;
 
     public static ProfileState ProfileState { get; private set; } = null!;
 
@@ -211,6 +221,12 @@ public static class AppServices
             SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
                 task.Result.GetValueOrDefault(itemId) / 100d, TaskScheduler.Default));
 
+        History = new HistoryStore(Path.Combine(StoreDirectory, "history.db"));
+        StorageEvents = new StorageEventHandler(History, Profiles, Sessions);
+        GatheringEvents = new GatheringEventHandler(History, JournalService, Sessions, itemId =>
+            SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
+                task.Result.GetValueOrDefault(itemId) / 100d, TaskScheduler.Default));
+
         CaptureBus = new EventBus();
         CaptureReceiver = new CaptureReceiver(CaptureBus,
             () => ActiveCharacter?.Name ?? "", () => Account.Server);
@@ -221,6 +237,8 @@ public static class AppServices
         CaptureBus.Subscribe<MarketOrderEvent>(domainEvent => _ = orderHandler.HandleAsync(domainEvent));
         CaptureBus.Subscribe<TradeEvent>(domainEvent => _ = TradeEvents.HandleAsync(domainEvent));
         CaptureBus.Subscribe<LootEvent>(domainEvent => _ = LootEvents.HandleAsync(domainEvent));
+        CaptureBus.Subscribe<StorageChange>(domainEvent => _ = StorageEvents.HandleAsync(domainEvent));
+        CaptureBus.Subscribe<GatheringRecord>(domainEvent => _ = GatheringEvents.HandleAsync(domainEvent));
         var walletHandler = new WalletHandler(Profiles, Journal, Sessions);
         CaptureBus.Subscribe<WalletChangedEvent>(domainEvent => _ = walletHandler.HandleAsync(domainEvent)
             .ContinueWith(_ => Application.Current?.Dispatcher.Invoke(() =>
@@ -247,6 +265,8 @@ public static class AppServices
             () => AlertSettings,
             _ => Watchlist.ListRulesAsync(ActiveCharacter?.Name ?? "").GetAwaiter().GetResult(),
             Alerts);
+        StorageHistoryViewModel = new StorageHistoryViewModel();
+        GatheringViewModel = new GatheringViewModel();
         TradeMonitorViewModel = new TradeMonitorViewModel();
         LootLogViewModel = new LootLogViewModel();
         AlertCenterViewModel = new AlertCenterViewModel();
@@ -307,7 +327,8 @@ public static class AppServices
         {
             foreach (var file in new[]
                      {
-                         "market.db", "journal.db", "profile.db", "watchlist.db", "optimizer.db", "lifecycle.db"
+                         "market.db", "journal.db", "profile.db", "watchlist.db", "optimizer.db",
+                         "lifecycle.db", "alerts.db", "events.db", "history.db"
                      })
             {
                 var path = file.EndsWith("market.db", StringComparison.Ordinal)
