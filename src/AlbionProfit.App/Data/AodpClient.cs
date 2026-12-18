@@ -97,37 +97,38 @@ public sealed class AodpClient
         ArgumentNullException.ThrowIfNull(itemIds);
         var queryString = (query ?? AodpQuery.FromOptions(_options)).ToQueryString();
         var ttl = cacheTtl ?? _options.PriceCacheTtl;
-        var results = new List<T>();
+        // Batches are requested concurrently; the shared rate limiter still hands out one
+        // token at a time, so this adds throughput without raising the request rate.
+        var batches = BatchIds(itemIds, endpoint, queryString);
+        var pages = await Task.WhenAll(batches.Select(batch => FetchBatchAsync<T>(batch, endpoint, queryString, ttl, cancellationToken)))
+            .ConfigureAwait(false);
+        return pages.SelectMany(page => page).ToList();
+    }
 
-        foreach (var batch in BatchIds(itemIds, endpoint, queryString))
+    private async Task<IReadOnlyList<T>> FetchBatchAsync<T>(
+        IReadOnlyList<string> batch, string endpoint, string queryString, TimeSpan ttl,
+        CancellationToken cancellationToken)
+    {
+        var url = BuildUrl(endpoint, batch, queryString);
+        var cached = await _cache.GetAsync(url, cancellationToken).ConfigureAwait(false);
+        if (cached is not null && cached.ExpiresAtUtc > _time.UtcNow)
+            return Deserialize<T>(cached.Payload);
+
+        string json;
+        try
         {
-            var url = BuildUrl(endpoint, batch, queryString);
-            var cached = await _cache.GetAsync(url, cancellationToken).ConfigureAwait(false);
-            if (cached is not null && cached.ExpiresAtUtc > _time.UtcNow)
-            {
-                results.AddRange(Deserialize<T>(cached.Payload));
-                continue;
-            }
-
-            string json;
-            try
-            {
-                json = await FetchWithRetryAsync(() => CreateRequest(url), cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is AodpTransientException or AodpRateLimitException
-                                              && cached is not null)
-            {
-                // A failed refresh or exhausted rate limit must never make a known price disappear.
-                _logger.LogWarning(exception, "AODP {Endpoint} failed; serving stale cache for {Count} ids.", endpoint, batch.Count);
-                results.AddRange(Deserialize<T>(cached.Payload));
-                continue;
-            }
-
-            await _cache.PutAsync(url, json, _time.UtcNow, ttl, cancellationToken).ConfigureAwait(false);
-            results.AddRange(Deserialize<T>(json));
+            json = await FetchWithRetryAsync(() => CreateRequest(url), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is AodpTransientException or AodpRateLimitException
+                                          && cached is not null)
+        {
+            // A failed refresh or exhausted rate limit must never make a known price disappear.
+            _logger.LogWarning(exception, "AODP {Endpoint} failed; serving stale cache for {Count} ids.", endpoint, batch.Count);
+            return Deserialize<T>(cached.Payload);
         }
 
-        return results;
+        await _cache.PutAsync(url, json, _time.UtcNow, ttl, cancellationToken).ConfigureAwait(false);
+        return Deserialize<T>(json);
     }
 
     /// <summary>Splits ids so no generated URL exceeds <see cref="AodpOptions.MaxUrlLength"/>.</summary>
@@ -177,6 +178,17 @@ public sealed class AodpClient
 
     /// <summary>RateLimit-Reset is either delta seconds or a Unix timestamp; Retry-After is standard.</summary>
     internal TimeSpan? ParseRetryDelay(HttpResponseMessage response)
+    {
+        var delay = ParseRetryDelayCore(response);
+        return delay.HasValue ? ClampPause(delay.Value) : null;
+    }
+
+    private TimeSpan ClampPause(TimeSpan delay) =>
+        delay < TimeSpan.Zero ? TimeSpan.Zero
+        : delay > _options.MaxRetryPause ? _options.MaxRetryPause
+        : delay;
+
+    private TimeSpan? ParseRetryDelayCore(HttpResponseMessage response)
     {
         var retryAfter = response.Headers.RetryAfter;
         if (retryAfter is not null)
@@ -268,9 +280,26 @@ public sealed class AodpClient
                     throw new AodpException(response.StatusCode,
                         $"AODP returned {(int)response.StatusCode} for {request.RequestUri}");
 
-                return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                return await ReadCappedAsync(response.Content, cancellationToken).ConfigureAwait(false);
             }
         }
+    }
+
+    private async Task<string> ReadCappedAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            total += read;
+            if (total > _options.MaxResponseBytes)
+                throw new InvalidDataException($"AODP response exceeds the {_options.MaxResponseBytes} byte cap.");
+            buffer.Write(chunk, 0, read);
+        }
+        return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
     private TimeSpan ComputeBackoff(int attempt)

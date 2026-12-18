@@ -16,6 +16,12 @@ internal ref struct Protocol18Reader
     /// <summary>Bytes still available; length prefixes are validated against this.</summary>
     public int Remaining => _source.Length - Position;
 
+    /// <summary>Current nesting level; reset for each freshly-created reader.</summary>
+    public int Depth { get; set; }
+
+    /// <summary>Total decoded values in this packet, capped to bound allocation amplification.</summary>
+    public int ObjectCount { get; set; }
+
     public byte ReadByte()
     {
         if (Position >= _source.Length)

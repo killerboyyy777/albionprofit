@@ -183,8 +183,43 @@ public sealed class CraftCatalog
             foreach (var entry in branches.EnumerateObject())
                 if (TryText(entry.Value, "id", out var id)) branchIds[entry.Name] = id;
 
+        ValidateRecipeGraph(recipes);
         return new CraftCatalog(recipes, batches, values, focus, specialty, branch, fameFactor,
             tiers, fame, journalMin, journalByCity, branchIds, enchantRequirements);
+    }
+
+    private const int MaxRecipeCount = 100_000;
+    private const int MaxMaterialsPerRecipe = 64;
+    private const int MaxRecipeDepth = 32;
+
+    /// <summary>Rejects poisoned recipe graphs before the DAG walk can blow up or loop.</summary>
+    private static void ValidateRecipeGraph(IReadOnlyDictionary<string, IReadOnlyList<MaterialLine>> recipes)
+    {
+        if (recipes.Count > MaxRecipeCount)
+            throw new InvalidDataException($"Recipe graph has {recipes.Count} entries; cap is {MaxRecipeCount}.");
+
+        var visiting = new HashSet<string>(StringComparer.Ordinal);
+        var done = new HashSet<string>(StringComparer.Ordinal);
+
+        void Visit(string id, int depth)
+        {
+            if (depth > MaxRecipeDepth)
+                throw new InvalidDataException($"Recipe chain for '{id}' exceeds depth {MaxRecipeDepth}.");
+            if (visiting.Contains(id))
+                throw new InvalidDataException($"Recipe cycle detected at '{id}'.");
+            if (!done.Add(id)) return;
+
+            if (!recipes.TryGetValue(id, out var materials)) return;
+            if (materials.Count > MaxMaterialsPerRecipe)
+                throw new InvalidDataException($"Recipe '{id}' has {materials.Count} inputs; cap is {MaxMaterialsPerRecipe}.");
+
+            visiting.Add(id);
+            foreach (var material in materials)
+                if (recipes.ContainsKey(material.Id)) Visit(material.Id, depth + 1);
+            visiting.Remove(id);
+        }
+
+        foreach (var id in recipes.Keys) Visit(id, 1);
     }
 
     /// <summary>

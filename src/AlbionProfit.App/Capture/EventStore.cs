@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text;
 using Microsoft.Data.Sqlite;
 
+using AlbionProfit.App.Common;
+
 namespace AlbionProfit.App.Capture;
 
 /// <summary>SQLite store for parsed trade and loot events.</summary>
@@ -18,6 +20,12 @@ public sealed class EventStore : IAsyncDisposable
             Pooling = false
         }.ToString());
         _connection.Open();
+        if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
+        {
+            using var pragma = _connection.CreateCommand();
+            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+            pragma.ExecuteNonQuery();
+        }
         using var create = _connection.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS trade_events (
@@ -51,6 +59,9 @@ public sealed class EventStore : IAsyncDisposable
             );
             CREATE INDEX IF NOT EXISTS ix_loot_fingerprint ON loot_events(fingerprint, ts_ms);
             CREATE INDEX IF NOT EXISTS ix_trade_character ON trade_events(character, ts_ms);
+            CREATE INDEX IF NOT EXISTS ix_trade_session_ts ON trade_events(session_id, ts_ms);
+            CREATE INDEX IF NOT EXISTS ix_trade_ts ON trade_events(ts_ms);
+            CREATE INDEX IF NOT EXISTS ix_loot_ts ON loot_events(ts_ms);
             """;
         create.ExecuteNonQuery();
     }
@@ -113,7 +124,7 @@ public sealed class EventStore : IAsyncDisposable
             await using var command = _connection.CreateCommand();
             command.CommandText = """
                 SELECT character, session_id, ts_ms, kind, item_id, qty, price, tax, mail_id FROM trade_events
-                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC";
+                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT 500";
             foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
             var result = new List<TradeEvent>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -210,7 +221,7 @@ public sealed class EventStore : IAsyncDisposable
             command.CommandText = """
                 SELECT character, session_id, ts_ms, item_id, qty, looter, looter_guild, looter_alliance,
                        victim, victim_guild, victim_alliance, is_group, value FROM loot_events
-                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC";
+                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT 500";
             foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
             var result = new List<LootEvent>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -240,16 +251,14 @@ public sealed class EventStore : IAsyncDisposable
                 loot.Timestamp.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                 loot.Character, loot.SessionId, loot.ItemId,
                 loot.Quantity.ToString(CultureInfo.InvariantCulture),
-                Csv(loot.LooterName), Csv(loot.LooterGuild), Csv(loot.LooterAlliance),
-                Csv(loot.VictimName), Csv(loot.VictimGuild), Csv(loot.VictimAlliance),
+                CsvOut.Quote(loot.LooterName), CsvOut.Quote(loot.LooterGuild), CsvOut.Quote(loot.LooterAlliance),
+                CsvOut.Quote(loot.VictimName), CsvOut.Quote(loot.VictimGuild), CsvOut.Quote(loot.VictimAlliance),
                 loot.IsGroupLoot ? "1" : "0", loot.Value.ToString("R", CultureInfo.InvariantCulture)
             }));
         }
     }
 
-    private static string Csv(string value) =>
-        value.Contains(',') || value.Contains('"')
-            ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
+    
 
     public ValueTask DisposeAsync()
     {

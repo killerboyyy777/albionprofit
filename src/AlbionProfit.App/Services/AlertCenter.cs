@@ -50,60 +50,64 @@ public sealed class AlertCenter
     public DealAlert Raise(Opportunity opportunity, DateTimeOffset now)
     {
         var fingerprint = $"{opportunity.Module}|{opportunity.ItemId}|{opportunity.Target}";
+        DealAlert result;
+        var changed = false;
         lock (_gate)
         {
             // Include dismissed alerts: otherwise the next scan recreates a dismissed deal.
             var existing = _alerts.FirstOrDefault(alert => alert.Fingerprint == fingerprint);
-            if (existing is not null)
+            var change = existing is null ? 1d
+                : Math.Abs(existing.Profit - opportunity.ExpectedProfit) / Math.Max(1, Math.Abs(existing.Profit));
+            if (existing is not null && change <= 0.05)
             {
-                var change = Math.Abs(existing.Profit - opportunity.ExpectedProfit) /
-                             Math.Max(1, Math.Abs(existing.Profit));
-                if (change <= 0.05)
-                {
-                    if (existing.Dismissed) return existing; // honour the dismissal
-                    existing.Roi = opportunity.RoiPercent;
-                    return existing; // deduplicated until the deal changes materially
-                }
-                _alerts.Remove(existing); // material change: replace with a fresh alert
+                if (!existing.Dismissed) existing.Roi = opportunity.RoiPercent;
+                result = existing; // deduplicated (and dismissal honoured) until profit moves materially
             }
-
-            var alert = new DealAlert
+            else
             {
-                Id = Guid.NewGuid().ToString("N"),
-                Module = opportunity.Module,
-                ItemId = opportunity.ItemId,
-                Route = opportunity.Target,
-                Profit = opportunity.ExpectedProfit,
-                Roi = opportunity.RoiPercent,
-                RaisedAt = now,
-                Fingerprint = fingerprint
-            };
-            _alerts.Insert(0, alert);
-            if (_alerts.Count > 100) _alerts.RemoveRange(100, _alerts.Count - 100);
-            Changed?.Invoke(this, EventArgs.Empty);
-            return alert;
+                if (existing is not null) _alerts.Remove(existing);
+                result = new DealAlert
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Module = opportunity.Module,
+                    ItemId = opportunity.ItemId,
+                    Route = opportunity.Target,
+                    Profit = opportunity.ExpectedProfit,
+                    Roi = opportunity.RoiPercent,
+                    RaisedAt = now,
+                    Fingerprint = fingerprint
+                };
+                _alerts.Insert(0, result);
+                if (_alerts.Count > 100) _alerts.RemoveRange(100, _alerts.Count - 100);
+                changed = true;
+            }
         }
+        // Subscribers may re-enter the alert list; never invoke them under the lock.
+        if (changed) Changed?.Invoke(this, EventArgs.Empty);
+        return result;
     }
 
     public void Dismiss(string id)
     {
+        bool changed;
         lock (_gate)
         {
             var alert = _alerts.FirstOrDefault(entry => entry.Id == id);
-            if (alert is null) return;
-            alert.Dismissed = true;
-            Changed?.Invoke(this, EventArgs.Empty);
+            changed = alert is not null;
+            if (alert is not null) alert.Dismissed = true;
         }
+        if (changed) Changed?.Invoke(this, EventArgs.Empty);
     }
 
     public void Snooze(string id, DateTimeOffset until)
     {
+        bool changed;
         lock (_gate)
         {
             var alert = _alerts.FirstOrDefault(entry => entry.Id == id);
-            if (alert is null) return;
-            alert.SnoozedUntil = until;
-            Changed?.Invoke(this, EventArgs.Empty);
+            changed = alert is not null;
+            if (alert is not null) alert.SnoozedUntil = until;
         }
+        if (changed) Changed?.Invoke(this, EventArgs.Empty);
     }
 }

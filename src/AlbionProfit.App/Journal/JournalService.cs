@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
 
+using AlbionProfit.App.Common;
+
 namespace AlbionProfit.App.Journal;
 
 public sealed record JournalFilter(
@@ -80,13 +82,13 @@ public sealed class JournalService
         {
             await writer.WriteLineAsync(string.Join(",", new[]
             {
-                Escape(entry.GroupId),
+                CsvOut.Quote(entry.GroupId),
                 entry.Timestamp.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
-                Escape(entry.CharacterId), Escape(entry.SessionId), Escape(entry.Kind), Escape(entry.ItemId),
+                CsvOut.Quote(entry.CharacterId), CsvOut.Quote(entry.SessionId), CsvOut.Quote(entry.Kind), CsvOut.Quote(entry.ItemId),
                 entry.Quantity.ToString("R", CultureInfo.InvariantCulture),
                 entry.RealizedSilver.ToString("R", CultureInfo.InvariantCulture),
                 entry.ProjectedSilver.ToString("R", CultureInfo.InvariantCulture),
-                Escape(entry.Notes)
+                CsvOut.Quote(entry.Notes)
             }));
         }
     }
@@ -140,10 +142,7 @@ public sealed class JournalService
     private static double Parse(string value) =>
         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result) ? result : 0;
 
-    private static string Escape(string value) =>
-        value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r')
-            ? "\"" + value.Replace("\"", "\"\"") + "\""
-            : value;
+    
 
     /// <summary>RFC 4180 reader: commas, doubled quotes and newlines inside quoted fields.</summary>
     private static List<List<string>> ParseCsv(string text)

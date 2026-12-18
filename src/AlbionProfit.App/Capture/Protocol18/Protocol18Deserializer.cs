@@ -12,6 +12,9 @@ public static class Protocol18Deserializer
 
     /// <summary>Upper bound on a single decoded length prefix, independent of payload size.</summary>
     private const int MaxDecodedLength = 16 * 1024 * 1024;
+    private const int MaxElements = 65_536;
+    private const int MaxObjects = 1_000_000;
+    private const int MaxDepth = 32;
 
     /// <summary>
     /// Reads a length prefix but never allocates from it: a corrupt packet must not be
@@ -27,6 +30,19 @@ public static class Protocol18Deserializer
             throw new InvalidDataException(
                 $"Declared length {length} exceeds the {input.Remaining} bytes remaining in the payload.");
         return length;
+    }
+
+    /// <summary>Caps collection element counts; a small payload cannot demand millions of objects.</summary>
+    private static int ReadElementCount(ref Protocol18Reader input)
+    {
+        uint raw = ReadCompressedUInt32(ref input);
+        if (raw > MaxElements)
+            throw new InvalidDataException($"Declared element count {raw} exceeds the {MaxElements} cap.");
+        var count = (int) raw;
+        if (count > input.Remaining)
+            throw new InvalidDataException(
+                $"Declared element count {count} exceeds the {input.Remaining} bytes remaining.");
+        return count;
     }
 
     private static void EnsureRemaining(ref Protocol18Reader input, int byteLength)
@@ -159,6 +175,14 @@ public static class Protocol18Deserializer
 
     private static object? Deserialize(ref Protocol18Reader input, byte typeCode)
     {
+        // Depth and total object count live on the reader, so no signature plumbing is
+        // needed and each packet starts with fresh counters.
+        if (++input.Depth > MaxDepth)
+            throw new InvalidDataException($"Protocol18 nesting exceeds {MaxDepth} levels.");
+        if (++input.ObjectCount > MaxObjects)
+            throw new InvalidDataException($"Protocol18 packet exceeds {MaxObjects} decoded values.");
+        try
+        {
         if (typeCode >= (byte) Protocol18Type.CustomTypeSlim && typeCode <= MaxSlimCustomTypeCode)
         {
             return DeserializeCustomType(ref input, typeCode);
@@ -212,6 +236,11 @@ public static class Protocol18Deserializer
             Protocol18Type.HashtableArray => DeserializeHashtableArray(ref input),
             _ => throw new ArgumentException($"Protocol18 type code {typeCode} is not supported."),
         };
+        }
+        finally
+        {
+            input.Depth--;
+        }
     }
 
     private static OperationRequest DeserializeOperationRequest(ref Protocol18Reader input)
@@ -287,15 +316,13 @@ public static class Protocol18Deserializer
             return string.Empty;
         }
 
-        byte[] buffer = new byte[stringLength];
-        ReadExactly(ref input, buffer, stringLength);
-
-        return Encoding.UTF8.GetString(buffer, 0, stringLength);
+        // Decode straight from the source span: no per-string temporary byte array.
+        return Encoding.UTF8.GetString(input.ReadSpan(stringLength));
     }
 
     private static byte[] DeserializeByteArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         if (arrayLength == 0)
         {
             return [];
@@ -309,7 +336,7 @@ public static class Protocol18Deserializer
 
     private static short[] DeserializeShortArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         EnsureRemaining(ref input, checked(arrayLength * sizeof(short)));
         var array = new short[arrayLength];
         for (int i = 0; i < arrayLength; i++)
@@ -322,7 +349,7 @@ public static class Protocol18Deserializer
 
     private static float[] DeserializeFloatArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         int byteLength = checked(arrayLength * sizeof(float));
         EnsureRemaining(ref input, byteLength);
         var array = new float[arrayLength];
@@ -348,7 +375,7 @@ public static class Protocol18Deserializer
 
     private static double[] DeserializeDoubleArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         int byteLength = checked(arrayLength * sizeof(double));
         EnsureRemaining(ref input, byteLength);
         var array = new double[arrayLength];
@@ -374,7 +401,7 @@ public static class Protocol18Deserializer
 
     private static bool[] DeserializeBooleanArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         EnsureRemaining(ref input, (arrayLength + 7) / 8);
         var array = new bool[arrayLength];
         int fullByteCount = arrayLength / 8;
@@ -409,7 +436,7 @@ public static class Protocol18Deserializer
 
     private static string[] DeserializeStringArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         var array = new string[arrayLength];
         for (int i = 0; i < arrayLength; i++)
         {
@@ -421,7 +448,7 @@ public static class Protocol18Deserializer
 
     private static int[] DeserializeCompressedIntArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         var array = new int[arrayLength];
         for (int i = 0; i < arrayLength; i++)
         {
@@ -433,7 +460,7 @@ public static class Protocol18Deserializer
 
     private static long[] DeserializeCompressedLongArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         var array = new long[arrayLength];
         for (int i = 0; i < arrayLength; i++)
         {
@@ -445,7 +472,7 @@ public static class Protocol18Deserializer
 
     private static object[] DeserializeObjectArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         var array = new object[arrayLength];
         for (int i = 0; i < arrayLength; i++)
         {
@@ -457,7 +484,7 @@ public static class Protocol18Deserializer
 
     private static Hashtable[] DeserializeHashtableArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         var array = new Hashtable[arrayLength];
         for (int i = 0; i < arrayLength; i++)
         {
@@ -470,7 +497,7 @@ public static class Protocol18Deserializer
     private static IDictionary[] DeserializeDictionaryArray(ref Protocol18Reader input)
     {
         Type dictionaryType = DeserializeDictionaryType(ref input, out Protocol18Type keyTypeCode, out Protocol18Type valueTypeCode);
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         var array = (IDictionary[]) Array.CreateInstance(dictionaryType, arrayLength);
 
         for (int i = 0; i < arrayLength; i++)
@@ -489,7 +516,7 @@ public static class Protocol18Deserializer
 
     private static Array? DeserializeArrayInArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         Array? result = null;
         Type? resultType = null;
 
@@ -518,7 +545,7 @@ public static class Protocol18Deserializer
 
     private static Hashtable DeserializeHashtable(ref Protocol18Reader input)
     {
-        int size = ReadLength(ref input);
+        int size = ReadElementCount(ref input);
         var output = new Hashtable(size);
 
         for (int i = 0; i < size; i++)
@@ -548,7 +575,7 @@ public static class Protocol18Deserializer
 
     private static void DeserializeDictionaryElements(ref Protocol18Reader input, IDictionary dictionary, Protocol18Type keyTypeCode, Protocol18Type valueTypeCode)
     {
-        int size = ReadLength(ref input);
+        int size = ReadElementCount(ref input);
         for (int i = 0; i < size; i++)
         {
             object? key = keyTypeCode == Protocol18Type.Unknown
@@ -704,7 +731,7 @@ public static class Protocol18Deserializer
 
     private static Protocol18CustomType[] DeserializeCustomTypeArray(ref Protocol18Reader input)
     {
-        int arrayLength = ReadLength(ref input);
+        int arrayLength = ReadElementCount(ref input);
         byte typeCode = ReadByte(ref input);
         var array = new Protocol18CustomType[arrayLength];
 

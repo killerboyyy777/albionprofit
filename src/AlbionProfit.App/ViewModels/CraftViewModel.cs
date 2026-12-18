@@ -208,11 +208,19 @@ public sealed class CraftViewModel : INotifyPropertyChanged
 
     private async Task<string> FindCheapestCityAsync(string[] materials, int spec)
     {
+        if (materials.Length == 0) return "";
+        // One query returns every city; the old loop refetched the same quotes eight times.
+        var quotes = await AppServices.Market.GetQuotesAsync(
+            AppServices.Account.Server, materials, AodpOptions.DefaultLocations, [1]).ConfigureAwait(true);
         var best = double.MaxValue;
         var bestCity = "";
         foreach (var city in Cities)
         {
-            var prices = await PricesAsync(materials, city).ConfigureAwait(true);
+            var prices = quotes.Where(quote => quote.SellPriceMin > 0
+                                               && string.Equals(quote.Location, city, StringComparison.Ordinal))
+                .GroupBy(quote => quote.ItemId, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.Min(quote => quote.SellPriceMin),
+                    StringComparer.Ordinal);
             var input = new CraftInput
             {
                 ItemId = ItemId, City = city, Specialty = Specialty, Focus = Focus, DailyBonus = DailyBonus,

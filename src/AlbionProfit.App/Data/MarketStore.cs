@@ -24,6 +24,8 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
     private readonly SqliteConnection _connection;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ITimeSource _time;
+    private DateTimeOffset _lastPruneUtc = DateTimeOffset.MinValue;
+    private readonly Dictionary<string, IReadOnlyDictionary<string, MarketNormal>> _normalCache = new(StringComparer.Ordinal);
 
     public MarketStore(string databasePath, ITimeSource? time = null)
     {
@@ -41,7 +43,7 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
         if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
         {
             using var pragma = _connection.CreateCommand();
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
+            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
             pragma.ExecuteNonQuery();
         }
 
@@ -248,8 +250,8 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 if (liveFresh) continue; // a live observation arrived during the fetch: never downgrade it
                 await UpsertCoreAsync(transaction, quote, cancellationToken).ConfigureAwait(false);
             }
-            await PruneAsync(transaction, nowMs, cancellationToken).ConfigureAwait(false);
             transaction.Commit();
+            await PruneIfDueAsync(nowMs, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -268,8 +270,8 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
             using var transaction = _connection.BeginTransaction();
             foreach (var quote in values)
                 await UpsertCoreAsync(transaction, quote, cancellationToken).ConfigureAwait(false);
-            await PruneAsync(transaction, _time.UtcNow.ToUnixTimeMilliseconds(), cancellationToken).ConfigureAwait(false);
             transaction.Commit();
+            await PruneIfDueAsync(_time.UtcNow.ToUnixTimeMilliseconds(), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -330,11 +332,15 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
         await freshCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task PruneAsync(SqliteTransaction transaction, long nowMs, CancellationToken cancellationToken)
+    /// <summary>Housekeeping runs at most once an hour, not inside every write transaction.</summary>
+    private async Task PruneIfDueAsync(long nowMs, CancellationToken cancellationToken)
     {
+        var now = DateTimeOffset.FromUnixTimeMilliseconds(nowMs);
+        if (now - _lastPruneUtc < TimeSpan.FromHours(1)) return;
+        _lastPruneUtc = now;
+
         var cutoff = nowMs - TimeSpan.FromHours(24).Ticks / TimeSpan.TicksPerMillisecond;
         await using var command = _connection.CreateCommand();
-        command.Transaction = transaction;
         command.CommandText = """
             DELETE FROM market_quotes WHERE fresh_until_ms < $cutoff;
             DELETE FROM market_freshness WHERE fresh_until_ms < $cutoff;
@@ -462,9 +468,11 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
     public async Task<IReadOnlyDictionary<string, MarketNormal>> GetNormalsAsync(
         string server, CancellationToken cancellationToken = default)
     {
+        if (_normalCache.TryGetValue(server, out var cached)) return cached;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (_normalCache.TryGetValue(server, out cached)) return cached;
             await using var command = _connection.CreateCommand();
             command.CommandText = "SELECT server, item_id, quality, normal, volume_7d, computed_utc FROM market_normals WHERE server = $server";
             command.Parameters.AddWithValue("$server", server);
@@ -477,6 +485,7 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                     reader.GetDouble(4), Parse(reader.GetString(5)));
                 result[MarketQuote.KeyFor(normal.ItemId, "", normal.Quality)] = normal;
             }
+            _normalCache[server] = result;
             return result;
         }
         finally
@@ -515,6 +524,8 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
             transaction.Commit();
+            foreach (var affected in values.Select(value => value.Server).Distinct(StringComparer.Ordinal))
+                _normalCache.Remove(affected);
         }
         finally
         {

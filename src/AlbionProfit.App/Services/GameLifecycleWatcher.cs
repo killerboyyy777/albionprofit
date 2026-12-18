@@ -38,14 +38,17 @@ public sealed class GameLifecycleWatcher : IDisposable
 
     public bool IsGameRunning { get; private set; }
 
+    /// <summary>Preferred poll interval: process enumeration is expensive, so 5 s is enough.</summary>
+    public static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(5);
+
     public static bool DetectGameProcess() => Process.GetProcessesByName(ProcessName).Length > 0;
 
     public void StartMonitoring(TimeSpan? interval = null)
     {
         _ = CheckAsync();
         _timer?.Dispose();
-        _timer = new Timer(_ => _ = CheckAsync(), null, interval ?? TimeSpan.FromSeconds(2),
-            interval ?? TimeSpan.FromSeconds(2));
+        _timer = new Timer(_ => _ = CheckAsync(), null, interval ?? DefaultPollInterval,
+            interval ?? DefaultPollInterval);
     }
 
     public void StopMonitoring()

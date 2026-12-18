@@ -43,7 +43,7 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
 
     public ObservableCollection<string> Cities { get; } = [];
 
-    public ObservableCollection<FlipResult> Rows { get; } = [];
+    public ResettableCollection<FlipResult> Rows { get; } = [];
 
     public ICollectionView RowsView { get; }
 
@@ -151,8 +151,8 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
                 AppServices.Account, profile, Gesture, AppServices.TimePerFlip,
                 AppServices.FlipFilters, cancellationToken: default).ConfigureAwait(true);
 
-            Rows.Clear();
             var hidden = 0;
+            var allowed = new List<FlipResult>();
             foreach (var row in results.Where(row => row.IsAllowed))
             {
                 var candidate = new Opportunity("Flipper", "flip", row.ItemId, row.Route,
@@ -163,8 +163,9 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
                     hidden++;
                     continue;
                 }
-                Rows.Add(row);
+                allowed.Add(row);
             }
+            Rows.ResetWith(allowed);
             RowsView.Refresh();
             Status = $"{Rows.Count} allowed flips · {results.Count - Rows.Count} filtered out"
                      + (hidden > 0 ? $" · {hidden} hidden by doability" : "");

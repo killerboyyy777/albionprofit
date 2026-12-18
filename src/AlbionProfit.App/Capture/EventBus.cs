@@ -20,12 +20,28 @@ public sealed class EventBus : IEventBus, IDisposable, IAsyncDisposable
 {
     private readonly object _gate = new();
     private readonly Dictionary<Type, List<Func<object, Task>>> _handlers = [];
-    private readonly Channel<Func<Task>> _queue = Channel.CreateUnbounded<Func<Task>>(
-        new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+    private readonly Channel<Func<Task>> _queue;
     private readonly Task _pump;
     private int _disposed;
+    private long _dropped;
+    private long _published;
 
-    public EventBus() => _pump = Task.Run(PumpAsync);
+    public EventBus(int capacity = 1024)
+    {
+        if (capacity < 1) throw new ArgumentOutOfRangeException(nameof(capacity));
+        _queue = Channel.CreateBounded<Func<Task>>(new BoundedChannelOptions(capacity)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.Wait
+        });
+        _pump = Task.Run(PumpAsync);
+    }
+
+    /// <summary>Events refused while the queue was full (newest-event drop policy).</summary>
+    public long DroppedCount => Interlocked.Read(ref _dropped);
+
+    public long PublishedCount => Interlocked.Read(ref _published);
 
     public void Subscribe<T>(Action<T> handler)
     {
@@ -57,6 +73,7 @@ public sealed class EventBus : IEventBus, IDisposable, IAsyncDisposable
             snapshot = _handlers.TryGetValue(typeof(T), out var list) ? list.ToArray() : [];
         }
         if (snapshot.Length == 0) return Task.CompletedTask;
+        Interlocked.Increment(ref _published);
 
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var remaining = snapshot.Length;
@@ -79,7 +96,9 @@ public sealed class EventBus : IEventBus, IDisposable, IAsyncDisposable
                     }
                 }))
             {
-                // Bus was disposed while publishing; release the caller instead of hanging.
+                // Queue full or bus disposed: drop this event and release the caller
+                // instead of blocking the capture thread or growing memory without bound.
+                Interlocked.Increment(ref _dropped);
                 completion.TrySetResult();
             }
         }

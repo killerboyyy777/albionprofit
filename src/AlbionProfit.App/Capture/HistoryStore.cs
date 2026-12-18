@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text;
 using Microsoft.Data.Sqlite;
 
+using AlbionProfit.App.Common;
+
 namespace AlbionProfit.App.Capture;
 
 /// <summary>SQLite store for storage changes and gathering records.</summary>
@@ -18,6 +20,12 @@ public sealed class HistoryStore : IAsyncDisposable
             Pooling = false
         }.ToString());
         _connection.Open();
+        if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
+        {
+            using var pragma = _connection.CreateCommand();
+            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+            pragma.ExecuteNonQuery();
+        }
         using var create = _connection.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS storage_changes (
@@ -45,6 +53,10 @@ public sealed class HistoryStore : IAsyncDisposable
             );
             CREATE INDEX IF NOT EXISTS ix_storage_item ON storage_changes(character, item_id, ts_ms);
             CREATE INDEX IF NOT EXISTS ix_gather_character ON gathering_records(character, ts_ms);
+            CREATE INDEX IF NOT EXISTS ix_storage_session_ts ON storage_changes(session_id, ts_ms);
+            CREATE INDEX IF NOT EXISTS ix_storage_ts ON storage_changes(ts_ms);
+            CREATE INDEX IF NOT EXISTS ix_gather_session_ts ON gathering_records(session_id, ts_ms);
+            CREATE INDEX IF NOT EXISTS ix_gather_ts ON gathering_records(ts_ms);
             """;
         create.ExecuteNonQuery();
     }
@@ -111,7 +123,7 @@ public sealed class HistoryStore : IAsyncDisposable
             await using var command = _connection.CreateCommand();
             command.CommandText = """
                 SELECT character, session_id, ts_ms, container, city, item_id, delta, balance FROM storage_changes
-                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC";
+                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT 500";
             foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
             var result = new List<StorageChange>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -172,7 +184,7 @@ public sealed class HistoryStore : IAsyncDisposable
             await using var command = _connection.CreateCommand();
             command.CommandText = """
                 SELECT character, session_id, ts_ms, item_id, tier, enchant, qty, zone, value FROM gathering_records
-                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC";
+                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT 500";
             foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
             var result = new List<GatheringRecord>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -198,7 +210,8 @@ public sealed class HistoryStore : IAsyncDisposable
             await writer.WriteLineAsync(string.Join(",", new[]
             {
                 row.Timestamp.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
-                row.Character, row.SessionId, row.Container, row.City, row.ItemId,
+                CsvOut.Quote(row.Character), CsvOut.Quote(row.SessionId), CsvOut.Quote(row.Container),
+                CsvOut.Quote(row.City), CsvOut.Quote(row.ItemId),
                 row.Delta.ToString(CultureInfo.InvariantCulture), row.Balance.ToString(CultureInfo.InvariantCulture)
             }));
     }

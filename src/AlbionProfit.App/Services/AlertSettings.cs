@@ -59,6 +59,12 @@ public sealed class AlertSettingsStore : IAsyncDisposable
             Pooling = false
         }.ToString());
         _connection.Open();
+        if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
+        {
+            using var pragma = _connection.CreateCommand();
+            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+            pragma.ExecuteNonQuery();
+        }
         using var create = _connection.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS alert_settings (

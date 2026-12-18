@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace AlbionProfit.App.Data;
 
 /// <summary>Access configuration. Europe is the default; change BaseUrl for another server.</summary>
@@ -12,15 +14,25 @@ public sealed class AodpOptions
         get => _server;
         set
         {
-            _server = string.IsNullOrWhiteSpace(value) ? "europe" : value.Trim();
+            _server = IsValidServer(value) ? value!.Trim().ToLowerInvariant() : "europe";
             _baseUrl = null;
         }
     }
 
+    /// <summary>Only a bare host label is accepted; a slash or dot cannot redirect the URL.</summary>
+    public static bool IsValidServer(string? server) =>
+        !string.IsNullOrWhiteSpace(server)
+        && Regex.IsMatch(server.Trim(), "^[a-z0-9-]{1,32}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     /// <summary>Derived from Server; an explicit value is kept only until Server changes.</summary>
     public string BaseUrl
     {
-        get => _baseUrl ??= $"https://{_server}.albion-online-data.com";
+        get
+        {
+            if (_baseUrl is not null) return _baseUrl;
+            if (!IsValidServer(_server)) throw new InvalidOperationException("The AODP server name is not a valid host label.");
+            return _baseUrl = $"https://{_server!.ToLowerInvariant()}.albion-online-data.com";
+        }
         set => _baseUrl = value;
     }
 
@@ -30,6 +42,12 @@ public sealed class AodpOptions
 
     /// <summary>AODP caps URLs at 4096 characters. Batching keeps every request below this.</summary>
     public int MaxUrlLength { get; set; } = 4096;
+
+    /// <summary>Upper bound on a single JSON response body.</summary>
+    public long MaxResponseBytes { get; set; } = 32L * 1024 * 1024;
+
+    /// <summary>Upper bound on Retry-After / RateLimit-Reset pauses.</summary>
+    public TimeSpan MaxRetryPause { get; set; } = TimeSpan.FromSeconds(60);
 
     public int RequestsPerMinute { get; set; } = 100;
 

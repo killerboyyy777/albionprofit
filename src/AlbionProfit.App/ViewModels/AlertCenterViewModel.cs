@@ -56,7 +56,7 @@ public sealed class AlertCenterViewModel : INotifyPropertyChanged
     {
         var now = DateTimeOffset.UtcNow;
         var visible = AppServices.Alerts.Visible(now);
-        UiDispatch.Invoke(() =>
+        UiDispatch.BeginInvoke(() =>
         {
             Rows.Clear();
             foreach (var alert in visible) Rows.Add(alert);

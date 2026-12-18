@@ -234,8 +234,11 @@ public static class AppServices
             aodpOptions);
 
         var datasets = new DatasetRepository(new HttpClient());
-        Catalog = await ItemCatalog.LoadAsync(datasets, cancellationToken).ConfigureAwait(true);
-        CraftCatalog = await CraftCatalog.LoadAsync(datasets, Catalog, cancellationToken).ConfigureAwait(true);
+        // The ~23 MB item dump is parsed on a worker, not the startup UI thread.
+        Catalog = await Task.Run(() => ItemCatalog.LoadAsync(datasets, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+        CraftCatalog = await Task.Run(() => CraftCatalog.LoadAsync(datasets, Catalog, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
 
         Snapshots = new SnapshotService(Aodp, Market, time, new SnapshotOptions { Server = Account.Server });
 
@@ -247,7 +250,7 @@ public static class AppServices
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
-            await FirstRun.BootstrapAsync(timeout.Token).ConfigureAwait(true);
+            await FirstRun.BootstrapAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (Exception exception)
         {

@@ -132,15 +132,24 @@ public sealed class JournalViewModel : INotifyPropertyChanged
         JournalPeriods.KeyFor(Period, DateTimeOffset.UtcNow, AppServices.Sessions.CurrentSessionId),
         string.Equals(Character, "All characters", StringComparison.Ordinal) ? null : Character);
 
-    private void Refresh()
+    private void Refresh() => _ = RefreshAsync();
+
+    private async Task RefreshAsync()
     {
         var filter = Filter();
-        var rows = AppServices.JournalService.QueryAsync(filter).GetAwaiter().GetResult();
-        Rows.Clear();
-        foreach (var row in rows) Rows.Add(row);
-        RowsView.Refresh();
-        Summary = AppServices.JournalService.SummaryAsync(filter).GetAwaiter().GetResult();
-        Status = $"{Rows.Count} entries · {Period} · {Character}";
+        var rows = await AppServices.JournalService.QueryAsync(filter).ConfigureAwait(true);
+        var best = rows.OrderByDescending(entry => entry.RealizedSilver + entry.ProjectedSilver).FirstOrDefault();
+        UiDispatch.Invoke(() =>
+        {
+            Rows.Clear();
+            foreach (var row in rows) Rows.Add(row);
+            RowsView.Refresh();
+            // Summary comes from the rows already fetched; no second query needed.
+            Summary = new JournalSummary(
+                rows.Sum(entry => entry.RealizedSilver), rows.Sum(entry => entry.ProjectedSilver),
+                rows.Count, best?.ItemId ?? "", best?.RealizedSilver + best?.ProjectedSilver ?? 0);
+            Status = $"{Rows.Count} entries · {Period} · {Character}";
+        });
     }
 
     private void Add()

@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text;
 using Microsoft.Data.Sqlite;
 
+using AlbionProfit.App.Common;
+
 namespace AlbionProfit.App.Journal;
 
 /// <summary>
@@ -376,13 +378,13 @@ public sealed class JournalStore : IAsyncDisposable
             {
                 entry.Id.ToString(CultureInfo.InvariantCulture),
                 entry.Timestamp.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
-                Csv(entry.CharacterName), Csv(entry.SessionId), Csv(entry.Module), Csv(entry.ItemId),
+                CsvOut.Quote(entry.CharacterName), CsvOut.Quote(entry.SessionId), CsvOut.Quote(entry.Module), CsvOut.Quote(entry.ItemId),
                 entry.Basis.ToString(),
                 entry.Quantity.ToString("R", CultureInfo.InvariantCulture),
                 entry.Revenue.ToString("R", CultureInfo.InvariantCulture),
                 entry.Cost.ToString("R", CultureInfo.InvariantCulture),
                 entry.Profit.ToString("R", CultureInfo.InvariantCulture),
-                Csv(entry.Note)
+                CsvOut.Quote(entry.Note)
             }));
         }
     }
@@ -433,16 +435,17 @@ public sealed class JournalStore : IAsyncDisposable
 
     private async Task UpsertBucketAsync(
         SqliteTransaction transaction, string period, string key, string character, string basis,
-        double profit, double revenue, double cost, long timestampMs, CancellationToken cancellationToken)
+        double profit, double revenue, double cost, long timestampMs, CancellationToken cancellationToken,
+        int entryDelta = 1)
     {
         await using var command = _connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO journal_period_totals
                 (period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
-            VALUES ($p, $k, $b, $c, 1, $profit, $revenue, $cost, $ts)
+            VALUES ($p, $k, $b, $c, $delta, $profit, $revenue, $cost, $ts)
             ON CONFLICT(period, period_key, basis, character_name) DO UPDATE SET
-                entries = entries + 1,
+                entries = entries + $delta,
                 profit = profit + excluded.profit,
                 revenue = revenue + excluded.revenue,
                 cost = cost + excluded.cost,
@@ -452,6 +455,7 @@ public sealed class JournalStore : IAsyncDisposable
         command.Parameters.AddWithValue("$k", key);
         command.Parameters.AddWithValue("$b", basis);
         command.Parameters.AddWithValue("$c", character);
+        command.Parameters.AddWithValue("$delta", entryDelta);
         command.Parameters.AddWithValue("$profit", profit);
         command.Parameters.AddWithValue("$revenue", revenue);
         command.Parameters.AddWithValue("$cost", cost);
@@ -568,6 +572,42 @@ public sealed class JournalStore : IAsyncDisposable
         }
     }
 
+    private async Task<JournalEntryInput?> ReadEntryAsync(long id, SqliteTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        await using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT ts_ms, session_id, character_name, kind, item_id, quantity,
+                   realized_silver, projected_silver, note, group_id
+            FROM journal_entries WHERE id = $id;
+            """;
+        command.Parameters.AddWithValue("$id", id);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return null;
+        return new JournalEntryInput(
+            reader.GetString(3), DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)),
+            reader.GetString(2), reader.GetString(1), reader.GetString(4), reader.GetDouble(5),
+            reader.GetDouble(6), reader.GetDouble(7), reader.GetString(8), reader.GetString(9));
+    }
+
+    private async Task ApplyDeltaAsync(SqliteTransaction transaction, JournalEntryInput entry, int sign,
+        CancellationToken cancellationToken)
+    {
+        var utc = entry.Timestamp.ToUniversalTime();
+        foreach (var (period, key) in KeysFor(utc, entry.SessionId))
+        {
+            if (entry.RealizedSilver != 0)
+                await UpsertBucketAsync(transaction, period, key, entry.CharacterId, nameof(ProfitBasis.Realized),
+                    sign * entry.RealizedSilver, sign * entry.RealizedSilver, 0,
+                    utc.ToUnixTimeMilliseconds(), cancellationToken, sign).ConfigureAwait(false);
+            if (entry.ProjectedSilver != 0)
+                await UpsertBucketAsync(transaction, period, key, entry.CharacterId, nameof(ProfitBasis.Projected),
+                    sign * entry.ProjectedSilver, 0, sign * entry.ProjectedSilver,
+                    utc.ToUnixTimeMilliseconds(), cancellationToken, sign).ConfigureAwait(false);
+        }
+    }
+
     public async Task<bool> UpdateDetailedAsync(long id, JournalEntryInput entry,
         CancellationToken cancellationToken = default)
     {
@@ -600,13 +640,13 @@ public sealed class JournalStore : IAsyncDisposable
             command.Parameters.AddWithValue("$projected", entry.ProjectedSilver);
             command.Parameters.AddWithValue("$note", entry.Notes ?? "");
             command.Parameters.AddWithValue("$group", entry.GroupId ?? Guid.NewGuid().ToString("N"));
+            var previous = await ReadEntryAsync(id, transaction, cancellationToken).ConfigureAwait(false);
             var updated = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
             if (updated)
             {
-                using var rebuild = _connection.CreateCommand();
-                rebuild.Transaction = transaction;
-                rebuild.CommandText = RebuildSql;
-                rebuild.ExecuteNonQuery();
+                // Delta the buckets instead of rebuilding every period on a single edit.
+                if (previous is not null) await ApplyDeltaAsync(transaction, previous, -1, cancellationToken).ConfigureAwait(false);
+                await ApplyDeltaAsync(transaction, entry, 1, cancellationToken).ConfigureAwait(false);
             }
             transaction.Commit();
             return updated;
@@ -642,15 +682,30 @@ public sealed class JournalStore : IAsyncDisposable
         try
         {
             using var transaction = _connection.BeginTransaction();
+            var removed = new List<JournalEntryInput>();
+            await using (var select = _connection.CreateCommand())
+            {
+                select.Transaction = transaction;
+                select.CommandText = """
+                    SELECT ts_ms, session_id, character_name, kind, item_id, quantity,
+                           realized_silver, projected_silver, note, group_id
+                    FROM journal_entries WHERE group_id = $group;
+                    """;
+                select.Parameters.AddWithValue("$group", groupId);
+                await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    removed.Add(new JournalEntryInput(
+                        reader.GetString(3), DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)),
+                        reader.GetString(2), reader.GetString(1), reader.GetString(4), reader.GetDouble(5),
+                        reader.GetDouble(6), reader.GetDouble(7), reader.GetString(8), reader.GetString(9)));
+            }
             await using var command = _connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = "DELETE FROM journal_entries WHERE group_id = $group";
             command.Parameters.AddWithValue("$group", groupId);
             var deleted = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            using var rebuild = _connection.CreateCommand();
-            rebuild.Transaction = transaction;
-            rebuild.CommandText = RebuildSql;
-            rebuild.ExecuteNonQuery();
+            foreach (var entry in removed)
+                await ApplyDeltaAsync(transaction, entry, -1, cancellationToken).ConfigureAwait(false);
             transaction.Commit();
             return deleted;
         }
@@ -733,10 +788,7 @@ public sealed class JournalStore : IAsyncDisposable
         _ => throw new ArgumentOutOfRangeException(nameof(period), period, "Unknown journal period.")
     };
 
-    private static string Csv(string value) =>
-        value.Contains(',') || value.Contains('"') || value.Contains('\n')
-            ? "\"" + value.Replace("\"", "\"\"") + "\""
-            : value;
+    
 
     private void MigrateSchema()
     {
