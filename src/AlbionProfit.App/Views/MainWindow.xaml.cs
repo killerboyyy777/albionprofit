@@ -93,8 +93,18 @@ public partial class MainWindow : Window
             Description = "Journal fill costs, fame per resource and labourer types.",
             View = new LaborersView { DataContext = AppServices.LaborersViewModel }
         });
-        Add(viewModel, "Island", "△", "Farming plots and pastures; processing buildings come later.");
-        Add(viewModel, "Transport", "⛟", "Routes with carry weight, budget and tax.");
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Island", Glyph = "△",
+            Description = "Farming plots and pastures; processing buildings come later.",
+            View = new IslandView { DataContext = AppServices.IslandViewModel }
+        });
+        viewModel.Modules.Add(new ModuleItem
+        {
+            Title = "Transport", Glyph = "⛟",
+            Description = "Routes with carry weight, budget and tax.",
+            View = new TransportView { DataContext = AppServices.TransportViewModel }
+        });
         Add(viewModel, "Optimizer", "∑", "Ranked opportunities with configurable weights.");
         Add(viewModel, "Journal", "▦", "Session, month, year and all-time P&L with CSV export.");
         Add(viewModel, "Trade Monitor", "⇅", "Ported trade monitoring from live capture (later phase).");

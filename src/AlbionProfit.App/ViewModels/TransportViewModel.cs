@@ -1,0 +1,103 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows.Data;
+using System.Windows.Input;
+using AlbionProfit.App.Calc;
+using AlbionProfit.App.Common;
+using AlbionProfit.App.Data;
+using AlbionProfit.App.Services;
+
+namespace AlbionProfit.App.ViewModels;
+
+public sealed class TransportViewModel : INotifyPropertyChanged
+{
+    private string _fromCity = "Bridgewatch";
+    private string _itemId = "T4_CLOTH";
+    private double _carryWeight = 400;
+    private double _budget = 1_000_000;
+    private bool _postSellOrder = true;
+    private double _tripHours = 1;
+    private double _riskWeight = 1;
+    private TransportResult? _selectedRow;
+    private string _status = "Hauls ranked by net profit per trip.";
+
+    public TransportViewModel()
+    {
+        foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
+        foreach (var id in AppServices.Catalog.Items.Keys.OrderBy(id => id, StringComparer.Ordinal).Take(300)) Items.Add(id);
+        CalculateCommand = new RelayCommand(CalculateAsync);
+        RowsView = CollectionViewSource.GetDefaultView(Rows);
+        var profile = AppServices.ActiveCharacter;
+        if (profile is not null)
+        {
+            _carryWeight = profile.CarryWeight;
+            _budget = profile.Budget;
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public ObservableCollection<string> Cities { get; } = [];
+
+    public ObservableCollection<string> Items { get; } = [];
+
+    public ObservableCollection<TransportResult> Rows { get; } = [];
+
+    public ICollectionView RowsView { get; }
+
+    public ICommand CalculateCommand { get; }
+
+    public string FromCity { get => _fromCity; set => SetProperty(ref _fromCity, value); }
+
+    public string ItemId { get => _itemId; set => SetProperty(ref _itemId, value); }
+
+    public double CarryWeight { get => _carryWeight; set => SetProperty(ref _carryWeight, value); }
+
+    public double Budget { get => _budget; set => SetProperty(ref _budget, value); }
+
+    public bool PostSellOrder { get => _postSellOrder; set => SetProperty(ref _postSellOrder, value); }
+
+    public double TripHours { get => _tripHours; set => SetProperty(ref _tripHours, value); }
+
+    public double RiskWeight { get => _riskWeight; set => SetProperty(ref _riskWeight, value); }
+
+    public TransportResult? SelectedRow { get => _selectedRow; set => SetProperty(ref _selectedRow, value); }
+
+    public string Status { get => _status; set => SetProperty(ref _status, value); }
+
+    private async Task CalculateAsync()
+    {
+        var targets = Cities.Where(city => city != FromCity).Concat(["Black Market"]).ToArray();
+        var prices = await SnapshotPrices.LoadAsync(
+            AppServices.Market, AppServices.Account.Server, [ItemId], FromCity).ConfigureAwait(true);
+        var buyPrice = prices.GetValueOrDefault(ItemId);
+        var results = new List<TransportResult>();
+        foreach (var target in targets)
+        {
+            var sellPrice = target == "Black Market"
+                ? await SnapshotPrices.BuyOrderAsync(AppServices.Market, AppServices.Account.Server, ItemId, target).ConfigureAwait(true)
+                : (await SnapshotPrices.LoadAsync(
+                    AppServices.Market, AppServices.Account.Server, [ItemId], target).ConfigureAwait(true)).GetValueOrDefault(ItemId);
+            var route = new TransportRoute(
+                FromCity, target, ItemId, buyPrice, sellPrice, 1, CarryWeight, Budget,
+                AppServices.Account.Premium, target != "Black Market" && PostSellOrder,
+                TimeSpan.FromHours(Math.Max(0.01, TripHours)), RiskWeight);
+            var result = TransportCalculator.Calculate(route);
+            if (result.Quantity > 0) results.Add(result);
+        }
+
+        Rows.Clear();
+        foreach (var result in results.OrderByDescending(result => result.NetProfit)) Rows.Add(result);
+        RowsView.Refresh();
+        Status = $"{Rows.Count} routes · {ItemId}";
+    }
+
+    private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return false;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        return true;
+    }
+}

@@ -1,0 +1,103 @@
+using AlbionProfit.App.Calc;
+using Xunit;
+
+namespace AlbionProfit.Tests;
+
+public sealed class IslandTransportTests
+{
+    private static IReadOnlyDictionary<string, long> Prices => new Dictionary<string, long>
+    {
+        ["T3_FARM_WHEAT_SEED"] = 100,
+        ["T3_WHEAT"] = 200,
+        ["T4_FARM_OX_BABY"] = 8000,
+        ["T4_FARM_OX_GROWN"] = 10000
+    };
+
+    [Fact]
+    public void CropYieldUsesSpecBonusWateringAndIslandSize()
+    {
+        var result = IslandCalculator.Calculate(new IslandInput(
+            "T3_FARM_WHEAT_SEED", "Bridgewatch", Watered: true, FarmingSpec: 20,
+            Plots: 3, FocusPool: 30_000, Prices));
+
+        Assert.True(result.PricesKnown);
+        Assert.True(result.FocusAvailable);
+        Assert.Equal(12, result.FocusCost);
+        Assert.Equal(4.8, result.Yield, 6); // (3 + 1 watered) * (1 + 20 * 0.01)
+        Assert.Equal(4.8 * 200 - 100, result.ProfitPerCycle, 6);
+        Assert.Equal(result.ProfitPerCycle, result.ProfitPerDay, 6);
+        Assert.Equal(result.ProfitPerDay * 3, result.TotalIslandProfit, 6);
+    }
+
+    [Fact]
+    public void MissingPricesAndInsufficientFocusAreHandled()
+    {
+        var missing = IslandCalculator.Calculate(new IslandInput(
+            "T3_FARM_WHEAT_SEED", "Bridgewatch", true, 20, 1, 30_000,
+            new Dictionary<string, long>()));
+        Assert.False(missing.PricesKnown);
+        Assert.Equal(0, missing.ProfitPerDay);
+
+        var noFocus = IslandCalculator.Calculate(new IslandInput(
+            "T3_FARM_WHEAT_SEED", "Bridgewatch", true, 0, 1, 0, Prices));
+        Assert.False(noFocus.FocusAvailable);
+        Assert.Equal(0, noFocus.FocusCost);
+        Assert.Equal(3, noFocus.Yield);
+    }
+
+    [Fact]
+    public void PastureUsesItsLongerGrowthCycle()
+    {
+        var result = IslandCalculator.Calculate(new IslandInput(
+            "T4_FARM_OX_BABY", "Bridgewatch", Watered: false, FarmingSpec: 0,
+            Plots: 1, FocusPool: 30_000, Prices));
+
+        Assert.True(result.IsPasture);
+        Assert.Equal(0.25, result.CyclesPerDay);
+        Assert.Equal(2000, result.ProfitPerCycle);
+        Assert.Equal(500, result.ProfitPerDay);
+    }
+
+    private static TransportRoute Route(long buy = 100, long sell = 200, double weight = 2,
+        double carry = 10, double budget = 1000, bool premium = false, bool post = false,
+        double hours = 1) =>
+        new("Bridgewatch", "Caerleon", "T4_CLOTH", buy, sell, weight, carry, budget,
+            premium, post, TimeSpan.FromHours(hours), 1.5);
+
+    [Fact]
+    public void TransportRespectsWeightAndBudgetCaps()
+    {
+        var result = TransportCalculator.Calculate(Route(budget: 250));
+
+        Assert.Equal(2, result.Quantity); // min(10/2, 250/100)
+        Assert.Equal(2 * 100, result.GrossProfit);
+        Assert.Equal(32, result.Tax); // 2 * 200 * 0.08
+        Assert.Equal(0, result.SetupFee);
+        Assert.Equal(168, result.NetProfit);
+        Assert.Equal(168, result.SilverPerHour);
+        Assert.Equal(1.5, result.RiskWeight);
+    }
+
+    [Fact]
+    public void PremiumAndPostingChangeTaxAndFee()
+    {
+        var result = TransportCalculator.Calculate(Route(premium: true, post: true));
+
+        Assert.Equal(5, result.Quantity);
+        Assert.Equal(40, result.Tax); // 5 * 200 * 0.04
+        Assert.Equal(25, result.SetupFee); // 5 * 200 * 0.025
+        Assert.Equal(435, result.NetProfit);
+        Assert.Equal(435, result.SilverPerHour, 6);
+    }
+
+    [Fact]
+    public void TransportEdgeCasesRejectRatherThanGuess()
+    {
+        Assert.Equal("Missing price", TransportCalculator.Calculate(Route(sell: 0)).RejectReason);
+        Assert.Equal("Unknown weight", TransportCalculator.Calculate(Route(weight: 0)).RejectReason);
+        Assert.Equal("No net margin", TransportCalculator.Calculate(Route(sell: 100)).RejectReason);
+        var broke = TransportCalculator.Calculate(Route(budget: 50));
+        Assert.Equal(0, broke.Quantity);
+        Assert.True(broke.BudgetOk);
+    }
+}
