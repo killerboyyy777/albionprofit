@@ -43,7 +43,7 @@
             <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
                        Text="{Binding Result.MarginBm, StringFormat='Margin @ BM: {0:N0}'}" />
             <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
-                       Text="{Binding CheapestCity, StringFormat='Cheapest city: {0}'}" />
+                       Text="{Binding CheapestCityLabel}" />
         </StackPanel>
     </StackPanel>
 </UserControl>

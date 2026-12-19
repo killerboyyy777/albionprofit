@@ -55,7 +55,20 @@ public sealed class CookingViewModel : INotifyPropertyChanged
 
     public CookingResult? Result { get => _result; set => SetProperty(ref _result, value); }
 
-    public string CheapestCity { get => _cheapestCity; set => SetProperty(ref _cheapestCity, value); }
+    public string CheapestCity
+    {
+        get => _cheapestCity;
+        set
+        {
+            SetProperty(ref _cheapestCity, value);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CheapestCityLabel)));
+        }
+    }
+
+    /// <summary>Empty when no city has complete prices, so the label can disappear.</summary>
+    public string CheapestCityLabel => string.IsNullOrWhiteSpace(CheapestCity)
+        ? ""
+        : $"Cheapest city: {CheapestCity}";
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
 

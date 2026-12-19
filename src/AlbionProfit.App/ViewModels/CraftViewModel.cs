@@ -116,8 +116,17 @@ public sealed class CraftViewModel : INotifyPropertyChanged
     public string CheapestCity
     {
         get => _cheapestCity;
-        set => SetProperty(ref _cheapestCity, value);
+        set
+        {
+            SetProperty(ref _cheapestCity, value);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CheapestCityLabel)));
+        }
     }
+
+    /// <summary>Empty when no city has complete prices, so the label can disappear.</summary>
+    public string CheapestCityLabel => string.IsNullOrWhiteSpace(CheapestCity)
+        ? ""
+        : $"Cheapest craft city: {CheapestCity}";
 
     public string Status
     {

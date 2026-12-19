@@ -80,7 +80,7 @@
                 <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
                            Text="{Binding Result.MarginCity, StringFormat='Margin @ city: {0:N0}'}" />
                 <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
-                           Text="{Binding CheapestCity, StringFormat='Cheapest craft city: {0}'}" />
+                           Text="{Binding CheapestCityLabel}" />
             </StackPanel>
         </Grid>
     </DockPanel>
