@@ -185,7 +185,11 @@ public sealed class WindowChromeController : IDisposable
                 handled = true;
                 return new IntPtr(HtClient);
             }
-            hit = HtCaption;
+            // HTCAPTION makes Windows consume the mouse as a non-client click, so
+            // WPF never raises MouseLeftButtonDown and our double-click handler never
+            // runs. Report client instead: HandleHeaderMouseDown owns drag and the
+            // maximize/restore double-click, including over interactive controls.
+            hit = HtClient;
         }
 
         handled = true;
