@@ -37,12 +37,13 @@
     </Style>
 
     <Style x:Key="ItemContainerStyle" TargetType="{x:Type TabItem}">
+        <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
         <Setter Property="Tag" Value="{Binding Glyph}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type TabItem}">
                     <Grid Width="{Binding DataContext.NavigationMenuWidth, RelativeSource={RelativeSource AncestorType=TabControl}}"
-                          Margin="0,2" ToolTip="{Binding Title}" AutomationProperties.Name="{Binding Title}">
+                          Margin="0,2" ToolTip="{Binding Title}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock x:Name="Pipe" Text="|" FontSize="16" FontWeight="Bold"
                                        Foreground="{StaticResource SolidColorBrush.Accent.Blue.4}"

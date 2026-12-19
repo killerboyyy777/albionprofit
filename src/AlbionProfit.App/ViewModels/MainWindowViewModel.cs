@@ -20,6 +20,9 @@ public sealed class ModuleItem
     public string Description { get; init; } = "";
 
     public object View { get; init; } = new();
+
+    /// <summary>UIA fallbacks that inspect Header/DataContext still read the module title.</summary>
+    public override string ToString() => Title;
 }
 
 public sealed class MainWindowViewModel : INotifyPropertyChanged
