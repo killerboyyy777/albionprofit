@@ -81,6 +81,9 @@ public sealed class OptimizerStore : IAsyncDisposable
 
     public async Task SavePresetAsync(string name, OptimizerWeights weights, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("A preset name is required.", nameof(name));
+        ArgumentNullException.ThrowIfNull(weights);
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {

@@ -56,15 +56,26 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
     }
 
     private bool _loadingPreset;
+    private string? _pendingPreset;
 
     public string PresetName
     {
         get => _presetName;
         set
         {
-            if (!SetProperty(ref _presetName, value) || _loadingPreset || string.IsNullOrWhiteSpace(value)) return;
+            if (!SetProperty(ref _presetName, value) || string.IsNullOrWhiteSpace(value)) return;
+            _pendingPreset = value;
+            // A selection made during a load is queued and applied when it finishes.
+            if (_loadingPreset) return;
             _ = LoadPresetAsync(value);
         }
+    }
+
+    private void SetPresetNameSilently(string name)
+    {
+        if (string.Equals(_presetName, name, StringComparison.Ordinal)) return;
+        _presetName = name;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PresetName)));
     }
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
@@ -114,6 +125,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
             var preset = presets.FirstOrDefault(entry => entry.Name == name);
             if (preset is null) return;
             CopyWeights(preset.Weights, Weights);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Weights)));
             await RecalculateAsync().ConfigureAwait(true);
             Status = $"Loaded preset {name}";
         }
@@ -124,6 +136,9 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
         finally
         {
             _loadingPreset = false;
+            var pending = _pendingPreset;
+            if (!string.IsNullOrWhiteSpace(pending) && !string.Equals(pending, name, StringComparison.Ordinal))
+                _ = LoadPresetAsync(pending);
         }
     }
 
@@ -137,12 +152,21 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
 
     private async Task SaveAsync()
     {
+        // Presets.Clear() in RefreshPresetsAsync pushes null through the TwoWay
+        // SelectedItem binding, so capture and restore the name around the refresh.
+        var name = PresetName;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            Status = "Enter a preset name before saving.";
+            return;
+        }
         await AppServices.OptimizerStore.SaveAsync(
             AppServices.Account.Server, AppServices.ActiveCharacter?.Name ?? "", Weights).ConfigureAwait(true);
-        await AppServices.OptimizerStore.SavePresetAsync(PresetName, Weights).ConfigureAwait(true);
+        await AppServices.OptimizerStore.SavePresetAsync(name, Weights).ConfigureAwait(true);
         await RefreshPresetsAsync().ConfigureAwait(true);
+        SetPresetNameSilently(name);
         await RecalculateAsync().ConfigureAwait(true);
-        Status = $"Saved weights and preset {PresetName}";
+        Status = $"Saved weights and preset {name}";
     }
 
     internal static void CopyWeights(OptimizerWeights from, OptimizerWeights to)
