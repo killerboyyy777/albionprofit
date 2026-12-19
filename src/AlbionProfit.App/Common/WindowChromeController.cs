@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using WpfPoint = System.Windows.Point;
+using WpfMouseEventArgs = System.Windows.Input.MouseEventArgs;
 using WpfButtonBase = System.Windows.Controls.Primitives.ButtonBase;
 using WpfComboBox = System.Windows.Controls.ComboBox;
 using WpfTextBox = System.Windows.Controls.TextBox;
@@ -68,16 +69,27 @@ public sealed class WindowChromeController : IDisposable
         _window.SourceInitialized += Window_SourceInitialized;
     }
 
+    private bool _pendingMaximizedDrag;
+    private bool _manualDrag;
+    private System.Drawing.Point _dragStart;
+    private System.Drawing.Point _lastCursor;
+
     public void DragMoveOnMouseDown(MouseButtonEventArgs? e)
     {
         if (e is null || e.ChangedButton != MouseButton.Left
             || e.ButtonState != MouseButtonState.Pressed || e.ClickCount != 1)
             return;
 
-        // Header background is reported as HTCAPTION, so Windows owns the move loop:
-        // a plain click leaves a maximized window maximized, a drag restores it after
-        // the drag threshold and continues, and Aero Snap works. This managed path is
-        // only reached for client-designated header areas.
+        if (_window.WindowState == WindowState.Maximized)
+        {
+            // Maximized headers are HTCLIENT (the hook bails out), so WPF's DragMove
+            // refuses to move. Defer restoration until the pointer passes the drag
+            // threshold: a plain click must leave the window maximized.
+            _pendingMaximizedDrag = true;
+            _dragStart = System.Windows.Forms.Cursor.Position;
+            return;
+        }
+
         try
         {
             _window.DragMove();
@@ -86,6 +98,55 @@ public sealed class WindowChromeController : IDisposable
         {
             // WPF rejects DragMove when the mouse state changed between event and call.
         }
+    }
+
+    /// <summary>Continues a header drag that began on a maximized window.</summary>
+    public void ContinueHeaderDrag(WpfMouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            EndHeaderDrag();
+            return;
+        }
+
+        var cursor = System.Windows.Forms.Cursor.Position;
+        if (_pendingMaximizedDrag)
+        {
+            if (Math.Abs(cursor.X - _dragStart.X) + Math.Abs(cursor.Y - _dragStart.Y) < 4) return;
+            RestoreProportionallyUnder(cursor);
+            _pendingMaximizedDrag = false;
+            _manualDrag = true;
+            _lastCursor = cursor;
+            return;
+        }
+
+        if (!_manualDrag) return;
+        var scale = VisualTreeHelper.GetDpi(_window).DpiScaleX;
+        _window.Left += (cursor.X - _lastCursor.X) / scale;
+        _window.Top += (cursor.Y - _lastCursor.Y) / scale;
+        _lastCursor = cursor;
+    }
+
+    public void EndHeaderDrag()
+    {
+        _pendingMaximizedDrag = false;
+        _manualDrag = false;
+    }
+
+    private void RestoreProportionallyUnder(System.Drawing.Point cursor)
+    {
+        var dpi = VisualTreeHelper.GetDpi(_window);
+        var work = SystemParameters.WorkArea;
+        var workWidth = Math.Max(1d, work.Width * dpi.DpiScaleX);
+        var workHeight = Math.Max(1d, work.Height * dpi.DpiScaleY);
+        var ratioX = Math.Clamp((cursor.X - work.Left * dpi.DpiScaleX) / workWidth, 0, 1);
+        var ratioY = Math.Clamp((cursor.Y - work.Top * dpi.DpiScaleY) / workHeight, 0, 1);
+
+        Restore();
+        var width = Math.Max(1d, _window.ActualWidth * dpi.DpiScaleX);
+        var height = Math.Max(1d, _window.ActualHeight * dpi.DpiScaleY);
+        _window.Left = (cursor.X - ratioX * width) / dpi.DpiScaleX;
+        _window.Top = (cursor.Y - ratioY * height) / dpi.DpiScaleY;
     }
 
     /// <summary>Header drag/double-click handler; ignores clicks that originated on controls.</summary>
@@ -114,7 +175,8 @@ public sealed class WindowChromeController : IDisposable
 
     private void Maximize()
     {
-        _window.MaxHeight = SystemParameters.WorkArea.Height;
+        // A borderless maximized window is already work-area sized plus its invisible
+        // resize frame; capping MaxHeight would leave a desktop strip at the bottom.
         if (_maximizedResizeMode.HasValue) _window.ResizeMode = _maximizedResizeMode.Value;
         _window.WindowState = WindowState.Maximized;
         _isMaximized = true;
@@ -124,6 +186,7 @@ public sealed class WindowChromeController : IDisposable
     private void Restore()
     {
         _window.WindowState = WindowState.Normal;
+        _window.MaxHeight = double.PositiveInfinity; // clear any externally applied cap
         _window.ResizeMode = _restoredResizeMode;
         _isMaximized = false;
         UpdateMaximizeButtonContent();

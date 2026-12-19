@@ -23,10 +23,11 @@ public sealed class WalletHandler
 {
     private readonly ProfileStore _profiles;
     private readonly ProfileState _state;
-    private readonly JournalStore _journal;
+    private readonly JournalService _journal;
     private readonly CharacterSessionTracker _tracker;
 
-    public WalletHandler(ProfileStore profiles, ProfileState state, JournalStore journal, CharacterSessionTracker tracker)
+    public WalletHandler(ProfileStore profiles, ProfileState state, JournalService journal,
+        CharacterSessionTracker tracker)
     {
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
         _state = state ?? throw new ArgumentNullException(nameof(state));
@@ -49,9 +50,9 @@ public sealed class WalletHandler
 
         if (string.Equals(_tracker.CurrentCharacter, domainEvent.Character, StringComparison.Ordinal))
         {
-            var entry = new NewJournalEntry(domainEvent.Timestamp, _tracker.CurrentSessionId, "Wallet",
-                "SILVER", ProfitBasis.Realized, 1, Math.Max(0, delta), Math.Max(0, -delta), "capture wallet");
-            await _journal.AddAsync(entry, domainEvent.Character, _tracker.CurrentSessionId).ConfigureAwait(false);
+            await _journal.AddAsync(new JournalEntryInput("Wallet", domainEvent.Timestamp,
+                domainEvent.Character, _tracker.CurrentSessionId, "SILVER", 1, delta, 0, "capture wallet"))
+                .ConfigureAwait(false);
         }
     }
 }

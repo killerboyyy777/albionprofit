@@ -307,7 +307,7 @@ public static class AppServices
         CaptureBus.Subscribe<LootEvent>(domainEvent => LootEvents.HandleAsync(domainEvent));
         CaptureBus.Subscribe<StorageChange>(domainEvent => StorageEvents.HandleAsync(domainEvent));
         CaptureBus.Subscribe<GatheringRecord>(domainEvent => GatheringEvents.HandleAsync(domainEvent));
-        var walletHandler = new WalletHandler(Profiles, ProfileState, Journal, Sessions);
+        var walletHandler = new WalletHandler(Profiles, ProfileState, JournalService, Sessions);
         CaptureBus.Subscribe<WalletChangedEvent>(async domainEvent =>
         {
             await walletHandler.HandleAsync(domainEvent).ConfigureAwait(false);

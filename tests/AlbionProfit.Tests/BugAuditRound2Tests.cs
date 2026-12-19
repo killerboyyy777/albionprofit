@@ -24,7 +24,7 @@ public sealed class BugAuditRound2Tests
             var viewModel = new ProfileViewModel(profiles, state);
             using var tracker = new CharacterSessionTracker(profiles, viewModel, journal, () => { });
             await tracker.StartWithCharacterAsync("Alice");
-            var handler = new WalletHandler(profiles, state, journal, tracker);
+            var handler = new WalletHandler(profiles, state, new JournalService(journal), tracker);
 
             await handler.HandleAsync(new WalletChangedEvent("Alice", 1500, Now));
 

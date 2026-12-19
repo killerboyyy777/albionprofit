@@ -202,6 +202,12 @@ public partial class MainWindow : Window
     private void Header_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e) =>
         _chrome.HandleHeaderMouseDown(e);
 
+    private void Header_MouseMove(object sender, System.Windows.Input.MouseEventArgs e) =>
+        _chrome.ContinueHeaderDrag(e);
+
+    private void Header_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e) =>
+        _chrome.EndHeaderDrag();
+
     private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
     private void MaximizeButton_Click(object sender, RoutedEventArgs e) => _chrome.ToggleMaximize();
