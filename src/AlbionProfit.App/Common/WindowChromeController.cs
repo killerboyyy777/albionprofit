@@ -7,6 +7,17 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
+using WpfPoint = System.Windows.Point;
+using WpfButtonBase = System.Windows.Controls.Primitives.ButtonBase;
+using WpfComboBox = System.Windows.Controls.ComboBox;
+using WpfTextBox = System.Windows.Controls.TextBox;
+using WpfCheckBox = System.Windows.Controls.CheckBox;
+using WpfRadioButton = System.Windows.Controls.RadioButton;
+using WpfSlider = System.Windows.Controls.Slider;
+using WpfListBox = System.Windows.Controls.ListBox;
+using WpfListView = System.Windows.Controls.ListView;
+using WpfDataGrid = System.Windows.Controls.DataGrid;
 
 namespace AlbionProfit.App.Common;
 
@@ -125,10 +136,12 @@ public sealed class WindowChromeController : IDisposable
         var x = (short)(raw & 0xFFFF);
         var y = (short)((raw >> 16) & 0xFFFF);
 
-        var left = Math.Abs(x - rect.Left) <= ResizeBorder;
-        var right = Math.Abs(x - rect.Right) <= ResizeBorder;
-        var top = Math.Abs(y - rect.Top) <= ResizeBorder;
-        var bottom = Math.Abs(y - rect.Bottom) <= ResizeBorder;
+        var scale = VisualTreeHelper.GetDpi(_window);
+        var resizePhysical = ResizeBorder * Math.Max(scale.DpiScaleX, scale.DpiScaleY);
+        var left = Math.Abs(x - rect.Left) <= resizePhysical;
+        var right = Math.Abs(x - rect.Right) <= resizePhysical;
+        var top = Math.Abs(y - rect.Top) <= resizePhysical;
+        var bottom = Math.Abs(y - rect.Bottom) <= resizePhysical;
 
         int? hit = (left, top) switch
         {
@@ -148,14 +161,39 @@ public sealed class WindowChromeController : IDisposable
 
         if (hit is null)
         {
-            var inHeader = y >= rect.Top && y <= rect.Top + _headerHeight;
-            var overButtons = x >= rect.Right - _captionButtonAreaWidth;
+            // WM_NCHITTEST coordinates are physical pixels; the layout is in DIPs.
+            var headerPhysical = _headerHeight * scale.DpiScaleY;
+            var buttonsPhysical = _captionButtonAreaWidth * scale.DpiScaleX;
+            var inHeader = y >= rect.Top && y <= rect.Top + headerPhysical;
+            var overButtons = x >= rect.Right - buttonsPhysical;
             if (!inHeader || overButtons) return IntPtr.Zero;
+
+            // Never claim a header point that is over an interactive control: the
+            // combobox, alerts button and window buttons must keep receiving input.
+            var point = new WpfPoint((x - rect.Left) / scale.DpiScaleX, (y - rect.Top) / scale.DpiScaleY);
+            var visual = VisualTreeHelper.HitTest(_window, point)?.VisualHit;
+            if (visual is not null && IsInteractive(visual))
+            {
+                handled = true;
+                return new IntPtr(HtClient);
+            }
             hit = HtCaption;
         }
 
         handled = true;
         return new IntPtr(hit.Value);
+    }
+
+    private static bool IsInteractive(DependencyObject element)
+    {
+        while (element is not null)
+        {
+            if (element is WpfButtonBase or WpfComboBox or WpfTextBox or WpfCheckBox or WpfRadioButton
+                or WpfSlider or WpfListBox or WpfListView or WpfDataGrid)
+                return true;
+            element = VisualTreeHelper.GetParent(element);
+        }
+        return false;
     }
 
     private void UpdateMaximizeButtonContent() =>

@@ -228,7 +228,9 @@ public sealed class CraftViewModel : INotifyPropertyChanged
                 SpecLevel = spec, Premium = AppServices.Premium, Refining = IsRefining,
                 MaterialPrices = prices
             };
-            var cost = CraftingCalculator.Calculate(input, AppServices.CraftCatalog).TotalSilverCost;
+            var candidate = CraftingCalculator.Calculate(input, AppServices.CraftCatalog);
+            if (candidate.MissingMaterial is not null) continue; // incomplete costs must not win
+            var cost = candidate.TotalSilverCost;
             if (cost < best)
             {
                 best = cost;

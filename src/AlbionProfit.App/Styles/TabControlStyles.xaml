@@ -42,7 +42,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type TabItem}">
                     <Grid Width="{Binding DataContext.NavigationMenuWidth, RelativeSource={RelativeSource AncestorType=TabControl}}"
-                          Margin="0,2" ToolTip="{TemplateBinding Header}">
+                          Margin="0,2" ToolTip="{Binding Title}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock x:Name="Pipe" Text="|" FontSize="16" FontWeight="Bold"
                                        Foreground="{StaticResource SolidColorBrush.Accent.Blue.4}"
@@ -51,7 +51,7 @@
                                        Width="32" FontSize="18" TextAlignment="Center"
                                        Foreground="{StaticResource SolidColorBrush.Text.5}"
                                        VerticalAlignment="Center" Margin="8,0,4,0" />
-                            <Label x:Name="Text" Height="40" Content="{TemplateBinding Header}"
+                            <Label x:Name="Text" Height="40" Content="{Binding Title}"
                                    Foreground="{StaticResource SolidColorBrush.Text.5}"
                                    FontSize="15" VerticalContentAlignment="Center" Margin="3,0" />
                         </StackPanel>

@@ -73,7 +73,9 @@ public sealed class CookingViewModel : INotifyPropertyChanged
         foreach (var city in Cities)
         {
             var cityPrices = await SnapshotPrices.LoadAsync(AppServices.Market, AppServices.Account.Server, materials, city).ConfigureAwait(true);
-            var cost = CraftingCalculator.Calculate(Input(ItemId, cityPrices, spec, city), AppServices.CraftCatalog).CostPerUnit;
+            var candidate = CraftingCalculator.Calculate(Input(ItemId, cityPrices, spec, city), AppServices.CraftCatalog);
+            if (candidate.MissingMaterial is not null) continue; // incomplete costs must not win
+            var cost = candidate.CostPerUnit;
             if (cost < best) { best = cost; bestCity = city; }
         }
 
