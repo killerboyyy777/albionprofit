@@ -42,8 +42,10 @@ public sealed class JournalStoreTests
         var all = await store.GetSummaryAsync(JournalPeriod.All, "all");
         Assert.Equal(year.Entries, all.Entries);
         Assert.Equal(year.TotalProfit, all.TotalProfit);
-        Assert.Equal(10600, all.Revenue);
-        Assert.Equal(9250, all.Cost);
+        // Both the write path and the startup rebuild derive revenue/cost from the
+        // realized/projected silver amounts, so these match TotalProfit's components.
+        Assert.Equal(1250, all.Revenue);
+        Assert.Equal(100, all.Cost);
     }
 
     [Fact]

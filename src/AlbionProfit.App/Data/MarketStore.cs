@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using AlbionProfit.App.Calc;
 using Microsoft.Data.Sqlite;
@@ -25,7 +26,8 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ITimeSource _time;
     private DateTimeOffset _lastPruneUtc = DateTimeOffset.MinValue;
-    private readonly Dictionary<string, IReadOnlyDictionary<string, MarketNormal>> _normalCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, MarketNormal>> _normalCache =
+        new(StringComparer.Ordinal);
 
     public MarketStore(string databasePath, ITimeSource? time = null)
     {
@@ -525,7 +527,7 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
             }
             transaction.Commit();
             foreach (var affected in values.Select(value => value.Server).Distinct(StringComparer.Ordinal))
-                _normalCache.Remove(affected);
+                _normalCache.TryRemove(affected, out _);
         }
         finally
         {

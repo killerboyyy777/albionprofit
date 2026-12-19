@@ -26,7 +26,8 @@
 
                 <Label Grid.Row="0" Grid.Column="0" Content="Character" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Grid.Row="0" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
-                         Text="{Binding ActiveCharacter.Name}" />
+                         Text="{Binding ActiveCharacter.Name, Mode=OneWay}" IsReadOnly="True"
+                         ToolTip="The name is the storage key; it cannot be renamed here." />
 
                 <Label Grid.Row="1" Grid.Column="0" Content="Player id (gameinfo)" Style="{StaticResource FormLabelStyle}" />
                 <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal">

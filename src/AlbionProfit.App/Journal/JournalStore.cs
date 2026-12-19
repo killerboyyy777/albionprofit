@@ -141,9 +141,13 @@ public sealed class JournalStore : IAsyncDisposable
             idCommand.CommandText = "SELECT last_insert_rowid()";
             var id = (long)(await idCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
 
+            // Same rule as the startup RebuildSql: realized feed revenue, projected
+            // feed cost. Otherwise totals change silently on the next restart.
+            var realized = string.Equals(basis, nameof(ProfitBasis.Realized), StringComparison.Ordinal);
             foreach (var (period, key) in KeysFor(utc, actualSession))
                 await UpsertBucketAsync(transaction, period, key, characterName ?? "", basis,
-                    entry.Profit, entry.Revenue, entry.Cost, timestampMs, cancellationToken).ConfigureAwait(false);
+                    entry.Profit, realized ? entry.Profit : 0, realized ? 0 : entry.Profit,
+                    timestampMs, cancellationToken).ConfigureAwait(false);
 
             transaction.Commit();
             return id;
