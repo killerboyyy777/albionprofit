@@ -145,9 +145,11 @@ public sealed class JournalStore : IAsyncDisposable
             // feed cost. Otherwise totals change silently on the next restart.
             var realized = string.Equals(basis, nameof(ProfitBasis.Realized), StringComparison.Ordinal);
             foreach (var (period, key) in KeysFor(utc, actualSession))
+                // RebuildSql counts a leg only when its silver amount is non-zero.
                 await UpsertBucketAsync(transaction, period, key, characterName ?? "", basis,
                     entry.Profit, realized ? entry.Profit : 0, realized ? 0 : entry.Profit,
-                    timestampMs, cancellationToken).ConfigureAwait(false);
+                    timestampMs, cancellationToken, entryDelta: entry.Profit != 0 ? 1 : 0)
+                    .ConfigureAwait(false);
 
             transaction.Commit();
             return id;

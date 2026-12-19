@@ -98,18 +98,14 @@ public sealed class JournalService
     {
         if (!File.Exists(path)) return 0;
         var text = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
-        var imported = 0;
-        // Group existence is resolved once for the whole file; all rows of a new
-        // multi-leg group are inserted, while an existing group is skipped as a unit.
-        var checkedGroups = new Dictionary<string, bool>(StringComparer.Ordinal);
-        var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
+        // Parse the whole file first so the dedup rule can consider the complete group.
+        var rows = new List<(string Group, string Body, JournalEntryInput Entry)>();
         foreach (var fields in ParseCsv(text).Skip(1))
         {
             if (fields.Count < 10 || fields.All(field => field.Length == 0)) continue;
             var timestamp = ParseTimestamp(fields[1]);
             if (timestamp is null) continue;
 
-            // A stable group id lets a re-import of the same row be recognised.
             // Only text columns were passed through CsvOut.Quote; numeric and timestamp
             // columns must keep their leading '-' or '+' verbatim.
             var row = fields.ToArray();
@@ -117,21 +113,34 @@ public sealed class JournalService
             var groupId = string.IsNullOrWhiteSpace(row[0])
                 ? StableGroupId(row).ToString("N")
                 : row[0].Trim();
-            // Identical legs are legitimate (the export has no row id). Count them
-            // by (group, occurrence) instead of rejecting a repeated row body.
-            occurrences.TryGetValue(groupId, out var ordinal);
-            occurrences[groupId] = ordinal + 1;
-            if (!checkedGroups.TryGetValue(groupId, out var exists))
+            rows.Add((groupId, string.Join("\u001f", row), new JournalEntryInput(
+                row[4], timestamp.Value, row[2], row[3], row[5],
+                Parse(row[6]), Parse(row[7]), Parse(row[8]), row[9], groupId)));
+        }
+
+        // Groups whose legs are all identical keep every row (they are distinct legs).
+        // For a group with mixed bodies, a repeated body is an accidental duplicate
+        // (e.g. two exports concatenated) and is kept only once.
+        var bodiesPerGroup = rows.GroupBy(row => row.Group, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key,
+                group => group.Select(row => row.Body).Distinct(StringComparer.Ordinal).Count(),
+                StringComparer.Ordinal);
+        var seenBodies = new HashSet<string>(StringComparer.Ordinal);
+        var checkedGroups = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var imported = 0;
+        foreach (var row in rows)
+        {
+            if (bodiesPerGroup[row.Group] > 1 && !seenBodies.Add(row.Group + "\u001f" + row.Body)) continue;
+
+            // Group existence is resolved once; an existing group is skipped as a unit.
+            if (!checkedGroups.TryGetValue(row.Group, out var exists))
             {
-                exists = await _store.HasGroupAsync(groupId, cancellationToken).ConfigureAwait(false);
-                checkedGroups[groupId] = exists;
+                exists = await _store.HasGroupAsync(row.Group, cancellationToken).ConfigureAwait(false);
+                checkedGroups[row.Group] = exists;
             }
             if (exists) continue;
 
-            await AddAsync(new JournalEntryInput(
-                row[4], timestamp.Value, row[2], row[3], row[5],
-                Parse(row[6]), Parse(row[7]), Parse(row[8]), row[9], groupId), cancellationToken)
-                .ConfigureAwait(false);
+            await AddAsync(row.Entry, cancellationToken).ConfigureAwait(false);
             imported++;
         }
         return imported;
