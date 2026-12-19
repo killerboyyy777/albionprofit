@@ -199,8 +199,8 @@ public sealed class JournalViewModel : INotifyPropertyChanged
 
     private void Export()
     {
-        AppServices.JournalService.ExportCsvAsync(CsvPath, Filter()).GetAwaiter().GetResult();
-        Status = $"Exported {Rows.Count} entries to {CsvPath}";
+        var exported = AppServices.JournalService.ExportCsvAsync(CsvPath, Filter()).GetAwaiter().GetResult();
+        Status = $"Exported {exported} entries to {CsvPath}";
     }
 
     private void Import()

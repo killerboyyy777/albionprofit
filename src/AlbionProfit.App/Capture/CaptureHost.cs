@@ -12,6 +12,7 @@ public sealed class CaptureHost : IDisposable
     private readonly Dictionary<CaptureProviderKind, Func<IPacketProvider>> _factories = [];
     private readonly object _statusGate = new();
     private IPacketProvider? _provider;
+    private int _generation;
     private bool _gameDataDetected;
     private string _server = "europe";
     private string _character = "";
@@ -39,17 +40,33 @@ public sealed class CaptureHost : IDisposable
         if (!_factories.TryGetValue(SelectedProvider, out var factory))
             return CaptureStartResult.Failed($"No {SelectedProvider} capture backend is available.");
 
+        IPacketProvider provider;
+        var generation = 0;
         lock (_statusGate)
         {
             StopCore();
-            _provider = factory();
-            _provider.GameDataDetected += Provider_GameDataDetected;
+            provider = factory();
+            _provider = provider;
+            provider.GameDataDetected += Provider_GameDataDetected;
+            generation = _generation;
         }
         // Providers raise GameDataDetected synchronously from Start(). Calling Start
         // under _statusGate would make that callback (and its blocking UI subscriber)
         // wait on a lock the UI thread also needs: a cross-thread deadlock.
-        var result = _provider.Start();
-        PublishStatus();
+        CaptureStartResult result;
+        try { result = provider.Start(); }
+        catch (ObjectDisposedException)
+        {
+            result = CaptureStartResult.Failed("Capture provider was stopped during startup.");
+        }
+
+        // A concurrent Stop/Start may have replaced or disposed it while Start ran.
+        CaptureStatusEvent? status = null;
+        lock (_statusGate)
+        {
+            if (_generation == generation && ReferenceEquals(_provider, provider)) status = BuildStatus();
+        }
+        if (status is not null) RaiseStatus(status);
         return result;
     }
 
@@ -59,6 +76,7 @@ public sealed class CaptureHost : IDisposable
         lock (_statusGate)
         {
             StopCore();
+            _generation++;
             status = BuildStatus();
         }
         RaiseStatus(status);

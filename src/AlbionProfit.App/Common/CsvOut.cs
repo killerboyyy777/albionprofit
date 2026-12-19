@@ -9,14 +9,23 @@ public static class CsvOut
 {
     public static bool IsFormulaStart(char c) => c is '=' or '+' or '-' or '@' or '\t' or '\r';
 
+    /// <summary>
+    /// True for a value that needs one extra leading quote: a formula, or any run of
+    /// leading apostrophes immediately followed by a formula character.
+    /// </summary>
+    public static bool NeedsEscape(string text)
+    {
+        if (text.Length == 0) return false;
+        if (IsFormulaStart(text[0])) return true;
+        var quotes = 0;
+        while (quotes < text.Length && text[quotes] == '\'') quotes++;
+        return quotes > 0 && quotes < text.Length && IsFormulaStart(text[quotes]);
+    }
+
     public static string Quote(string? value)
     {
         var text = value ?? "";
-        var prefix = text.Length > 0 && IsFormulaStart(text[0]);
-        // A stored apostrophe immediately before a formula character must also be
-        // escaped, otherwise import would mistake it for our own prefix.
-        var doubleQuote = text.Length > 1 && text[0] == '\'' && IsFormulaStart(text[1]);
-        if (prefix || doubleQuote) text = "'" + text;
+        if (NeedsEscape(text)) text = "'" + text;
         return "\"" + text.Replace("\"", "\"\"") + "\"";
     }
 }

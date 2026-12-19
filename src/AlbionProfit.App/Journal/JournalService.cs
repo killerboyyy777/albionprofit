@@ -73,7 +73,7 @@ public sealed class JournalService
             best?.RealizedSilver + best?.ProjectedSilver ?? 0);
     }
 
-    public async Task ExportCsvAsync(string path, JournalFilter filter, CancellationToken cancellationToken = default)
+    public async Task<int> ExportCsvAsync(string path, JournalFilter filter, CancellationToken cancellationToken = default)
     {
         var entries = await QueryAsync(filter, cancellationToken).ConfigureAwait(false);
         await using var writer = new StreamWriter(path, false, Encoding.UTF8);
@@ -91,6 +91,7 @@ public sealed class JournalService
                 CsvOut.Quote(entry.Notes)
             }));
         }
+        return entries.Count;
     }
 
     public async Task<int> ImportCsvAsync(string path, CancellationToken cancellationToken = default)
@@ -106,7 +107,10 @@ public sealed class JournalService
             if (timestamp is null) continue;
 
             // A stable group id lets a re-import of the same row be recognised.
-            var row = fields.Select(UnescapeFormula).ToArray();
+            // Only text columns were passed through CsvOut.Quote; numeric and timestamp
+            // columns must keep their leading '-' or '+' verbatim.
+            var row = fields.ToArray();
+            foreach (var index in new[] { 0, 2, 3, 4, 5, 9 }) row[index] = UnescapeFormula(row[index]);
             var groupId = string.IsNullOrWhiteSpace(row[0])
                 ? StableGroupId(row).ToString("N")
                 : row[0].Trim();
@@ -123,15 +127,8 @@ public sealed class JournalService
     }
 
     /// <summary>Removes the single quote CsvOut adds in front of formula-like values.</summary>
-    private static string UnescapeFormula(string value)
-    {
-        if (value.Length < 2 || value[0] != '\'') return value;
-        if (AlbionProfit.App.Common.CsvOut.IsFormulaStart(value[1])) return value[1..];
-        // CsvOut prefixes a stored "'=..." with another quote: "''=..." -> "'=...".
-        if (value[1] == '\'' && value.Length > 2 && AlbionProfit.App.Common.CsvOut.IsFormulaStart(value[2]))
-            return value[1..];
-        return value;
-    }
+    private static string UnescapeFormula(string value) =>
+        AlbionProfit.App.Common.CsvOut.NeedsEscape(value) ? value[1..] : value;
 
     private static DateTimeOffset? ParseTimestamp(string value)
     {
