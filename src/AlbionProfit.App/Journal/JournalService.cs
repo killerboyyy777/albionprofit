@@ -99,7 +99,10 @@ public sealed class JournalService
         if (!File.Exists(path)) return 0;
         var text = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
         var imported = 0;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // Group existence is resolved once for the whole file; all rows of a new
+        // multi-leg group are inserted, while an existing group is skipped as a unit.
+        var checkedGroups = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var seenRows = new HashSet<string>(StringComparer.Ordinal);
         foreach (var fields in ParseCsv(text).Skip(1))
         {
             if (fields.Count < 10 || fields.All(field => field.Length == 0)) continue;
@@ -114,8 +117,13 @@ public sealed class JournalService
             var groupId = string.IsNullOrWhiteSpace(row[0])
                 ? StableGroupId(row).ToString("N")
                 : row[0].Trim();
-            if (!seen.Add(groupId) || await _store.HasGroupAsync(groupId, cancellationToken).ConfigureAwait(false))
-                continue;
+            if (!seenRows.Add(string.Join("\u001f", row))) continue; // duplicate row in the file
+            if (!checkedGroups.TryGetValue(groupId, out var exists))
+            {
+                exists = await _store.HasGroupAsync(groupId, cancellationToken).ConfigureAwait(false);
+                checkedGroups[groupId] = exists;
+            }
+            if (exists) continue;
 
             await AddAsync(new JournalEntryInput(
                 row[4], timestamp.Value, row[2], row[3], row[5],

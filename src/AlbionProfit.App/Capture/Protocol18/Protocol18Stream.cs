@@ -137,6 +137,12 @@ public class Protocol18Stream : Stream
         _position += count;
     }
 
+    internal static int GrowCapacity(int capacity, long requiredSize)
+    {
+        var doubled = Math.Max(1L, (long) capacity * 2);
+        return (int) Math.Min(Math.Max(doubled, requiredSize), int.MaxValue);
+    }
+
     private void ExpandIfNeeded(long requiredSize)
     {
         if (requiredSize <= Capacity)
@@ -144,18 +150,8 @@ public class Protocol18Stream : Stream
             return;
         }
 
-        var newCapacity = Capacity;
-
-        if (newCapacity == 0)
-        {
-            newCapacity = 1;
-        }
-
-        while (requiredSize > newCapacity)
-        {
-            newCapacity *= 2;
-        }
-
-        Array.Resize(ref _buffer, newCapacity);
+        // Doubling in a loop overflows to int.MinValue near 2^30 and never terminates.
+        // Grow geometrically but clamp to the int addressable range in one step.
+        Array.Resize(ref _buffer, GrowCapacity(Capacity, requiredSize));
     }
 }

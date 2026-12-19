@@ -62,7 +62,7 @@ public sealed class TradeMonitorViewModel : INotifyPropertyChanged
         ByHour.Clear();
         foreach (var bucket in trades.GroupBy(trade => trade.Timestamp.Hour)
                      .Select(group => new HourBucket(group.Key,
-                         group.Sum(trade => trade.PricePerUnit * trade.Quantity - trade.Tax), group.Count()))
+                         group.Sum(trade => (trade.PricePerUnit * trade.Quantity - trade.Tax) * (trade.Kind == "purchase" ? -1 : 1)), group.Count()))
                      .OrderBy(row => row.Hour))
             ByHour.Add(bucket);
 

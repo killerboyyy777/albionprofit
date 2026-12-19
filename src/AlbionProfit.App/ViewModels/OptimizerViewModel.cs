@@ -152,6 +152,11 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
 
     private async Task SaveAsync()
     {
+        if (_loadingPreset)
+        {
+            Status = "Wait for the preset to finish loading before saving.";
+            return;
+        }
         // Presets.Clear() in RefreshPresetsAsync pushes null through the TwoWay
         // SelectedItem binding, so capture and restore the name around the refresh.
         var name = PresetName;
