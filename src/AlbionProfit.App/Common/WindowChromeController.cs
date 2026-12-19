@@ -206,7 +206,11 @@ public sealed class WindowChromeController : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (message != WmNcHitTest || _window.WindowState == WindowState.Maximized)
+        // While a maximized-header drag is pending or running the header must stay
+        // HTCLIENT: once it becomes HTCAPTION Windows sends WM_NCMOUSEMOVE and WPF
+        // stops raising MouseMove/MouseUp, so the manual drag would freeze mid-way.
+        if (message != WmNcHitTest || _window.WindowState == WindowState.Maximized
+            || _pendingMaximizedDrag || _manualDrag)
             return IntPtr.Zero;
         if (!GetWindowRect(hwnd, out var rect)) return IntPtr.Zero;
 
