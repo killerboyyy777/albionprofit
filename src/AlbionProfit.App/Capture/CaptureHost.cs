@@ -2,17 +2,20 @@ namespace AlbionProfit.App.Capture;
 
 /// <summary>
 /// Owns provider selection (Npcap or raw sockets), lifecycle and the status events
-/// that drive the header dots. Provider callbacks arrive on capture threads, so all
-/// status fields are guarded; observers are invoked only after the lock is released.
+/// that drive the header dots. Status fields and lifecycle are guarded by one lock;
+/// observers are invoked only after it is released, in generation order.
 /// </summary>
 public sealed class CaptureHost : IDisposable
 {
     private readonly IEventBus _bus;
     private readonly CaptureReceiver _receiver;
     private readonly Dictionary<CaptureProviderKind, Func<IPacketProvider>> _factories = [];
-    private readonly object _statusGate = new();
+    private readonly object _gate = new();
+    private readonly object _raiseGate = new();
     private IPacketProvider? _provider;
+    private IPacketProvider? _inFlight;
     private int _generation;
+    private int _lastRaisedGeneration;
     private bool _gameDataDetected;
     private string _server = "europe";
     private string _character = "";
@@ -29,7 +32,7 @@ public sealed class CaptureHost : IDisposable
 
     public bool IsRunning
     {
-        get { lock (_statusGate) return _provider?.IsRunning ?? false; }
+        get { lock (_gate) return _provider?.IsRunning ?? false; }
     }
 
     public void RegisterProvider(CaptureProviderKind kind, Func<IPacketProvider> factory) =>
@@ -41,53 +44,61 @@ public sealed class CaptureHost : IDisposable
             return CaptureStartResult.Failed($"No {SelectedProvider} capture backend is available.");
 
         IPacketProvider provider;
-        var generation = 0;
-        lock (_statusGate)
+        int generation;
+        lock (_gate)
         {
             StopCore();
             provider = factory();
             _provider = provider;
+            _inFlight = provider; // Stop must not dispose a provider that Start still owns
             provider.GameDataDetected += Provider_GameDataDetected;
-            generation = _generation;
-        }
-        // Providers raise GameDataDetected synchronously from Start(). Calling Start
-        // under _statusGate would make that callback (and its blocking UI subscriber)
-        // wait on a lock the UI thread also needs: a cross-thread deadlock.
-        CaptureStartResult result;
-        try { result = provider.Start(); }
-        catch (ObjectDisposedException)
-        {
-            result = CaptureStartResult.Failed("Capture provider was stopped during startup.");
+            generation = ++_generation;
         }
 
-        // A concurrent Stop/Start may have replaced or disposed it while Start ran.
+        // Not under _gate: providers raise GameDataDetected synchronously and the UI
+        // subscriber may call back into this host.
+        CaptureStartResult result;
+        try { result = provider.Start(); }
+        catch (ObjectDisposedException) { result = CaptureStartResult.Failed("Capture provider was stopped during startup."); }
+        catch (Exception exception) { result = CaptureStartResult.Failed(exception.Message); }
+
         CaptureStatusEvent? status = null;
-        lock (_statusGate)
+        lock (_gate)
         {
-            if (_generation == generation && ReferenceEquals(_provider, provider)) status = BuildStatus();
+            _inFlight = null;
+            if (_generation == generation && ReferenceEquals(_provider, provider))
+                status = BuildStatus();
+            else
+                StopProvider(provider); // a concurrent Stop happened: it must end stopped/disposed
         }
-        if (status is not null) RaiseStatus(status);
+        if (status is not null) RaiseStatusOrdered(status, generation);
         return result;
     }
 
     public void Stop()
     {
         CaptureStatusEvent status;
-        lock (_statusGate)
+        int generation;
+        lock (_gate)
         {
             StopCore();
-            _generation++;
+            generation = ++_generation;
             status = BuildStatus();
         }
-        RaiseStatus(status);
+        RaiseStatusOrdered(status, generation);
     }
 
     private void StopCore()
     {
-        if (_provider is null) return;
         var provider = _provider;
         _provider = null;
         _gameDataDetected = false;
+        if (provider is null || ReferenceEquals(provider, _inFlight)) return;
+        StopProvider(provider);
+    }
+
+    private void StopProvider(IPacketProvider provider)
+    {
         provider.GameDataDetected -= Provider_GameDataDetected;
         try { provider.Stop(); }
         finally
@@ -99,13 +110,15 @@ public sealed class CaptureHost : IDisposable
     public void UpdateIdentity(string server, string character)
     {
         CaptureStatusEvent status;
-        lock (_statusGate)
+        int generation;
+        lock (_gate)
         {
             _server = server ?? "europe";
             _character = character ?? "";
+            generation = _generation;
             status = BuildStatus();
         }
-        RaiseStatus(status);
+        RaiseStatusOrdered(status, generation);
     }
 
     public void FeedPayload(byte[] payload) => _receiver.ReceivePacket(payload);
@@ -113,17 +126,27 @@ public sealed class CaptureHost : IDisposable
     public CaptureStatusEvent PublishStatus()
     {
         CaptureStatusEvent status;
-        lock (_statusGate) status = BuildStatus();
-        RaiseStatus(status);
+        int generation;
+        lock (_gate)
+        {
+            generation = _generation;
+            status = BuildStatus();
+        }
+        RaiseStatusOrdered(status, generation);
         return status;
     }
 
     private CaptureStatusEvent BuildStatus() => new(_gameDataDetected, _server, _character,
         _provider?.IsRunning ?? false, SelectedProvider.ToString());
 
-    private void RaiseStatus(CaptureStatusEvent status)
+    /// <summary>Drops statuses that were superseded by a later Start/Stop before raising.</summary>
+    private void RaiseStatusOrdered(CaptureStatusEvent status, int generation)
     {
-        // No capture lock is held here: a UI handler may call back into the host.
+        lock (_raiseGate)
+        {
+            if (generation < _lastRaisedGeneration) return;
+            _lastRaisedGeneration = generation;
+        }
         StatusChanged?.Invoke(this, status);
         _ = _bus.PublishAsync(status);
     }
@@ -131,12 +154,14 @@ public sealed class CaptureHost : IDisposable
     private void Provider_GameDataDetected(object? sender, EventArgs e)
     {
         CaptureStatusEvent status;
-        lock (_statusGate)
+        int generation;
+        lock (_gate)
         {
             _gameDataDetected = true;
+            generation = _generation;
             status = BuildStatus();
         }
-        RaiseStatus(status);
+        RaiseStatusOrdered(status, generation);
     }
 
     public void Dispose() => Stop();

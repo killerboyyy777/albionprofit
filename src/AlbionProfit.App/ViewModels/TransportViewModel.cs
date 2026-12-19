@@ -81,7 +81,10 @@ public sealed class TransportViewModel : INotifyPropertyChanged
 
     private async Task CalculateAsync()
     {
-        var targets = Cities.Where(city => city != FromCity).Concat(["Black Market"]).ToArray();
+        // DefaultLocations already contains "Black Market"; exclude it here so it is
+        // appended exactly once, and never build a Black-Market-to-Black-Market route.
+        var targets = Cities.Where(city => city != FromCity && city != "Black Market")
+            .Concat(["Black Market"]).ToArray();
         var prices = await SnapshotPrices.LoadAsync(
             AppServices.Market, AppServices.Account.Server, [ItemId], FromCity).ConfigureAwait(true);
         var buyPrice = prices.GetValueOrDefault(ItemId);
