@@ -65,7 +65,9 @@ public sealed class CaptureHost : IDisposable
         CaptureStatusEvent? status = null;
         lock (_gate)
         {
-            _inFlight = null;
+            // A later Start may have installed a different in-flight provider; only
+            // clear our own marker so StopCore keeps protecting that newer Start.
+            if (ReferenceEquals(_inFlight, provider)) _inFlight = null;
             if (_generation == generation && ReferenceEquals(_provider, provider))
                 status = BuildStatus();
             else

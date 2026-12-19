@@ -83,8 +83,9 @@ public sealed class TransportViewModel : INotifyPropertyChanged
     {
         // DefaultLocations already contains "Black Market"; exclude it here so it is
         // appended exactly once, and never build a Black-Market-to-Black-Market route.
-        var targets = Cities.Where(city => city != FromCity && city != "Black Market")
-            .Concat(["Black Market"]).ToArray();
+        var targets = Cities.Where(city => city != FromCity && city != "Black Market").ToList();
+        if (!string.Equals(FromCity, "Black Market", StringComparison.Ordinal))
+            targets.Add("Black Market");
         var prices = await SnapshotPrices.LoadAsync(
             AppServices.Market, AppServices.Account.Server, [ItemId], FromCity).ConfigureAwait(true);
         var buyPrice = prices.GetValueOrDefault(ItemId);
