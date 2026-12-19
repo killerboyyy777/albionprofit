@@ -107,6 +107,7 @@ public sealed class FlipScanner
                 SellPriceAt = candidate.SellAt,
                 Volume7d = Math.Max(buyStats?.Volume ?? 0, sellStats?.Volume ?? 0),
                 Median7d = (buyStats?.Median ?? 0) > 0 ? buyStats!.Median : (sellStats?.Median ?? 0),
+                SellMedian7d = (sellStats?.Median ?? 0) > 0 ? sellStats!.Median : null,
                 Tier = candidate.Tier,
                 Enchantment = candidate.Enchantment,
                 Category = candidate.Category,

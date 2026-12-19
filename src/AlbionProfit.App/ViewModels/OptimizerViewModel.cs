@@ -55,7 +55,17 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
         set => SetProperty(ref _showHidden, value);
     }
 
-    public string PresetName { get => _presetName; set => SetProperty(ref _presetName, value); }
+    private bool _loadingPreset;
+
+    public string PresetName
+    {
+        get => _presetName;
+        set
+        {
+            if (!SetProperty(ref _presetName, value) || _loadingPreset || string.IsNullOrWhiteSpace(value)) return;
+            _ = LoadPresetAsync(value);
+        }
+    }
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
 
@@ -96,12 +106,25 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
 
     public async Task LoadPresetAsync(string name)
     {
-        var presets = await AppServices.OptimizerStore.ListPresetsAsync().ConfigureAwait(true);
-        var preset = presets.FirstOrDefault(entry => entry.Name == name);
-        if (preset is null) return;
-        CopyWeights(preset.Weights, Weights);
-        await RecalculateAsync().ConfigureAwait(true);
-        Status = $"Loaded preset {name}";
+        if (_loadingPreset) return;
+        _loadingPreset = true;
+        try
+        {
+            var presets = await AppServices.OptimizerStore.ListPresetsAsync().ConfigureAwait(true);
+            var preset = presets.FirstOrDefault(entry => entry.Name == name);
+            if (preset is null) return;
+            CopyWeights(preset.Weights, Weights);
+            await RecalculateAsync().ConfigureAwait(true);
+            Status = $"Loaded preset {name}";
+        }
+        catch (Exception exception)
+        {
+            Status = $"Could not load preset {name}: {exception.Message}";
+        }
+        finally
+        {
+            _loadingPreset = false;
+        }
     }
 
     private void ReloadWeights()

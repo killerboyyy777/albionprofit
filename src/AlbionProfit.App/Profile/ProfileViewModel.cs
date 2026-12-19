@@ -122,6 +122,7 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
         UiDispatch.Invoke(() =>
         {
             OnPropertyChanged(nameof(ActiveCharacter));
+            OnPropertyChanged(nameof(MaterialsJson)); // repopulate the editor for the new character
             RefreshCategories();
         });
         if (persist && character is not null)

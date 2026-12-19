@@ -17,6 +17,7 @@ public sealed class BlackMarketScanner
     private readonly AodpClient _client;
     private readonly ItemCatalog _catalog;
     private readonly ITimeSource _time;
+    private readonly PriceCleaner _cleaner = new();
 
     public BlackMarketScanner(IMarketQuoteStore store, AodpClient client, ItemCatalog catalog, ITimeSource time)
     {
@@ -54,23 +55,36 @@ public sealed class BlackMarketScanner
         {
             var query = new AodpQuery { Locations = locations, Qualities = qualities };
             var books = await _client.GetOrderbooksAsync(needsOrderbook, query, cancellationToken).ConfigureAwait(false);
+            var normals = await _store.GetNormalsAsync(server, cancellationToken).ConfigureAwait(false);
             foreach (var book in books)
             {
+                var normal = normals.GetValueOrDefault(MarketQuote.KeyFor(book.ItemId, "", book.Quality))?.Normal ?? 0;
                 var bestSell = book.Sell?.OrderBy(order => order.Price).FirstOrDefault();
                 var bestBuy = book.Buy?.OrderByDescending(order => order.Price).FirstOrDefault();
                 var city = string.IsNullOrWhiteSpace(book.City)
                     ? (bestSell is not null ? Caerleon : BlackMarket)
                     : book.City;
+                // Orderbook orders are untrusted inputs: clean them before they can
+                // reach FlipCalculator as a "free" instant flip.
                 if (bestSell is not null && string.Equals(city, Caerleon, StringComparison.Ordinal))
-                    byKey[MarketQuote.KeyFor(book.ItemId, city, book.Quality)] = new MarketQuote(
-                        server, book.ItemId, city, book.Quality,
-                        bestSell.Price, ParseDate(bestSell.UpdatedAt), 0, null,
-                        now, QuoteSource.Rest, (now + snapshotMaxAge).ToUnixTimeMilliseconds());
+                {
+                    var ask = _cleaner.CleanAsk(bestSell.Price, normal, ParseDate(bestSell.UpdatedAt), now,
+                        PriceKind.CityAsk).Value;
+                    if (ask > 0)
+                        byKey[MarketQuote.KeyFor(book.ItemId, city, book.Quality)] = new MarketQuote(
+                            server, book.ItemId, city, book.Quality,
+                            ask, ParseDate(bestSell.UpdatedAt), 0, null,
+                            now, QuoteSource.Rest, (now + snapshotMaxAge).ToUnixTimeMilliseconds());
+                }
                 if (bestBuy is not null && string.Equals(city, BlackMarket, StringComparison.Ordinal))
-                    byKey[MarketQuote.KeyFor(book.ItemId, city, book.Quality)] = new MarketQuote(
-                        server, book.ItemId, city, book.Quality,
-                        0, null, bestBuy.Price, ParseDate(bestBuy.UpdatedAt),
-                        now, QuoteSource.Rest, (now + snapshotMaxAge).ToUnixTimeMilliseconds());
+                {
+                    var bid = _cleaner.BlackMarket(bestBuy.Price, null, null, normal).Value;
+                    if (bid > 0)
+                        byKey[MarketQuote.KeyFor(book.ItemId, city, book.Quality)] = new MarketQuote(
+                            server, book.ItemId, city, book.Quality,
+                            0, null, bid, ParseDate(bestBuy.UpdatedAt),
+                            now, QuoteSource.Rest, (now + snapshotMaxAge).ToUnixTimeMilliseconds());
+                }
             }
         }
 
@@ -106,6 +120,7 @@ public sealed class BlackMarketScanner
                     SellPriceAt = sellQuote.BuyPriceMaxAt,
                     Volume7d = Math.Max(buyStats?.Volume ?? 0, sellStats?.Volume ?? 0),
                     Median7d = (buyStats?.Median ?? 0) > 0 ? buyStats!.Median : (sellStats?.Median ?? 0),
+                    SellMedian7d = (sellStats?.Median ?? 0) > 0 ? sellStats!.Median : null,
                     Tier = item.Tier,
                     Enchantment = item.Enchantment,
                     Category = category,

@@ -28,7 +28,6 @@ public sealed record IslandResult(
     double ProfitPerCycle,
     double CyclesPerDay,
     double ProfitPerDay,
-    double ProfitPerPlot,
     double TotalIslandProfit,
     bool PricesKnown,
     bool FocusAvailable);
@@ -41,7 +40,7 @@ public static class IslandCalculator
         ArgumentNullException.ThrowIfNull(input);
         var activity = IslandCatalog.Find(input.ActivityId);
         if (activity is null)
-            return new IslandResult(input.ActivityId, "", false, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, true);
+            return new IslandResult(input.ActivityId, "", false, 0, 0, 0, 0, 0, 0, 0, 0, false, true);
 
         var seedKnown = input.Prices.TryGetValue(activity.Id, out var seedPrice);
         var outputKnown = input.Prices.TryGetValue(activity.OutputId, out var outputPrice);
@@ -68,7 +67,7 @@ public static class IslandCalculator
         return new IslandResult(
             activity.Id, activity.OutputId, activity.IsPasture,
             seedKnown ? seedPrice : 0, focusCost, yield, outputKnown ? outputPrice : 0,
-            profitCycle, activity.CyclesPerDay, perDay, perDay,
+            profitCycle, activity.CyclesPerDay, perDay,
             perDay * Math.Max(0, input.Plots), pricesKnown, focusAvailable);
     }
 }
