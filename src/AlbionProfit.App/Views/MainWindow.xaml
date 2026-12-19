@@ -31,7 +31,7 @@
                 <ColumnDefinition Width="210" />
                 <ColumnDefinition Width="230" />
             </Grid.ColumnDefinitions>
-            <Grid Style="{StaticResource MainHeader.Background}" />
+            <Grid Grid.ColumnSpan="3" Style="{StaticResource MainHeader.Background}" />
 
             <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="14,0,0,0">
                 <Label Content="ALBION PROFIT" Style="{StaticResource MainWindow.Title}" />

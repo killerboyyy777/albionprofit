@@ -68,33 +68,16 @@ public sealed class WindowChromeController : IDisposable
         _window.SourceInitialized += Window_SourceInitialized;
     }
 
-    private bool _skipToggleAfterRestore;
-
     public void DragMoveOnMouseDown(MouseButtonEventArgs? e)
     {
         if (e is null || e.ChangedButton != MouseButton.Left
             || e.ButtonState != MouseButtonState.Pressed || e.ClickCount != 1)
             return;
 
-        if (_window.WindowState == WindowState.Maximized)
-        {
-            // Restore proportionally under the cursor, then let DragMove continue.
-            var dpi = VisualTreeHelper.GetDpi(_window);
-            var cursor = System.Windows.Forms.Cursor.Position;
-            var work = SystemParameters.WorkArea;
-            var workWidth = Math.Max(1d, work.Width * dpi.DpiScaleX);
-            var workHeight = Math.Max(1d, work.Height * dpi.DpiScaleY);
-            var ratioX = Math.Clamp((cursor.X - work.Left * dpi.DpiScaleX) / workWidth, 0, 1);
-            var ratioY = Math.Clamp((cursor.Y - work.Top * dpi.DpiScaleY) / workHeight, 0, 1);
-
-            Restore();
-            var width = Math.Max(1d, _window.ActualWidth * dpi.DpiScaleX);
-            var height = Math.Max(1d, _window.ActualHeight * dpi.DpiScaleY);
-            _window.Left = (cursor.X - ratioX * width) / dpi.DpiScaleX;
-            _window.Top = (cursor.Y - ratioY * height) / dpi.DpiScaleY;
-            _skipToggleAfterRestore = true; // the second click of this double-click must not re-maximize
-        }
-
+        // Header background is reported as HTCAPTION, so Windows owns the move loop:
+        // a plain click leaves a maximized window maximized, a drag restores it after
+        // the drag threshold and continues, and Aero Snap works. This managed path is
+        // only reached for client-designated header areas.
         try
         {
             _window.DragMove();
@@ -116,12 +99,6 @@ public sealed class WindowChromeController : IDisposable
     public void ToggleMaximizeOnDoubleClick(MouseButtonEventArgs? e)
     {
         if (e is null || e.ChangedButton != MouseButton.Left) return;
-        if (_skipToggleAfterRestore)
-        {
-            _skipToggleAfterRestore = false;
-            e.Handled = true;
-            return;
-        }
         // WPF keeps incrementing ClickCount on rapid sequences (3, 4, ...); every
         // even click is another double-click.
         if (e.ClickCount % 2 != 0) return;
@@ -215,11 +192,10 @@ public sealed class WindowChromeController : IDisposable
                 handled = true;
                 return new IntPtr(HtClient);
             }
-            // HTCAPTION makes Windows consume the mouse as a non-client click, so
-            // WPF never raises MouseLeftButtonDown and our double-click handler never
-            // runs. Report client instead: HandleHeaderMouseDown owns drag and the
-            // maximize/restore double-click, including over interactive controls.
-            hit = HtClient;
+            // The header background is a native caption: with WS_MAXIMIZEBOX present
+            // Windows handles drag (including Aero Snap) and double-click maximize.
+            // Points over interactive controls were already returned as HTCLIENT above.
+            hit = HtCaption;
         }
 
         handled = true;

@@ -67,7 +67,7 @@ All AODP traffic goes through `AodpClient`. `SnapshotService` decides what to re
 
 ## UI shell
 
-Native WPF on `net8.0-windows` with `UseWPF`; the web project is gone. The shell mirrors Statistics Analysis: borderless chrome with a managed drag region (header clicks are reported as client so the double-click maximize/restore handler runs), min/max/close, native resize edges and Aero Snap via `WM_NCHITTEST`, a ~90px status header (server, character, capture state, location, each with a status dot), a collapsible left navigation (icon + label tabs folding to icons), content area and footer. Palette: `#1D2329` background, `#181E24` / `#14191F` surfaces, `#323B44` borders, `#F3F6F8` text, `#3AA6E8` accent, red/green/orange semantics. Every view, including the Journal, is WPF.
+Native WPF on `net8.0-windows` with `UseWPF`; the web project is gone. The shell mirrors Statistics Analysis: borderless chrome where the header background is a native caption (drag, double-click maximize and Windows snap when the OS enables it) while interactive controls stay client-clickable, min/max/close, native resize edges via `WM_NCHITTEST`, a ~90px status header (server, character, capture state, location, each with a status dot), a collapsible left navigation (icon + label tabs folding to icons), content area and footer. Palette: `#1D2329` background, `#181E24` / `#14191F` surfaces, `#323B44` borders, `#F3F6F8` text, `#3AA6E8` accent, red/green/orange semantics. Every view, including the Journal, is WPF.
 
 ## Character and session invariant
 
