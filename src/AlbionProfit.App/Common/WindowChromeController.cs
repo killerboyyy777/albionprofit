@@ -84,6 +84,14 @@ public sealed class WindowChromeController : IDisposable
         }
     }
 
+    /// <summary>Header drag/double-click handler; ignores clicks that originated on controls.</summary>
+    public void HandleHeaderMouseDown(MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject source && IsInteractive(source)) return;
+        DragMoveOnMouseDown(e);
+        ToggleMaximizeOnDoubleClick(e);
+    }
+
     public void ToggleMaximizeOnDoubleClick(MouseButtonEventArgs? e)
     {
         if (e is null || e.ChangedButton != MouseButton.Left || e.ClickCount != 2) return;

@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows.Input;
 using AlbionProfit.App.Common;
+using AlbionProfit.App.Data;
 using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.Profile;
@@ -58,11 +59,17 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
         get => Account.Server;
         set
         {
-            if (string.IsNullOrWhiteSpace(value) || string.Equals(Account.Server, value.Trim(), StringComparison.Ordinal))
+            if (!AodpOptions.IsValidServer(value))
+            {
+                StatusMessage = "Server must be a host label such as europe, americas or asia.";
+                OnPropertyChanged(nameof(Server)); // reset the binding to the stored value
                 return;
-            Account.Server = value.Trim();
+            }
+            var normalized = value!.Trim().ToLowerInvariant();
+            if (string.Equals(Account.Server, normalized, StringComparison.Ordinal)) return;
+            Account.Server = normalized;
             OnPropertyChanged(nameof(Server));
-            _ = AppServices.RebindServerAsync(Account.Server);
+            _ = AppServices.RebindServerAsync(normalized);
         }
     }
 

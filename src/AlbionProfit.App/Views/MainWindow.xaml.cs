@@ -199,6 +199,9 @@ public partial class MainWindow : Window
             View = new PlaceholderView { Title = title, Description = description }
         });
 
+    private void Header_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e) =>
+        _chrome.HandleHeaderMouseDown(e);
+
     private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
     private void MaximizeButton_Click(object sender, RoutedEventArgs e) => _chrome.ToggleMaximize();

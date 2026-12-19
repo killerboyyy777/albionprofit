@@ -112,7 +112,16 @@ public sealed class AodpClient
         var url = BuildUrl(endpoint, batch, queryString);
         var cached = await _cache.GetAsync(url, cancellationToken).ConfigureAwait(false);
         if (cached is not null && cached.ExpiresAtUtc > _time.UtcNow)
-            return Deserialize<T>(cached.Payload);
+        {
+            try { return Deserialize<T>(cached.Payload); }
+            catch (JsonException)
+            {
+                // A captive portal / truncated body must not poison the cache for the
+                // whole TTL: evict it so the next call refetches.
+                await _cache.InvalidateAsync(url, cancellationToken).ConfigureAwait(false);
+                cached = null;
+            }
+        }
 
         string json;
         try
@@ -127,8 +136,11 @@ public sealed class AodpClient
             return Deserialize<T>(cached.Payload);
         }
 
+        // Deserialize before caching: a 200 with malformed JSON is a refetchable error,
+        // not data to replay on every later call.
+        var parsed = Deserialize<T>(json);
         await _cache.PutAsync(url, json, _time.UtcNow, ttl, cancellationToken).ConfigureAwait(false);
-        return Deserialize<T>(json);
+        return parsed;
     }
 
     /// <summary>Splits ids so no generated URL exceeds <see cref="AodpOptions.MaxUrlLength"/>.</summary>
