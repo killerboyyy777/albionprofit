@@ -68,11 +68,32 @@ public sealed class WindowChromeController : IDisposable
         _window.SourceInitialized += Window_SourceInitialized;
     }
 
+    private bool _skipToggleAfterRestore;
+
     public void DragMoveOnMouseDown(MouseButtonEventArgs? e)
     {
         if (e is null || e.ChangedButton != MouseButton.Left
             || e.ButtonState != MouseButtonState.Pressed || e.ClickCount != 1)
             return;
+
+        if (_window.WindowState == WindowState.Maximized)
+        {
+            // Restore proportionally under the cursor, then let DragMove continue.
+            var dpi = VisualTreeHelper.GetDpi(_window);
+            var cursor = System.Windows.Forms.Cursor.Position;
+            var work = SystemParameters.WorkArea;
+            var workWidth = Math.Max(1d, work.Width * dpi.DpiScaleX);
+            var workHeight = Math.Max(1d, work.Height * dpi.DpiScaleY);
+            var ratioX = Math.Clamp((cursor.X - work.Left * dpi.DpiScaleX) / workWidth, 0, 1);
+            var ratioY = Math.Clamp((cursor.Y - work.Top * dpi.DpiScaleY) / workHeight, 0, 1);
+
+            Restore();
+            var width = Math.Max(1d, _window.ActualWidth * dpi.DpiScaleX);
+            var height = Math.Max(1d, _window.ActualHeight * dpi.DpiScaleY);
+            _window.Left = (cursor.X - ratioX * width) / dpi.DpiScaleX;
+            _window.Top = (cursor.Y - ratioY * height) / dpi.DpiScaleY;
+            _skipToggleAfterRestore = true; // the second click of this double-click must not re-maximize
+        }
 
         try
         {
@@ -94,7 +115,16 @@ public sealed class WindowChromeController : IDisposable
 
     public void ToggleMaximizeOnDoubleClick(MouseButtonEventArgs? e)
     {
-        if (e is null || e.ChangedButton != MouseButton.Left || e.ClickCount != 2) return;
+        if (e is null || e.ChangedButton != MouseButton.Left) return;
+        if (_skipToggleAfterRestore)
+        {
+            _skipToggleAfterRestore = false;
+            e.Handled = true;
+            return;
+        }
+        // WPF keeps incrementing ClickCount on rapid sequences (3, 4, ...); every
+        // even click is another double-click.
+        if (e.ClickCount % 2 != 0) return;
         ToggleMaximize();
         e.Handled = true;
     }

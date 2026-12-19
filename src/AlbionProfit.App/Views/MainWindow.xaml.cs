@@ -18,7 +18,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        _chrome = new WindowChromeController(this, MaximizedButton, ResizeMode.NoResize);
+        _chrome = new WindowChromeController(this, MaximizedButton, ResizeMode.CanResize);
         Closing += MainWindow_Closing;
 
         var viewModel = new MainWindowViewModel

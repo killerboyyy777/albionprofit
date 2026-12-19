@@ -6,7 +6,7 @@
 
     <Style x:Key="MainWindowStyle" TargetType="{x:Type Window}">
         <Setter Property="WindowStyle" Value="None" />
-        <Setter Property="ResizeMode" Value="NoResize" />
+        <Setter Property="ResizeMode" Value="CanResize" />
         <Setter Property="Height" Value="850" />
         <Setter Property="Width" Value="1360" />
         <Setter Property="MinHeight" Value="700" />
