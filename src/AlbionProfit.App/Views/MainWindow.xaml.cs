@@ -106,7 +106,7 @@ public partial class MainWindow : Window
         });
         viewModel.Modules.Add(new ModuleItem
         {
-            Title = "Cooking / Alchemy", Glyph = "⚗",
+            Title = "Cooking", Glyph = "⚗",
             Description = "Batch meals and potions with nutrition and focus.",
             View = new CookingView { DataContext = AppServices.CookingViewModel }
         });
@@ -118,7 +118,7 @@ public partial class MainWindow : Window
         });
         viewModel.Modules.Add(new ModuleItem
         {
-            Title = "Laborers / Journals", Glyph = "▤",
+            Title = "Laborers", Glyph = "▤",
             Description = "Journal fill costs, fame per resource and labourer types.",
             View = new LaborersView { DataContext = AppServices.LaborersViewModel }
         });
@@ -148,13 +148,13 @@ public partial class MainWindow : Window
         });
         viewModel.Modules.Add(new ModuleItem
         {
-            Title = "Trade Monitor", Glyph = "⇅",
+            Title = "Trades", Glyph = "⇅",
             Description = "Captured sales, purchases and mails with per-item and hourly ranking.",
             View = new TradeMonitorView { DataContext = AppServices.TradeMonitorViewModel }
         });
         viewModel.Modules.Add(new ModuleItem
         {
-            Title = "Storage History", Glyph = "▥",
+            Title = "Storage", Glyph = "▥",
             Description = "Container changes, running balances and materials on hand.",
             View = new StorageHistoryView { DataContext = AppServices.StorageHistoryViewModel }
         });
@@ -166,7 +166,7 @@ public partial class MainWindow : Window
         });
         viewModel.Modules.Add(new ModuleItem
         {
-            Title = "Loot Log", Glyph = "☠",
+            Title = "Loot", Glyph = "☠",
             Description = "Loot events with 120 s dedup, valuation, player totals and CSV export.",
             View = new LootLogView { DataContext = AppServices.LootLogViewModel }
         });
