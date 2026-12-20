@@ -95,6 +95,10 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         }
     }
 
+    /// <summary>A load started under one generation is stale after a character switch.</summary>
+    internal static bool IsCurrent(int capturedGeneration, int currentGeneration, bool weightsLoaded) =>
+        capturedGeneration == currentGeneration && weightsLoaded;
+
     private void SetPresetNameSilently(string name)
     {
         if (string.Equals(_presetName, name, StringComparison.Ordinal)) return;
@@ -107,9 +111,11 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
     public async Task RecalculateAsync()
     {
         // The Dashboard reaches ranking before the Optimizer tab is shown; make sure
-        // the saved per-character weights are loaded in that path too.
-        if (!_weightsLoaded) await ReloadWeightsAsync().ConfigureAwait(true);
+        // the saved per-character weights are loaded in that path too. Capture the
+        // generation BEFORE that await: a switch during the reload must abort this pass.
         var generation = _generation;
+        if (!_weightsLoaded) await ReloadWeightsAsync().ConfigureAwait(true);
+        if (!IsCurrent(generation, _generation, _weightsLoaded)) return;
         Status = "Collecting opportunities…";
         try
         {

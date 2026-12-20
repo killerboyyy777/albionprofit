@@ -174,12 +174,21 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
 
     private void Refresh() => _ = RefreshAsync();
 
+    /// <summary>Paged rows plus the full-range KPIs; extracted so the wiring is testable.</summary>
+    internal static async Task<(IReadOnlyList<JournalDetail> Rows, JournalSummary Summary)> LoadPageAsync(
+        JournalService service, JournalFilter filter, int limit, CancellationToken cancellationToken = default)
+    {
+        var rows = await service.QueryAsync(filter, cancellationToken, limit).ConfigureAwait(false);
+        var summary = await service.SummaryAsync(filter, cancellationToken).ConfigureAwait(false);
+        return (rows, summary);
+    }
+
     private async Task RefreshAsync()
     {
         var filter = Filter();
-        var rows = await AppServices.JournalService.QueryAsync(filter, limit: VisibleLimit).ConfigureAwait(true);
         // KPIs must cover every entry, not just the currently loaded page.
-        var summary = await AppServices.JournalService.SummaryAsync(filter).ConfigureAwait(true);
+        var (rows, summary) = await LoadPageAsync(AppServices.JournalService, filter, VisibleLimit)
+            .ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
             Rows.ResetWith(rows);

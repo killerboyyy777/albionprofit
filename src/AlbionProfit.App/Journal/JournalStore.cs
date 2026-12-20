@@ -60,8 +60,6 @@ public sealed class JournalStore : IAsyncDisposable
             );
             CREATE INDEX IF NOT EXISTS ix_journal_ts ON journal_entries(ts_ms);
             CREATE INDEX IF NOT EXISTS ix_journal_session_ts ON journal_entries(session_id, ts_ms);
-            CREATE INDEX IF NOT EXISTS ix_journal_character_ts ON journal_entries(character_name, ts_ms);
-            CREATE INDEX IF NOT EXISTS ix_journal_character_session ON journal_entries(character_name, session_id);
             CREATE INDEX IF NOT EXISTS ix_journal_month_basis ON journal_entries(year, month, basis);
             CREATE INDEX IF NOT EXISTS ix_journal_basis_ts ON journal_entries(basis, ts_ms);
 
@@ -322,6 +320,48 @@ public sealed class JournalStore : IAsyncDisposable
             }, cancellationToken);
 
     /// <summary>Deletes only closed sessions older than the cutoff; open sessions are never touched.</summary>
+    /// <summary>One SQL aggregate for the whole filtered set; never materializes the rows.</summary>
+    public async Task<JournalSummary> GetFullSummaryAsync(
+        JournalPeriod period, string? key, string? characterName, string? kind = null,
+        CancellationToken cancellationToken = default)
+    {
+        var resolved = await ResolveKeyAsync(period, key, cancellationToken).ConfigureAwait(false);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (where, parameters) = WhereClause(period, resolved, characterName, kind);
+            await using var command = _connection.CreateCommand();
+            command.CommandText = $"""
+                SELECT COUNT(*), COALESCE(SUM(realized_silver), 0), COALESCE(SUM(projected_silver), 0),
+                       COALESCE((SELECT item_id FROM journal_entries WHERE {where}
+                                 ORDER BY (realized_silver + projected_silver) DESC LIMIT 1), ''),
+                       COALESCE((SELECT MAX(realized_silver + projected_silver) FROM journal_entries WHERE {where}), 0);
+                """;
+            foreach (var (name, value) in parameters)
+                command.Parameters.AddWithValue(name, value);
+            // A CTE binds each filter parameter once while still providing the best item.
+            command.CommandText = $"""
+                WITH filtered AS (
+                    SELECT realized_silver, projected_silver, item_id FROM journal_entries WHERE {where}
+                )
+                SELECT COUNT(*), COALESCE(SUM(realized_silver), 0), COALESCE(SUM(projected_silver), 0),
+                       COALESCE((SELECT item_id FROM filtered
+                                 ORDER BY (realized_silver + projected_silver) DESC LIMIT 1), ''),
+                       COALESCE((SELECT MAX(realized_silver + projected_silver) FROM filtered), 0)
+                FROM filtered;
+                """;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                return new JournalSummary(0, 0, 0, "", 0);
+            return new JournalSummary(reader.GetDouble(1), reader.GetDouble(2), reader.GetInt32(0),
+                reader.GetString(3), reader.GetDouble(4));
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public Task PruneClosedSessionsAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default) =>
         ExecuteAsync("""
             DELETE FROM journal_sessions WHERE closed_utc IS NOT NULL AND closed_utc < $cutoff;
@@ -359,6 +399,15 @@ public sealed class JournalStore : IAsyncDisposable
                 deleteEntries.Parameters.AddWithValue("$session", session);
                 deleteEntries.Parameters.AddWithValue("$character", character);
                 await deleteEntries.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+                // Rows that predate character_name (or were never backfilled) have
+                // an empty character; they belong to this session and must not become orphans.
+                await using var deleteOrphans = _connection.CreateCommand();
+                deleteOrphans.Transaction = transaction;
+                deleteOrphans.CommandText =
+                    "DELETE FROM journal_entries WHERE session_id = $session AND character_name = ''";
+                deleteOrphans.Parameters.AddWithValue("$session", session);
+                await deleteOrphans.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
                 await using var deleteBucket = _connection.CreateCommand();
                 deleteBucket.Transaction = transaction;
@@ -836,7 +885,7 @@ public sealed class JournalStore : IAsyncDisposable
     }
 
     private static (string Where, List<(string Name, object Value)>) WhereClause(
-        JournalPeriod period, string key, string? characterName)
+        JournalPeriod period, string key, string? characterName, string? kind = null)
     {
         var parameters = new List<(string, object)>();
         var where = period switch
@@ -868,6 +917,11 @@ public sealed class JournalStore : IAsyncDisposable
             where += " AND character_name = $character";
             parameters.Add(("$character", (object)characterName));
         }
+        if (kind is not null)
+        {
+            where += " AND kind = $kind";
+            parameters.Add(("$kind", (object)kind));
+        }
 
         return (where, parameters);
     }
@@ -893,6 +947,7 @@ public sealed class JournalStore : IAsyncDisposable
     private bool MigrateSchema()
     {
         var changed = false;
+        var addedCharacter = false;
         foreach (var (name, definition) in new[]
                  {
                      ("character_name", "TEXT NOT NULL DEFAULT ''"),
@@ -907,6 +962,21 @@ public sealed class JournalStore : IAsyncDisposable
             add.CommandText = $"ALTER TABLE journal_entries ADD COLUMN {name} {definition}";
             add.ExecuteNonQuery();
             changed = true;
+            if (name == "character_name") addedCharacter = true;
+        }
+
+        if (addedCharacter)
+        {
+            // Legacy entries had no character: backfill from the owning session so
+            // retention can delete them with the character-scoped prune.
+            using var backfill = _connection.CreateCommand();
+            backfill.CommandText = """
+                UPDATE journal_entries SET character_name =
+                    COALESCE((SELECT s.character_name FROM journal_sessions s
+                              WHERE s.session_id = journal_entries.session_id LIMIT 1), '')
+                WHERE character_name = '';
+                """;
+            backfill.ExecuteNonQuery();
         }
 
         // Buckets are rebuilt from entries at startup, so the old table can simply be replaced.
@@ -953,7 +1023,11 @@ public sealed class JournalStore : IAsyncDisposable
             """;
         totals.ExecuteNonQuery();
         using var groupIndex = _connection.CreateCommand();
-        groupIndex.CommandText = "CREATE INDEX IF NOT EXISTS ix_journal_group ON journal_entries(group_id)";
+        groupIndex.CommandText = """
+            CREATE INDEX IF NOT EXISTS ix_journal_group ON journal_entries(group_id);
+            CREATE INDEX IF NOT EXISTS ix_journal_character_ts ON journal_entries(character_name, ts_ms);
+            CREATE INDEX IF NOT EXISTS ix_journal_character_session ON journal_entries(character_name, session_id);
+            """;
         groupIndex.ExecuteNonQuery();
         return changed;
     }

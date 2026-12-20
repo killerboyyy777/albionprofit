@@ -63,14 +63,16 @@ public sealed class JournalService
     public async Task<JournalSummary> SummaryAsync(
         JournalFilter filter, CancellationToken cancellationToken = default)
     {
-        var entries = await QueryAsync(filter, cancellationToken, limit: 0).ConfigureAwait(false);
-        var best = entries.OrderByDescending(entry => entry.RealizedSilver + entry.ProjectedSilver).FirstOrDefault();
-        return new JournalSummary(
-            entries.Sum(entry => entry.RealizedSilver),
-            entries.Sum(entry => entry.ProjectedSilver),
-            entries.Count,
-            best?.ItemId ?? "",
-            best?.RealizedSilver + best?.ProjectedSilver ?? 0);
+        // One SQL aggregate; the paged grid never materializes the whole set here.
+        if (filter.Period == JournalPeriod.Month
+            && (filter.Key is null || !DateTimeOffset.TryParseExact(filter.Key + "-01", "yyyy-MM-dd",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out _)))
+            return new JournalSummary(0, 0, 0, "", 0);
+        if (filter.Period == JournalPeriod.Year && !int.TryParse(filter.Key, out _))
+            return new JournalSummary(0, 0, 0, "", 0);
+
+        return await _store.GetFullSummaryAsync(filter.Period, filter.Key, filter.Character, filter.Kind,
+            cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<int> ExportCsvAsync(string path, JournalFilter filter, CancellationToken cancellationToken = default)
