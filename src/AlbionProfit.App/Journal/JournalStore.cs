@@ -390,7 +390,12 @@ public sealed class JournalStore : IAsyncDisposable
                 select.Parameters.AddWithValue("$cutoff", Format(cutoff));
                 await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                 while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    // A legacy row can have a NULL owner: never delete an unknown owner's
+                    // session or entries. Skip it and leave retention for the rest.
+                    if (reader.IsDBNull(0) || reader.IsDBNull(1)) continue;
                     sessions.Add((reader.GetString(0), reader.GetString(1)));
+                }
             }
 
             // Ambiguity must be judged before any session row is removed, otherwise a
@@ -402,7 +407,10 @@ public sealed class JournalStore : IAsyncDisposable
                     "SELECT session_id FROM journal_sessions GROUP BY session_id HAVING COUNT(DISTINCT character_name) > 1";
                 await using var reader = await ambiguous.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                 while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    if (reader.IsDBNull(0)) continue;
                     ambiguousSessions.Add(reader.GetString(0));
+                }
             }
 
             using var transaction = _connection.BeginTransaction();
