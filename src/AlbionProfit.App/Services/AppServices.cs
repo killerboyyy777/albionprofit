@@ -516,7 +516,9 @@ public static class AppServices
         var countdown = _countdownWindow;
         if (countdown is null) return;
         _countdownWindow = null;
-        if (countdown.IsLoaded) countdown.Cancel();
+        // Cancel must stop the timer even before the window has finished loading;
+        // otherwise its callback can still fire and shut the app down.
+        countdown.Cancel();
     }
 
     /// <summary>Adds an inspected row to the watchlist and folds it into the hot set.</summary>

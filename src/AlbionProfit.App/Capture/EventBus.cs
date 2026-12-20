@@ -135,8 +135,13 @@ public sealed class EventBus : IEventBus, IDisposable, IAsyncDisposable
         // callers published and what they lost.
         if (accepted > 0) Interlocked.Increment(ref _published);
         if (refused > 0) Interlocked.Increment(ref _dropped);
-        _ = settled.Task.ContinueWith(_ => completion.TrySetResult(),
-            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        // Only the publisher releases the caller, and only after the counters are
+        // visible. Never chain an inline continuation that could run on a pump thread.
+        if (Volatile.Read(ref remaining) == 0)
+            completion.TrySetResult();
+        else
+            _ = settled.Task.ContinueWith(_ => completion.TrySetResult(),
+                CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         return completion.Task;
     }
 

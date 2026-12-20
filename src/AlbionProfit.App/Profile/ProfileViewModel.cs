@@ -158,6 +158,13 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
         // Persisting the active character is not enough: the live session and every
         // later journal stamp must follow the switch too.
         await AppServices.Sessions.ManualSwitchAsync(name).ConfigureAwait(true);
+        // Capture can refuse a manual switch. In that case neither the persisted
+        // profile nor the visible selection may move to the refused character.
+        if (!string.Equals(AppServices.Sessions.CurrentCharacter, name, StringComparison.Ordinal))
+        {
+            StatusMessage = $"Could not switch to {name} while capture is active.";
+            return;
+        }
         await _store.SetActiveAsync(name).ConfigureAwait(true);
         var character = Characters.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal));
         if (character is not null && !ReferenceEquals(_activeCharacter, character)) SetActiveCharacter(character, false);

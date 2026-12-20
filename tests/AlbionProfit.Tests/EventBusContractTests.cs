@@ -35,4 +35,33 @@ public sealed class EventBusContractTests
         Assert.Equal(0, bus.PublishedCount);
         Assert.Equal(1, bus.DroppedCount);
     }
+
+    [Fact]
+    public async Task AwaitedPublishNeverExposesStaleCounters()
+    {
+        await using var bus = new EventBus(64);
+        bus.Subscribe<int>(_ => { });
+        for (var index = 0; index < 2000; index++)
+        {
+            var before = bus.PublishedCount;
+            await bus.PublishAsync(index);
+            Assert.Equal(before + 1, bus.PublishedCount);
+            Assert.Equal(0, bus.DroppedCount);
+        }
+    }
+
+    [Fact]
+    public async Task FullyRefusedPublishesAlwaysExposeTheDroppedCount()
+    {
+        var bus = new EventBus(8);
+        bus.Subscribe<int>(_ => { });
+        await bus.DisposeAsync();
+        for (var index = 0; index < 2000; index++)
+        {
+            var before = bus.DroppedCount;
+            await bus.PublishAsync(index);
+            Assert.Equal(before + 1, bus.DroppedCount);
+            Assert.Equal(0, bus.PublishedCount);
+        }
+    }
 }

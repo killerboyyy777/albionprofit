@@ -57,9 +57,11 @@ public sealed class PriceCleaner
             return new CleanPrice(normal, normal, spike, asOf, false, false, "normal");
 
         var cap = normal > 0 ? (long)Math.Floor(normal * HardCapMultiple) : long.MaxValue;
-        // Without a normal there is no relative cap, so an extreme absolute ask
-        // is still flagged as capped instead of silently trusted.
-        var capped = ask > cap || (normal <= 0 && ask >= AbsurdAsk);
+        // Without a normal there is no relative cap; an absurd absolute ask is
+        // unusable data, not a price to feed into a calculator.
+        if (normal <= 0 && ask >= AbsurdAsk)
+            return new CleanPrice(0, normal, Spike(ask, normal), asOf, true, true, "missing");
+        var capped = ask > cap;
         var value = Math.Min(ask, cap);
         var suspicious = normal > 0 && value < normal * FloorMultiple;
         return new CleanPrice(value, normal, spike, asOf, suspicious, capped, kind.ToString());

@@ -30,8 +30,42 @@
                     <DataGridTextColumn Header="Target" Binding="{Binding TargetKey}" Width="180" />
                     <DataGridTextColumn Header="Resource" Binding="{Binding ResourceId}" Width="150" />
                     <DataGridTextColumn Header="Count" Binding="{Binding ResourceCount}" Width="80" />
-                    <DataGridTextColumn Header="Base" Binding="{Binding BasePrice, StringFormat=N0}" Width="100" />
-                    <DataGridTextColumn Header="Enchanted" Binding="{Binding EnchantedPrice, StringFormat=N0}" Width="100" />
+                    <DataGridTemplateColumn Header="Base" Width="100">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock HorizontalAlignment="Right">
+                                    <TextBlock.Style>
+                                        <Style TargetType="{x:Type TextBlock}">
+                                            <Setter Property="Text" Value="{Binding BasePrice, StringFormat=N0}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DataContext.HasMissingPrices, ElementName=Root}" Value="True">
+                                                    <Setter Property="Text" Value="—" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Enchanted" Width="100">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock HorizontalAlignment="Right">
+                                    <TextBlock.Style>
+                                        <Style TargetType="{x:Type TextBlock}">
+                                            <Setter Property="Text" Value="{Binding EnchantedPrice, StringFormat=N0}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DataContext.HasMissingPrices, ElementName=Root}" Value="True">
+                                                    <Setter Property="Text" Value="—" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
                     <DataGridTemplateColumn Header="Profit" Width="100">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
@@ -68,10 +102,28 @@
                 </TextBlock.Style>
             </TextBlock>
             <StackPanel Grid.Row="1" Margin="0,12,0,0">
-                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
-                           Text="{Binding Result.TotalCost, StringFormat='Full chain cost: {0:N0}'}" />
-                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
-                           Text="{Binding Result.FinalPrice, StringFormat='Final sale: {0:N0}'}" />
+                <TextBlock Text="{Binding Result.TotalCost, StringFormat='Full chain cost: {0:N0}'}">
+                    <TextBlock.Style>
+                        <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource ModuleDescriptionStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasMissingPrices}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <TextBlock Text="{Binding Result.FinalPrice, StringFormat='Final sale: {0:N0}'}">
+                    <TextBlock.Style>
+                        <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource ModuleDescriptionStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasMissingPrices}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
                 <TextBlock Text="{Binding Result.TotalProfit, StringFormat='Chain profit: {0:N0}'}">
                     <TextBlock.Style>
                         <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource ModuleDescriptionStyle}">
