@@ -128,6 +128,16 @@ public static class AppServices
 
     public static LifecycleSettingsStore LifecycleStore { get; private set; } = null!;
 
+    public static CaptureSettingsStore CaptureSettingsStore { get; private set; } = null!;
+
+    /// <summary>Capture-at-launch preference; defaults to ON.</summary>
+    public static CaptureSettings CaptureSettings { get; private set; } = new();
+
+    private static CaptureAutoStart? _captureAutoStart;
+
+    /// <summary>Status of the last capture auto-start attempt, for the Settings view.</summary>
+    public static string LastCaptureMessage => _captureAutoStart?.Status ?? "Capture not initialized.";
+
     public static LifecycleSettings Lifecycle { get; private set; } = new();
 
     public static ILoginStartup LoginStartup { get; private set; } = null!;
@@ -293,6 +303,7 @@ public static class AppServices
         CaptureReceiver = new CaptureReceiver(CaptureBus,
             () => ActiveCharacter?.Name ?? "", () => Account.Server);
         Capture = new CaptureHost(CaptureBus, CaptureReceiver);
+        _captureAutoStart = new CaptureAutoStart(Capture);
         Capture.StatusChanged += (_, status) =>
         {
             if (!status.IsRunning) Sessions.StopCapture();
@@ -349,6 +360,8 @@ public static class AppServices
 
         LifecycleStore = new LifecycleSettingsStore(Path.Combine(StoreDirectory, "lifecycle.db"));
         Lifecycle = await LifecycleStore.LoadAsync(cancellationToken).ConfigureAwait(true);
+        CaptureSettingsStore = new CaptureSettingsStore(Path.Combine(StoreDirectory, "capture.db"));
+        CaptureSettings = await CaptureSettingsStore.LoadAsync(cancellationToken).ConfigureAwait(true);
         LoginStartup = new RegistryLoginStartup();
         GameWatcher = new GameLifecycleWatcher(
             GameLifecycleWatcher.DetectGameProcess, () => Lifecycle, OnGameStarted, OnGameStoppedAsync);
@@ -363,6 +376,18 @@ public static class AppServices
         Lifecycle = settings;
         ApplyLoginStartup();
     }
+
+    /// <summary>Persists the capture-at-launch preference (separate from lifecycle automation).</summary>
+    public static async Task SaveCaptureSettingsAsync(CaptureSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        await CaptureSettingsStore.SaveAsync(settings, cancellationToken).ConfigureAwait(true);
+        CaptureSettings = settings;
+    }
+
+    public static void ManualStartCapture() => _captureAutoStart?.ManualStart();
+
+    public static void ManualStopCapture() => _captureAutoStart?.ManualStop();
 
     private static void ApplyLoginStartup()
     {
@@ -389,6 +414,9 @@ public static class AppServices
 
     public static void StartBackgroundServices()
     {
+        // Capture starts by default. A missing backend is reported, not thrown, and
+        // the rest of the toolkit continues from REST/market data.
+        _captureAutoStart?.TryStart(CaptureSettings.StartCapture);
         GameWatcher.StartMonitoring();
         Scanner.StartMonitoring();
         _snapshotCts ??= new CancellationTokenSource();
@@ -418,7 +446,7 @@ public static class AppServices
             foreach (var file in new[]
                      {
                          "market.db", "journal.db", "profile.db", "watchlist.db", "optimizer.db",
-                         "lifecycle.db", "alerts.db", "events.db", "history.db"
+                         "lifecycle.db", "capture.db", "alerts.db", "events.db", "history.db"
                      })
             {
                 var path = file.EndsWith("market.db", StringComparison.Ordinal)
@@ -433,8 +461,8 @@ public static class AppServices
     {
         if (!Capture.IsRunning)
         {
-            var result = Capture.Start();
-            LastLifecycleMessage = result.Message;
+            _captureAutoStart?.TryStart(CaptureSettings.StartCapture);
+            LastLifecycleMessage = LastCaptureMessage;
         }
         Application.Current?.Dispatcher.Invoke(() =>
         {

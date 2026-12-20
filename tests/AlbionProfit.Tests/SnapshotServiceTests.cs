@@ -67,7 +67,7 @@ public sealed class SnapshotServiceTests
     public async Task LiveFreshOrderSuppressesRestFetchThenExpires()
     {
         var time = new FakeTimeSource();
-        await using var store = new MarketStore(":memory:");
+        await using var store = new MarketStore(":memory:", time);
         var handler = new StubHttpHandler(Price("T4_CLOTH", 1000));
         var service = Build(handler, time, store,
             new SnapshotOptions { Locations = ["Bridgewatch"], Qualities = [1] });

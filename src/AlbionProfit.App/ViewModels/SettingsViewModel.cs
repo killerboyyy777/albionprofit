@@ -20,6 +20,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         StopCommand = new RelayCommand(Stop);
         SaveAlertsCommand = new RelayCommand(SaveAlertsAsync);
         AppServices.AlertSettingsChanged += (_, _) => OnPropertyChanged(nameof(Alerts));
+        Status = AppServices.LastCaptureMessage;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -114,17 +115,42 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>Capture-at-launch; ON by default and persisted per install.</summary>
+    public bool StartCapture
+    {
+        get => AppServices.CaptureSettings.StartCapture;
+        set
+        {
+            if (AppServices.CaptureSettings.StartCapture == value) return;
+            AppServices.CaptureSettings.StartCapture = value;
+            OnPropertyChanged();
+            _ = SaveCaptureSafeAsync();
+        }
+    }
+
+    private async Task SaveCaptureSafeAsync()
+    {
+        try
+        {
+            await AppServices.SaveCaptureSettingsAsync(AppServices.CaptureSettings).ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            Status = $"Could not save capture setting: {exception.Message}";
+        }
+    }
+
     private void Start()
     {
         AppServices.Capture.SelectedProvider = Provider;
-        var result = AppServices.Capture.Start();
-        Status = result.Success ? result.Message : $"Capture failed: {result.Message}";
+        AppServices.ManualStartCapture();
+        Status = AppServices.LastCaptureMessage;
     }
 
     private void Stop()
     {
-        AppServices.Capture.Stop();
-        Status = "Capture stopped.";
+        AppServices.ManualStopCapture();
+        Status = AppServices.LastCaptureMessage;
     }
 
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>

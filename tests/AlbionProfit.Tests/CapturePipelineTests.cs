@@ -59,7 +59,7 @@ public sealed class CapturePipelineTests
         var bus = new EventBus();
         var handler = new MarketOrderHandler(snapshots);
         bus.Subscribe<MarketOrderEvent>(domainEvent => _ = handler.HandleAsync(domainEvent));
-        var observed = new DateTimeOffset(2026, 12, 18, 11, 0, 0, TimeSpan.Zero);
+        var observed = DateTimeOffset.UtcNow;
         await bus.PublishAsync(new MarketOrderEvent("T4_CLOTH", "Bridgewatch", 1, 500, 3, 700, 4,
             observed, "Alice"));
 

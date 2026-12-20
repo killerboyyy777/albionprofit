@@ -6,7 +6,7 @@ namespace AlbionProfit.Tests;
 
 public sealed class DeferredClosureTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
 
     [Fact]
     public async Task StoreReadsReturnCleanedAsksUsingStoredNormals()

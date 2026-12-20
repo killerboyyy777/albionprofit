@@ -6,6 +6,10 @@
         <TextBlock Margin="0,10,0,0" Style="{StaticResource ModuleDescriptionStyle}"
                    Text="Capture source: Npcap adapters or raw sockets, like Statistics Analysis. Backends are injected; Npcap still needs the ported packet library and administrator rights." />
 
+        <CheckBox Margin="0,12,0,0" Content="Start capture at launch (on by default)" IsChecked="{Binding StartCapture}"
+                  Foreground="{StaticResource SolidColorBrush.Text.1}" />
+        <TextBlock Margin="0,6,0,0" Style="{StaticResource ModuleDescriptionStyle}"
+                   Text="If no capture backend is available the toolkit keeps working from REST market data; the status below shows why." />
         <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
             <Label Content="Packet source" Style="{StaticResource FormLabelStyle}" />
             <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"

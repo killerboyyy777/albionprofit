@@ -25,7 +25,9 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
     private readonly SqliteConnection _connection;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ITimeSource _time;
-    private DateTimeOffset _lastPruneUtc = DateTimeOffset.MinValue;
+    // Start at "just pruned" so the first write of a session never discards rows
+    // that were valid when written (e.g. restored from a backup or a test fixture).
+    private DateTimeOffset _lastPruneUtc = DateTimeOffset.UtcNow;
     private readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, MarketNormal>> _normalCache =
         new(StringComparer.Ordinal);
 

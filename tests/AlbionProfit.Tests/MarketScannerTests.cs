@@ -8,7 +8,7 @@ namespace AlbionProfit.Tests;
 public sealed class MarketScannerTests
 {
     private const string ItemId = "T4_CLOTH";
-    private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
 
     private static async Task<ItemCatalog> CatalogAsync(string directory)
     {

@@ -24,7 +24,7 @@ public sealed class AuditRegressionTests
     public async Task RestWriteNeverDowngradesAFreshLiveQuote()
     {
         await using var store = new MarketStore(":memory:");
-        var now = new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+        var now = DateTimeOffset.UtcNow;
         await store.UpsertQuotesAsync([new MarketQuote("europe", "T4_CLOTH", "Bridgewatch", 1,
             500, now, 700, now, now, QuoteSource.Live,
             (now + TimeSpan.FromHours(1)).ToUnixTimeMilliseconds(), "Alice")]);
@@ -44,7 +44,7 @@ public sealed class AuditRegressionTests
     public async Task UpsertUpdatesCharacterAndPrunesExpiredRows()
     {
         await using var store = new MarketStore(":memory:");
-        var now = new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+        var now = DateTimeOffset.UtcNow;
         await store.UpsertQuotesAsync([new MarketQuote("europe", "T4_CLOTH", "Bridgewatch", 1,
             100, now, 0, now, now, QuoteSource.Rest,
             (now - TimeSpan.FromHours(2)).ToUnixTimeMilliseconds(), "Old")]);
@@ -60,7 +60,7 @@ public sealed class AuditRegressionTests
     public async Task NormalsAreScopedByServer()
     {
         await using var store = new MarketStore(":memory:");
-        var now = new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+        var now = DateTimeOffset.UtcNow;
         await store.SetNormalsAsync("europe", [new MarketNormal("europe", "T4_CLOTH", 1, 1000, 500, now)]);
         Assert.Single(await store.GetNormalsAsync("europe"));
         Assert.Empty(await store.GetNormalsAsync("asia"));
@@ -129,8 +129,8 @@ public sealed class AuditRegressionTests
     [Fact]
     public async Task QuotesUseTheInjectedClockForStaleness()
     {
-        var now = new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
         var time = new FakeTimeSource();
+        var now = time.UtcNow;
         await using var store = new MarketStore(":memory:", time);
         await store.UpsertQuotesAsync([new MarketQuote("europe", "T4_CLOTH", "Bridgewatch", 1,
             1000, now.AddHours(-25), 1000, now.AddHours(-25), now, QuoteSource.Rest,
