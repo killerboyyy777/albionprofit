@@ -79,7 +79,12 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
         Periods = Enum.GetValues<JournalPeriod>();
         RefreshCommand = new RelayCommand(() => { _visiblePages = 1; Refresh(); });
         LoadMoreCommand = new RelayCommand(() => { _visiblePages++; Refresh(); }, _ => HasMore);
-        AddCommand = new RelayCommand(AddAsync);
+        AddCommand = new RelayCommand(AddAsync, ex =>
+        {
+            IsBusy = false;
+            ActiveOperation = null;
+            SetStatusError($"Add failed: {ex.Message}");
+        });
         EditCommand = new RelayCommand(EditAsync, _ => SelectedRow is not null);
         DeleteCommand = new RelayCommand(DeleteAsync, _ => SelectedRow is not null);
         ExportCommand = new RelayCommand(ExportAsync, ex => SetStatusError($"Export failed: {ex.Message}"));
@@ -138,6 +143,32 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     {
         get => _isBusy;
         private set => SetProperty(ref _isBusy, value);
+    }
+
+    /// <summary>The in-flight import/export/long-running task, or null when idle.</summary>
+    public Task? ActiveOperation { get; private set; }
+
+    /// <summary>
+    /// Cancels the in-flight operation and awaits it (at most five seconds) so shutdown
+    /// can checkpoint the store after all writes have stopped. Cancellation is expected
+    /// here and never reported as an exit failure.
+    /// </summary>
+    public async Task CancelActiveOperationAsync()
+    {
+        var cts = _operationCts;
+        var operation = ActiveOperation;
+        if (cts is null && operation is null) return;
+        try { cts?.Cancel(); }
+        catch (ObjectDisposedException) { } // the operation finished between the read and Cancel
+        if (operation is null) return;
+        try
+        {
+            var finished = await Task.WhenAny(operation, Task.Delay(TimeSpan.FromSeconds(5)))
+                .ConfigureAwait(false);
+            if (finished == operation)
+                await operation.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
     }
 
     public JournalDraft Draft { get; } = new();
@@ -267,14 +298,26 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     /// the Cancel command can fire. Only one operation may be in flight, matching the
     /// serial behaviour the old blocking calls had.
     /// </summary>
-    private async Task RunAsync(string progress, Func<CancellationToken, Task> work)
+    private Task RunAsync(string progress, Func<CancellationToken, Task> work)
     {
-        if (Interlocked.Exchange(ref _operationRunning, 1) != 0) return;
+        if (Interlocked.Exchange(ref _operationRunning, 1) != 0) return Task.CompletedTask;
         var cts = new CancellationTokenSource();
         _operationCts = cts;
+        // Publish the task before work can start: even a synchronously completing
+        // operation must have a non-null ActiveOperation for its whole lifetime.
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ActiveOperation = completion.Task;
         IsBusy = true;
         Status = progress;
         CommandManager.InvalidateRequerySuggested();
+        _ = RunCoreAsync(cts, work, completion);
+        return completion.Task;
+    }
+
+    private async Task RunCoreAsync(CancellationTokenSource cts, Func<CancellationToken, Task> work,
+        TaskCompletionSource completion)
+    {
+        Exception? failure = null;
         try
         {
             await work(cts.Token).ConfigureAwait(true);
@@ -284,13 +327,21 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
         {
             Status = "Operation cancelled.";
         }
+        catch (Exception exception)
+        {
+            failure = exception;
+        }
         finally
         {
             _operationCts = null;
+            ActiveOperation = null;
             IsBusy = false;
             cts.Dispose();
             Volatile.Write(ref _operationRunning, 0);
             CommandManager.InvalidateRequerySuggested();
+            // Complete only after the idle state is visible to the shutdown waiter.
+            if (failure is null) completion.TrySetResult();
+            else completion.TrySetException(failure);
         }
     }
 
@@ -305,6 +356,13 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     private Task AddAsync()
     {
         if (string.IsNullOrWhiteSpace(Draft.ItemId)) return Task.CompletedTask;
+        // The store rejects an empty session id; fail with a visible status instead of
+        // leaving RelayCommand to log it while the UI stays stuck on "Adding entry…".
+        if (string.IsNullOrWhiteSpace(AppServices.Sessions?.CurrentSessionId))
+        {
+            SetStatusError("Add failed: no active session. Select a character first.");
+            return Task.CompletedTask;
+        }
         return RunAsync("Adding entry…", async token =>
         {
             await AppServices.JournalService.AddAsync(new JournalEntryInput(

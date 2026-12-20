@@ -29,7 +29,7 @@ if (Test-NpcapInstalled) {
 
 if ($NonInteractive -or $OpenPageOnly) {
     Write-Host "Npcap is not installed. Open $officialPage to install it (admin once)."
-    Start-Process $officialPage
+    if ($OpenPageOnly) { Start-Process $officialPage }
     exit 0
 }
 

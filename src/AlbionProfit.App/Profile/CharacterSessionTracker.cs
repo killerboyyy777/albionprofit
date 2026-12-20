@@ -179,6 +179,14 @@ public sealed class CharacterSessionTracker : IDisposable
                     await _journal.CloseSessionAsync(previousCharacter, previousSession, now).ConfigureAwait(false);
                 await _journal.StartSessionAsync(name, newSession, now).ConfigureAwait(false);
                 await _profiles.SetActiveAsync(name).ConfigureAwait(false);
+                // A close may have timed out waiting for this gate while shutdown began.
+                // Do not leave the session this switch just opened running.
+                if (AppServices.ShutdownRequested)
+                {
+                    await _journal.CloseSessionAsync(name, newSession, now).ConfigureAwait(false);
+                    _sessionId = "";
+                    return;
+                }
             }
             catch
             {

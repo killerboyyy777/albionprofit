@@ -169,6 +169,13 @@ public sealed class JournalService
         var seenBodies = new HashSet<string>(StringComparer.Ordinal);
         var checkedGroups = new Dictionary<string, bool>(StringComparer.Ordinal);
         var pendingGroups = new HashSet<string>(StringComparer.Ordinal);
+        // A session-less row is rejected by AddDetailedAsync only after it has opened
+        // its own transaction. Validate the whole staged file before writing anything
+        // so such a row cannot leave earlier committed legs of a group behind.
+        foreach (var row in rows)
+            if (string.IsNullOrWhiteSpace(row.Entry.SessionId))
+                throw new ArgumentException("Every journal import row requires a session id.", nameof(path));
+
         var imported = 0;
         try
         {
@@ -194,10 +201,11 @@ public sealed class JournalService
             }
             return imported;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (Exception)
         {
             // HasGroupAsync skips a group as soon as any leg exists. Rolling every group
-            // touched by this import back lets a retry start each one from scratch.
+            // touched by this import back lets a retry start each one from scratch —
+            // for cancellation and for any other failure while writing the file.
             foreach (var group in pendingGroups)
                 await DeleteAsync(group, CancellationToken.None).ConfigureAwait(false);
             throw;

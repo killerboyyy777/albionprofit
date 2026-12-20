@@ -14,13 +14,32 @@
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
 
-    <!-- Optional choices (set by Install-AlbionProfit.ps1 or msiexec properties). -->
-    <Property Id="INSTALLDESKTOP_SHORTCUT" Value="0" Secure="yes" />
-    <Property Id="RUNATLOGIN" Value="0" Secure="yes" />
+    <!-- Optional choices (set by Install-AlbionProfit.ps1 or msiexec properties).
+         Each component persists its choice under HKCU; AppSearch reloads it before
+         MajorUpgrade removes the old product, so an upgrade reapplies the choice. -->
+    <Property Id="INSTALLDESKTOP_SHORTCUT" Value="0" Secure="yes">
+      <RegistrySearch Id="SavedDesktopShortcut" Root="HKCU"
+                      Key="Software\AlbionProfit\Setup" Name="DesktopShortcut" Type="raw" />
+    </Property>
+    <Property Id="RUNATLOGIN" Value="0" Secure="yes">
+      <RegistrySearch Id="SavedRunAtLogin" Root="HKCU"
+                      Key="Software\AlbionProfit\Setup" Name="RunAtLogin" Type="raw" />
+    </Property>
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
-        <Directory Id="INSTALLFOLDER" Name="AlbionProfit" />
+        <Directory Id="INSTALLFOLDER" Name="AlbionProfit">
+          <Directory Id="DataFolder" Name="data">
+            <Directory Id="SeedsFolder" Name="seeds">
+              <!-- Per-user components need an HKCU key path (ICE38). -->
+              <Component Id="BootstrapSeeds" Guid="A8B73302-20BD-458B-B459-49CE9B27FA9D">
+                <RegistryValue Root="HKCU" Key="Software\AlbionProfit\Setup\Files" Name="BootstrapSeeds"
+                               Type="integer" Value="1" KeyPath="yes" />
+                <File Id="BootstrapItemsFile" Source="..\data\seeds\bootstrap-items.json" KeyPath="no" />
+              </Component>
+            </Directory>
+          </Directory>
+        </Directory>
       </Directory>
     </StandardDirectory>
 
@@ -41,6 +60,7 @@
       <Component Id="DesktopShortcut" Guid="*" Condition="INSTALLDESKTOP_SHORTCUT=1">
         <Shortcut Id="DesktopApp" Name="AlbionProfit" Description="AlbionProfit market toolkit"
                   Target="[INSTALLFOLDER]AlbionProfit.App.exe" WorkingDirectory="INSTALLFOLDER" />
+        <!-- Saved choice, read back by the INSTALLDESKTOP_SHORTCUT RegistrySearch on upgrade. -->
         <RegistryValue Root="HKCU" Key="Software\AlbionProfit\Setup" Name="DesktopShortcut"
                        Type="integer" Value="1" KeyPath="yes" />
       </Component>
@@ -69,6 +89,9 @@
       <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run"
                      Name="AlbionProfit" Type="string"
                      Value="&quot;[INSTALLFOLDER]AlbionProfit.App.exe&quot; --minimized" KeyPath="yes" />
+      <!-- Saved choice, read back by the RUNATLOGIN RegistrySearch on upgrade. -->
+      <RegistryValue Root="HKCU" Key="Software\AlbionProfit\Setup" Name="RunAtLogin"
+                     Type="integer" Value="1" />
     </Component>
 
     <!-- Only program files: store\*.db and cache are created at runtime and survive upgrades/uninstall. -->
@@ -97,6 +120,8 @@
       <Component Id="RemoveInstallDirs" Guid="*">
         <RegistryValue Root="HKCU" Key="Software\AlbionProfit\Setup" Name="RemoveInstallDirs"
                        Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFolder Id="RemoveSeedsFolder" Directory="SeedsFolder" On="uninstall" />
+        <RemoveFolder Id="RemoveDataFolder" Directory="DataFolder" On="uninstall" />
         <RemoveFolder Id="RemoveINSTALLFOLDER" Directory="INSTALLFOLDER" On="uninstall" />
         <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
       </Component>
@@ -104,6 +129,7 @@
 
     <Feature Id="Main" Title="AlbionProfit" Level="1">
       <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="BootstrapSeeds" />
       <ComponentRef Id="ArpRegistration" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />

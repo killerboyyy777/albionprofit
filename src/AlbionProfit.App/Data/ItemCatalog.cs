@@ -52,6 +52,13 @@ public sealed class ItemCatalog
         _names = names;
     }
 
+    /// <summary>Empty catalog so the shell can start when dataset download fails.</summary>
+    public static ItemCatalog Empty() => new(
+        new Dictionary<string, ItemInfo>(StringComparer.Ordinal),
+        new Dictionary<string, Recipe>(StringComparer.Ordinal),
+        new Dictionary<string, double>(StringComparer.Ordinal),
+        [], [], new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal));
+
     public IReadOnlyDictionary<string, ItemInfo> Items { get; }
 
     public IReadOnlyDictionary<string, Recipe> Recipes { get; }

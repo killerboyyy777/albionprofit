@@ -270,10 +270,22 @@ public static class AppServices
         // The ~23 MB item dump is parsed on a worker, not the startup UI thread.
         // The parse runs on a worker, but the continuation must return to the UI
         // dispatcher: every ICollectionView created below is DispatcherObject-affine.
-        Catalog = await Task.Run(() => ItemCatalog.LoadAsync(datasets, cancellationToken), cancellationToken)
-            .ConfigureAwait(true);
-        CraftCatalog = await Task.Run(() => CraftCatalog.LoadAsync(datasets, Catalog, cancellationToken), cancellationToken)
-            .ConfigureAwait(true);
+        try
+        {
+            Catalog = await Task.Run(() => ItemCatalog.LoadAsync(datasets, cancellationToken), cancellationToken)
+                .ConfigureAwait(true);
+            CraftCatalog = await Task.Run(() => CraftCatalog.LoadAsync(datasets, Catalog, cancellationToken), cancellationToken)
+                .ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            // A failed first dataset download must not prevent the shell from opening.
+            // The views show missing prices; cached data can be used when it arrives.
+            IsOffline = true;
+            OfflineMessage = $"Offline: datasets unavailable. {exception.Message}";
+            Catalog ??= ItemCatalog.Empty();
+            CraftCatalog ??= CraftCatalog.Empty();
+        }
 
         Snapshots = new SnapshotService(Aodp, Market, time, new SnapshotOptions { Server = Account.Server });
 
@@ -518,7 +530,10 @@ public static class AppServices
 
         Application.Current?.Dispatcher.Invoke(() =>
         {
-            var countdown = CountdownWindow.Show(5, () => Application.Current?.Shutdown());
+            // Close the window (not Application.Shutdown) so Window_Closing can
+            // await ExitAsync: direct Shutdown stops the dispatcher and loses the
+            // journal session close and checkpoint.
+            var countdown = CountdownWindow.Show(5, () => Application.Current?.MainWindow?.Close());
             countdown.Closed += (_, _) =>
             {
                 if (ReferenceEquals(_countdownWindow, countdown)) _countdownWindow = null;

@@ -1,5 +1,8 @@
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using AlbionProfit.App.Services;
 using AlbionProfit.App.Views;
@@ -8,10 +11,15 @@ namespace AlbionProfit.App;
 
 public partial class App : Application
 {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegisterApplicationRestart(string? commandLine, int flags);
+
     private TrayService? _tray;
+    private Window? _startupWindow;
     private bool _cleanupStarted;
     private EventWaitHandle? _restoreSignal;
     private Task? _restoreListener;
+    private readonly CancellationTokenSource _restoreStop = new();
 
     // Held for the lifetime of the process. The SID makes it global across console
     // and RDP sessions for the same user without needing a custom ACL.
@@ -21,6 +29,9 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // A silent upgrade can close this instance; ask Windows to bring it back.
+        RegisterApplicationRestart(null, 0);
+
         _singleInstanceMutex = new Mutex(true, @"Global\" + InstanceName, out var createdNew);
         if (!createdNew)
         {
@@ -35,32 +46,67 @@ public partial class App : Application
             return;
         }
 
-        _restoreSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\Restore_" + InstanceName);
-        _restoreListener = Task.Run(() =>
-        {
-            while (_restoreSignal.WaitOne())
-                Dispatcher.Invoke(() => RestoreWindow());
-        });
-
+        ShowStartupProgress();
         try
         {
             await AppServices.InitializeAsync().ConfigureAwait(true);
             var window = new MainWindow();
             MainWindow = window;
             window.Closing += Window_Closing;
+
+            // Only start listening once a window exists, so an early restore signal
+            // is not consumed and lost while startup is still loading datasets.
+            _restoreSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\Restore_" + InstanceName);
+            _restoreListener = Task.Run(() =>
+            {
+                while (!_restoreStop.IsCancellationRequested)
+                {
+                    if (!_restoreSignal.WaitOne(TimeSpan.FromMilliseconds(500))) continue;
+                    if (_restoreStop.IsCancellationRequested) break;
+                    Dispatcher.Invoke(RestoreWindow);
+                }
+            });
+
             var minimized = e.Args.Any(argument => argument == "--minimized");
             if (minimized)
                 _tray = new TrayService(() => Dispatcher.Invoke(RestoreWindow), RequestExit);
             else
                 window.Show();
+            _startupWindow?.Close();
+            _startupWindow = null;
 
             AppServices.StartBackgroundServices();
         }
         catch (Exception exception)
         {
+            _startupWindow?.Close();
+            _startupWindow = null;
             MessageBox.Show(exception.Message, "AlbionProfit startup failed", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
+    }
+
+    private void ShowStartupProgress()
+    {
+        var text = new TextBlock
+        {
+            Text = "Starting AlbionProfit - loading market data...",
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE3, 0xE8, 0xED)),
+            FontSize = 14,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center
+        };
+        _startupWindow = new Window
+        {
+            Title = "AlbionProfit",
+            Width = 360,
+            Height = 90,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x1D, 0x23, 0x29)),
+            Content = text
+        };
+        _startupWindow.Show();
     }
 
     private void RestoreWindow()
@@ -87,6 +133,11 @@ public partial class App : Application
         AppServices.RequestShutdown();
         try
         {
+            // A running journal import writes rows in per-leg transactions; cancel and
+            // await it before rollback/checkpoint so no half-imported group survives.
+            if (AppServices.JournalViewModel is { } journal)
+                await journal.CancelActiveOperationAsync().ConfigureAwait(true);
+
             AppServices.Capture?.Stop();
             AppServices.Capture?.Dispose();
             if (AppServices.CaptureBus is { } bus)
@@ -115,8 +166,12 @@ public partial class App : Application
         // before Shutdown in ExitAsync, so OnExit only does best-effort fallback.
         AppServices.RequestShutdown();
         if (!_cleanupStarted) _ = ExitAsync();
-        _tray?.Dispose();
+        _restoreStop.Cancel();
+        _restoreSignal?.Set(); // wake WaitOne so the listener can observe cancellation
+        try { _restoreListener?.Wait(TimeSpan.FromSeconds(2)); }
+        catch (Exception) { /* shutdown must not hang on the listener */ }
         _restoreSignal?.Dispose();
+        _tray?.Dispose();
         _singleInstanceMutex?.Dispose();
         base.OnExit(e);
     }

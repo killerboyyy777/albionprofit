@@ -110,7 +110,7 @@ public sealed class Wave4TimersTests
     {
         var source = Source("ViewModels", "JournalViewModel.cs");
         Assert.DoesNotContain("GetAwaiter().GetResult()", source);
-        Assert.Contains("new RelayCommand(AddAsync)", source);
+        Assert.Contains("new RelayCommand(AddAsync, ex =>", source);
         Assert.Contains("new RelayCommand(EditAsync", source);
         Assert.Contains("new RelayCommand(DeleteAsync", source);
         Assert.Contains("new RelayCommand(ExportAsync", source);

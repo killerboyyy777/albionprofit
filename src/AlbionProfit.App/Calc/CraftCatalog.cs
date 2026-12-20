@@ -75,6 +75,22 @@ public sealed class CraftCatalog
     /// <summary>Runes, souls and relics needed to reach each enchanted key from the level below.</summary>
     public IReadOnlyDictionary<string, EnchantRequirement> EnchantRequirements { get; }
 
+    /// <summary>Empty catalog so calculators can show a missing-data state offline.</summary>
+    public static CraftCatalog Empty() => new(
+        new Dictionary<string, IReadOnlyList<MaterialLine>>(StringComparer.Ordinal),
+        new Dictionary<string, int>(StringComparer.Ordinal),
+        new Dictionary<string, double>(StringComparer.Ordinal),
+        new Dictionary<string, double>(StringComparer.Ordinal),
+        new Dictionary<string, string>(StringComparer.Ordinal),
+        new Dictionary<string, string>(StringComparer.Ordinal),
+        new Dictionary<string, double>(StringComparer.Ordinal),
+        new Dictionary<int, JournalTier>(),
+        new Dictionary<int, double>(),
+        new Dictionary<string, double>(StringComparer.Ordinal),
+        new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.Ordinal),
+        new Dictionary<string, string>(StringComparer.Ordinal),
+        new Dictionary<string, EnchantRequirement>(StringComparer.Ordinal));
+
     public static bool IsRefined(string itemId) => RefinedPattern.IsMatch(itemId);
 
     public static async Task<CraftCatalog> LoadAsync(
