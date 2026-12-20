@@ -389,6 +389,102 @@ public sealed class AuditRoundFinalTests
     }
 
     [Fact]
+    public async Task AmbiguousLegacySessionIsNotAttributedOrDeleted()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"albionprofit-ambiguous-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var raw = new Microsoft.Data.Sqlite.SqliteConnection(
+                new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path }.ToString()))
+            {
+                raw.Open();
+                using var command = raw.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE journal_entries(id INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER, ts_iso TEXT,
+                        session_id TEXT, year INTEGER, month INTEGER, module TEXT, item_id TEXT, basis TEXT,
+                        quantity REAL, revenue REAL, cost REAL, profit REAL, note TEXT, kind TEXT);
+                    CREATE TABLE journal_period_totals(period TEXT, period_key TEXT, basis TEXT, character_name TEXT,
+                        entries INTEGER, profit REAL, revenue REAL, cost REAL, updated_ts_ms INTEGER,
+                        PRIMARY KEY(period, period_key, basis, character_name));
+                    CREATE TABLE journal_sessions(character_name TEXT, session_id TEXT, started_utc TEXT,
+                        closed_utc TEXT, PRIMARY KEY(character_name, session_id));
+                    CREATE TABLE journal_meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+                    INSERT INTO journal_meta(name, value) VALUES ('buckets_built', '1');
+                    INSERT INTO journal_sessions VALUES ('Alice', 'shared', '2025-01-01T00:00:00Z', '2025-01-02T00:00:00Z');
+                    INSERT INTO journal_sessions VALUES ('Bob', 'shared', '2025-01-01T00:00:00Z', NULL);
+                    INSERT INTO journal_entries(ts_ms, ts_iso, session_id, year, month, module, item_id, basis,
+                        quantity, revenue, cost, profit, note, kind) VALUES (1735689600000,
+                        '2025-01-01T00:00:00Z', 'shared', 2025, 1, 'manual', 'T4_CLOTH', 'Realized',
+                        1, 100, 0, 100, '', 'manual');
+                    """;
+                command.ExecuteNonQuery();
+            }
+            await using (var store = new JournalStore(path))
+            {
+                Assert.Single(await store.QueryDetailedAsync(session: "shared")); // still present, un-attributed
+                await store.PruneSessionsWithEntriesAsync(Now.AddDays(-365));
+                Assert.Single(await store.QueryDetailedAsync(session: "shared")); // Bob's open session protected it
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { File.Delete(path); }
+            catch (IOException) { /* handle may linger briefly */ }
+        }
+    }
+
+    [Fact]
+    public async Task BackfillRunsForEmptyCharactersEvenWithoutColumnMigration()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"albionprofit-backfill-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using (var store = new JournalStore(path))
+            {
+                await store.StartSessionAsync("Alice", "s1", Now.AddDays(-2));
+                await store.AddAsync(new NewJournalEntry(Now.AddDays(-2), "s1", "manual", "T4_CLOTH",
+                    ProfitBasis.Realized, 1, 100, 0, "")); // character defaults to ''
+            }
+            await using (var store = new JournalStore(path))
+            {
+                Assert.Single(await store.QueryDetailedAsync(character: "Alice", session: "s1"));
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { File.Delete(path); }
+            catch (IOException) { /* handle may linger briefly */ }
+        }
+    }
+
+    [Fact]
+    public async Task BestItemTiePrefersNewestEntry()
+    {
+        await using var store = new JournalStore(":memory:");
+        var service = new JournalService(store);
+        await service.AddAsync(new JournalEntryInput("manual", Now.AddMinutes(-2), "Alice", "s1", "OLD_ITEM", 1, 50, 0, ""));
+        await service.AddAsync(new JournalEntryInput("manual", Now.AddMinutes(-1), "Alice", "s1", "NEW_ITEM", 1, 50, 0, ""));
+        Assert.Equal("NEW_ITEM", (await service.SummaryAsync(new JournalFilter())).BestItem);
+    }
+
+    [Fact]
+    public async Task SummaryHonoursSessionFilterAndRejectsLooseYearKeys()
+    {
+        await using var store = new JournalStore(":memory:");
+        var service = new JournalService(store);
+        for (var i = 0; i < 6; i++)
+            await service.AddAsync(new JournalEntryInput("manual", Now.AddMinutes(i), "Alice", "s1", "T4_CLOTH", 1, 1, 0, ""));
+        await service.AddAsync(new JournalEntryInput("manual", Now, "Alice", "s2", "T4_WOOD", 1, 9, 0, ""));
+
+        Assert.Equal(6, (await service.SummaryAsync(new JournalFilter(Session: "s1"))).Count);
+        Assert.Equal(0, (await service.SummaryAsync(new JournalFilter(JournalPeriod.Session, ""))).Count);
+        Assert.Equal(0, (await service.SummaryAsync(new JournalFilter(JournalPeriod.Session))).Count);
+        Assert.Equal(0, (await service.SummaryAsync(new JournalFilter(JournalPeriod.Year, " 2026"))).Count);
+    }
+
+    [Fact]
     public void ResettableCollectionRaisesOneReset()
     {
         var collection = new ResettableCollection<int>();

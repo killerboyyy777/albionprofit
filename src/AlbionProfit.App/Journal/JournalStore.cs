@@ -323,13 +323,16 @@ public sealed class JournalStore : IAsyncDisposable
     /// <summary>One SQL aggregate for the whole filtered set; never materializes the rows.</summary>
     public async Task<JournalSummary> GetFullSummaryAsync(
         JournalPeriod period, string? key, string? characterName, string? kind = null,
-        CancellationToken cancellationToken = default)
+        string? session = null, CancellationToken cancellationToken = default)
     {
-        var resolved = await ResolveKeyAsync(period, key, cancellationToken).ConfigureAwait(false);
+        // For Session the caller supplies the resolved key; a blank key must not be
+        // replaced with the latest session the way QueryDetailedAsync does for the grid.
+        var resolved = period == JournalPeriod.Session ? key ?? "" :
+            await ResolveKeyAsync(period, key, cancellationToken).ConfigureAwait(false);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var (where, parameters) = WhereClause(period, resolved, characterName, kind);
+            var (where, parameters) = WhereClause(period, resolved, characterName, kind, session);
             await using var command = _connection.CreateCommand();
             command.CommandText = $"""
                 SELECT COUNT(*), COALESCE(SUM(realized_silver), 0), COALESCE(SUM(projected_silver), 0),
@@ -342,11 +345,12 @@ public sealed class JournalStore : IAsyncDisposable
             // A CTE binds each filter parameter once while still providing the best item.
             command.CommandText = $"""
                 WITH filtered AS (
-                    SELECT realized_silver, projected_silver, item_id FROM journal_entries WHERE {where}
+                    SELECT realized_silver, projected_silver, item_id, ts_ms, id FROM journal_entries WHERE {where}
                 )
                 SELECT COUNT(*), COALESCE(SUM(realized_silver), 0), COALESCE(SUM(projected_silver), 0),
                        COALESCE((SELECT item_id FROM filtered
-                                 ORDER BY (realized_silver + projected_silver) DESC LIMIT 1), ''),
+                                 ORDER BY (realized_silver + projected_silver) DESC, ts_ms DESC, id DESC
+                                 LIMIT 1), ''),
                        COALESCE((SELECT MAX(realized_silver + projected_silver) FROM filtered), 0)
                 FROM filtered;
                 """;
@@ -404,8 +408,11 @@ public sealed class JournalStore : IAsyncDisposable
                 // an empty character; they belong to this session and must not become orphans.
                 await using var deleteOrphans = _connection.CreateCommand();
                 deleteOrphans.Transaction = transaction;
-                deleteOrphans.CommandText =
-                    "DELETE FROM journal_entries WHERE session_id = $session AND character_name = ''";
+                deleteOrphans.CommandText = """
+                    DELETE FROM journal_entries WHERE session_id = $session AND character_name = ''
+                      AND (SELECT COUNT(DISTINCT s.character_name) FROM journal_sessions s
+                           WHERE s.session_id = journal_entries.session_id) = 1;
+                    """;
                 deleteOrphans.Parameters.AddWithValue("$session", session);
                 await deleteOrphans.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
@@ -885,12 +892,12 @@ public sealed class JournalStore : IAsyncDisposable
     }
 
     private static (string Where, List<(string Name, object Value)>) WhereClause(
-        JournalPeriod period, string key, string? characterName, string? kind = null)
+        JournalPeriod period, string key, string? characterName, string? kind = null, string? session = null)
     {
         var parameters = new List<(string, object)>();
         var where = period switch
         {
-            JournalPeriod.Session => "session_id = $key",
+            JournalPeriod.Session => "session_id = $session",
             JournalPeriod.Month => "year = $year AND month = $month",
             JournalPeriod.Year => "year = $year",
             JournalPeriod.All => "1 = 1",
@@ -898,7 +905,7 @@ public sealed class JournalStore : IAsyncDisposable
         };
 
         if (period == JournalPeriod.Session)
-            parameters.Add(("$key", (object)key));
+            parameters.Add(("$session", (object)(session ?? key)));
         else if (period == JournalPeriod.Month && DateTimeOffset.TryParseExact(
                      key + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
         {
@@ -912,6 +919,11 @@ public sealed class JournalStore : IAsyncDisposable
         else if (period == JournalPeriod.Year)
             throw new ArgumentException("A year key must look like yyyy.", nameof(key));
 
+        if (period != JournalPeriod.Session && session is not null)
+        {
+            where += " AND session_id = $session";
+            parameters.Add(("$session", (object)session));
+        }
         if (characterName is not null)
         {
             where += " AND character_name = $character";
@@ -965,18 +977,25 @@ public sealed class JournalStore : IAsyncDisposable
             if (name == "character_name") addedCharacter = true;
         }
 
-        if (addedCharacter)
+        // Backfill whenever legacy/empty rows exist, not only on the migration that
+        // added the column. An id shared by multiple characters is ambiguous: leave it
+        // empty so the character-scoped prune can never delete the wrong owner's row.
+        using (var pending = _connection.CreateCommand())
         {
-            // Legacy entries had no character: backfill from the owning session so
-            // retention can delete them with the character-scoped prune.
-            using var backfill = _connection.CreateCommand();
-            backfill.CommandText = """
-                UPDATE journal_entries SET character_name =
-                    COALESCE((SELECT s.character_name FROM journal_sessions s
-                              WHERE s.session_id = journal_entries.session_id LIMIT 1), '')
-                WHERE character_name = '';
-                """;
-            backfill.ExecuteNonQuery();
+            pending.CommandText = "SELECT EXISTS(SELECT 1 FROM journal_entries WHERE character_name = '')";
+            if (addedCharacter || Convert.ToInt64(pending.ExecuteScalar()) != 0)
+            {
+                using var backfill = _connection.CreateCommand();
+                backfill.CommandText = """
+                    UPDATE journal_entries SET character_name =
+                        (SELECT s.character_name FROM journal_sessions s
+                         WHERE s.session_id = journal_entries.session_id LIMIT 1)
+                    WHERE character_name = ''
+                      AND (SELECT COUNT(DISTINCT s.character_name) FROM journal_sessions s
+                           WHERE s.session_id = journal_entries.session_id) = 1;
+                    """;
+                backfill.ExecuteNonQuery();
+            }
         }
 
         // Buckets are rebuilt from entries at startup, so the old table can simply be replaced.

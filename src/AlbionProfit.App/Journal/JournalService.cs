@@ -68,11 +68,14 @@ public sealed class JournalService
             && (filter.Key is null || !DateTimeOffset.TryParseExact(filter.Key + "-01", "yyyy-MM-dd",
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out _)))
             return new JournalSummary(0, 0, 0, "", 0);
-        if (filter.Period == JournalPeriod.Year && !int.TryParse(filter.Key, out _))
+        if (filter.Period == JournalPeriod.Year
+            && !int.TryParse(filter.Key, NumberStyles.None, CultureInfo.InvariantCulture, out _))
             return new JournalSummary(0, 0, 0, "", 0);
 
-        return await _store.GetFullSummaryAsync(filter.Period, filter.Key, filter.Character, filter.Kind,
-            cancellationToken).ConfigureAwait(false);
+        var session = filter.Period == JournalPeriod.Session ? filter.Key ?? filter.Session : filter.Session;
+        var key = filter.Period == JournalPeriod.Session ? null : filter.Key;
+        return await _store.GetFullSummaryAsync(filter.Period, key, filter.Character, filter.Kind,
+            session, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<int> ExportCsvAsync(string path, JournalFilter filter, CancellationToken cancellationToken = default)
