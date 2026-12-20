@@ -358,7 +358,7 @@ public sealed class JournalStore : IAsyncDisposable
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 return new JournalSummary(0, 0, 0, "", 0);
             return new JournalSummary(reader.GetDouble(1), reader.GetDouble(2), reader.GetInt32(0),
-                reader.GetString(3), reader.GetDouble(4));
+                Text(reader, 3), reader.GetDouble(4));
         }
         finally
         {
@@ -739,10 +739,10 @@ public sealed class JournalStore : IAsyncDisposable
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 result.Add(new JournalDetail(
-                    reader.GetInt64(0), reader.GetString(1),
+                    reader.GetInt64(0), Text(reader, 1),
                     DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)),
-                    reader.GetString(4), reader.GetString(3), reader.GetString(5), reader.GetString(6),
-                    reader.GetDouble(7), reader.GetDouble(8), reader.GetDouble(9), reader.GetString(10)));
+                    Text(reader, 4), Text(reader, 3), Text(reader, 5), Text(reader, 6),
+                    reader.GetDouble(7), reader.GetDouble(8), reader.GetDouble(9), Text(reader, 10)));
             }
             return result;
         }
@@ -766,9 +766,9 @@ public sealed class JournalStore : IAsyncDisposable
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return null;
         return new JournalEntryInput(
-            reader.GetString(3), DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)),
-            reader.GetString(2), reader.GetString(1), reader.GetString(4), reader.GetDouble(5),
-            reader.GetDouble(6), reader.GetDouble(7), reader.GetString(8), reader.GetString(9));
+            Text(reader, 3), DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)),
+            Text(reader, 2), Text(reader, 1), Text(reader, 4), reader.GetDouble(5),
+            reader.GetDouble(6), reader.GetDouble(7), Text(reader, 8), Text(reader, 9));
     }
 
     private async Task ApplyDeltaAsync(SqliteTransaction transaction, JournalEntryInput entry, int sign,
@@ -1005,6 +1005,17 @@ public sealed class JournalStore : IAsyncDisposable
             if (name == "character_name") addedCharacter = true;
         }
 
+        // Normalize once: NULL and '' must be the same value for every filter,
+        // backfill, orphan predicate and bucket rebuild.
+        using (var normalize = _connection.CreateCommand())
+        {
+            normalize.CommandText = """
+                UPDATE journal_entries SET character_name = '' WHERE character_name IS NULL;
+                UPDATE journal_entries SET session_id = '' WHERE session_id IS NULL;
+                """;
+            normalize.ExecuteNonQuery();
+        }
+
         // Backfill whenever legacy/empty rows exist, not only on the migration that
         // added the column. An id shared by multiple characters is ambiguous: leave it
         // empty so the character-scoped prune can never delete the wrong owner's row.
@@ -1080,6 +1091,9 @@ public sealed class JournalStore : IAsyncDisposable
         groupIndex.ExecuteNonQuery();
         return changed;
     }
+
+    private static string Text(SqliteDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal) ? "" : reader.GetString(ordinal);
 
     private bool HasColumn(string table, string column)
     {
