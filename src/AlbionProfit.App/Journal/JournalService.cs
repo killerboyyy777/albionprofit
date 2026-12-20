@@ -30,7 +30,7 @@ public sealed class JournalService
         _store.DeleteGroupAsync(groupId, cancellationToken);
 
     public async Task<IReadOnlyList<JournalDetail>> QueryAsync(
-        JournalFilter filter, CancellationToken cancellationToken = default, int limit = 500)
+        JournalFilter filter, CancellationToken cancellationToken = default, int limit = 0)
     {
         int? year = null;
         int? month = null;
@@ -63,7 +63,7 @@ public sealed class JournalService
     public async Task<JournalSummary> SummaryAsync(
         JournalFilter filter, CancellationToken cancellationToken = default)
     {
-        var entries = await QueryAsync(filter, cancellationToken).ConfigureAwait(false);
+        var entries = await QueryAsync(filter, cancellationToken, limit: 0).ConfigureAwait(false);
         var best = entries.OrderByDescending(entry => entry.RealizedSilver + entry.ProjectedSilver).FirstOrDefault();
         return new JournalSummary(
             entries.Sum(entry => entry.RealizedSilver),
@@ -75,7 +75,7 @@ public sealed class JournalService
 
     public async Task<int> ExportCsvAsync(string path, JournalFilter filter, CancellationToken cancellationToken = default)
     {
-        var entries = await QueryAsync(filter, cancellationToken).ConfigureAwait(false);
+        var entries = await QueryAsync(filter, cancellationToken, limit: 0).ConfigureAwait(false);
         await using var writer = new StreamWriter(path, false, Encoding.UTF8);
         await writer.WriteLineAsync("group_id,timestamp_utc,character,session,kind,item,qty,realized,projected,notes");
         foreach (var entry in entries)

@@ -60,8 +60,6 @@ public sealed class LootLogViewModel : INotifyPropertyChanged, IActivatable
         {
         Rows.ResetWith(loots);
         RowsView.Refresh();
-        foreach (var loot in loots) Rows.Add(loot);
-        RowsView.Refresh();
 
         Players.Clear();
         foreach (var player in loots.GroupBy(loot => loot.LooterName, StringComparer.Ordinal)

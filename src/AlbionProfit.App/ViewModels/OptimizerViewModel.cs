@@ -13,6 +13,8 @@ namespace AlbionProfit.App.ViewModels;
 public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
 {
     private bool _activated;
+    private bool _weightsLoaded;
+    private int _generation;
     private string _presetName = "Balanced";
     private string _status = "Recalculate to rank every module.";
     private bool _showHidden;
@@ -20,11 +22,16 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
     public OptimizerViewModel()
     {
         Weights = new OptimizerWeights();
-        AppServices.Sessions.CharacterSwitched += (_, _) => UiDispatch.BeginInvoke(() =>
+        AppServices.Sessions.CharacterSwitched += (_, _) =>
         {
-            _ = ReloadWeightsAsync();
-            _ = RecalculateAsync();
-        });
+            if (!_activated) return; // no stale work before the module is first shown
+            Interlocked.Increment(ref _generation);
+            UiDispatch.BeginInvoke(() =>
+            {
+                _ = ReloadWeightsAsync();
+                _ = RecalculateAsync();
+            });
+        };
         RecalculateCommand = new RelayCommand(RecalculateAsync);
         SaveCommand = new RelayCommand(SaveAsync);
         ToggleHiddenCommand = new RelayCommand(() => { ShowHidden = !ShowHidden; _ = RecalculateAsync(); });
@@ -96,10 +103,15 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
 
     public async Task RecalculateAsync()
     {
+        // The Dashboard reaches ranking before the Optimizer tab is shown; make sure
+        // the saved per-character weights are loaded in that path too.
+        if (!_weightsLoaded) await ReloadWeightsAsync().ConfigureAwait(true);
+        var generation = _generation;
         Status = "Collecting opportunities…";
         try
         {
             var opportunities = await AppServices.Collector.CollectAsync().ConfigureAwait(true);
+            if (generation != _generation) return; // a newer character switch superseded this pass
             var profile = AppServices.ActiveCharacter ?? new CharacterProfile();
             AllRanked = AppServices.Optimizer.Rank(opportunities, Weights, DateTimeOffset.UtcNow)
                 .Select(entry =>
@@ -156,9 +168,17 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
 
     private async Task ReloadWeightsAsync()
     {
-        var weights = await AppServices.OptimizerStore.LoadAsync(
-            AppServices.Account.Server, AppServices.ActiveCharacter?.Name ?? "").ConfigureAwait(true);
+        var generation = _generation;
+        var character = AppServices.ActiveCharacter?.Name ?? "";
+        var weights = await AppServices.OptimizerStore.LoadAsync(AppServices.Account.Server, character)
+            .ConfigureAwait(true);
+        // An older load finishing after a character switch must not overwrite the
+        // newly selected character's weights.
+        if (generation != _generation
+            || !string.Equals(character, AppServices.ActiveCharacter?.Name ?? "", StringComparison.Ordinal))
+            return;
         CopyWeights(weights, Weights);
+        _weightsLoaded = true;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Weights)));
     }
 

@@ -12,6 +12,8 @@
                       ItemsSource="{Binding Characters}" SelectedItem="{Binding Character}" />
             <Button Margin="14,0,0,0" Content="Refresh" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding RefreshCommand}" />
+            <Button Margin="8,0,0,0" Content="Load more" Style="{StaticResource PrimaryButtonStyle}"
+                    Command="{Binding LoadMoreCommand}" IsEnabled="{Binding HasMore}" />
             <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
                        Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
         </StackPanel>

@@ -56,17 +56,36 @@ public static class SnapshotPrices
         var quotes = await store.GetQuotesAsync(server, itemIds, cities, [1], cancellationToken).ConfigureAwait(false);
         var normals = await store.GetNormalsAsync(server, cancellationToken).ConfigureAwait(false);
         var now = DateTimeOffset.UtcNow;
-        return quotes.Where(quote => quote.SellPriceMin > 0)
+        var cleaned = quotes.Where(quote => quote.SellPriceMin > 0)
             .Select(quote => new
             {
-                Key = MarketQuote.KeyFor(quote.ItemId, quote.Location, quote.Quality),
+                quote.ItemId,
+                quote.Location,
+                quote.Quality,
                 Price = Cleaner.CleanAsk(quote.SellPriceMin,
                     Normal(normals, quote.ItemId, quote.Quality), quote.SellPriceMinAt, now,
                     PriceKind.CityAsk, artifact: IsArtifact(quote.ItemId)).Value
             })
             .Where(entry => entry.Price > 0)
-            .GroupBy(entry => entry.Key, StringComparer.Ordinal)
+            .ToArray();
+
+        // Preserve LoadAsync's behavior: a city without a quote falls back to the
+        // item's minimum across the other cities instead of yielding a missing price.
+        var itemMinimums = cleaned.GroupBy(entry => MarketQuote.KeyFor(entry.ItemId, "", entry.Quality),
+                StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Min(entry => entry.Price), StringComparer.Ordinal);
+
+        var result = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var itemId in itemIds.Distinct(StringComparer.Ordinal))
+            foreach (var city in cities.Distinct(StringComparer.Ordinal))
+            {
+                var fallbackKey = MarketQuote.KeyFor(itemId, "", 1);
+                var key = MarketQuote.KeyFor(itemId, city, 1);
+                result[key] = cleaned.Where(entry => entry.ItemId == itemId && entry.Location == city && entry.Quality == 1)
+                    .Select(entry => entry.Price).DefaultIfEmpty(
+                        itemMinimums.GetValueOrDefault(fallbackKey)).Min();
+            }
+        return result;
     }
 
     public static async Task<long> BuyOrderAsync(

@@ -64,7 +64,6 @@ public sealed class JournalStore : IAsyncDisposable
             CREATE INDEX IF NOT EXISTS ix_journal_character_session ON journal_entries(character_name, session_id);
             CREATE INDEX IF NOT EXISTS ix_journal_month_basis ON journal_entries(year, month, basis);
             CREATE INDEX IF NOT EXISTS ix_journal_basis_ts ON journal_entries(basis, ts_ms);
-            CREATE INDEX IF NOT EXISTS ix_journal_group ON journal_entries(group_id);
 
             CREATE TABLE IF NOT EXISTS journal_sessions (
                 character_name TEXT NOT NULL,
@@ -76,7 +75,7 @@ public sealed class JournalStore : IAsyncDisposable
             """;
         create.ExecuteNonQuery();
 
-        MigrateSchema();
+        var migrated = MigrateSchema();
         // Buckets are maintained incrementally on every write. Rebuild only once,
         // after a schema migration or on the first open of an older database.
         using (var meta = _connection.CreateCommand())
@@ -90,7 +89,7 @@ public sealed class JournalStore : IAsyncDisposable
         using (var marker = _connection.CreateCommand())
         {
             marker.CommandText = "SELECT value FROM journal_meta WHERE name = 'buckets_built'";
-            if (!string.Equals(marker.ExecuteScalar() as string, "1", StringComparison.Ordinal))
+            if (migrated || !string.Equals(marker.ExecuteScalar() as string, "1", StringComparison.Ordinal))
             {
                 using var legacyGroups = _connection.CreateCommand();
                 legacyGroups.CommandText =
@@ -330,6 +329,55 @@ public sealed class JournalStore : IAsyncDisposable
             {
                 command.Parameters.AddWithValue("$cutoff", Format(cutoff));
             }, cancellationToken);
+
+    /// <summary>Removes expired closed sessions together with their entries and session buckets.</summary>
+    public async Task PruneSessionsWithEntriesAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var sessions = new List<string>();
+            await using (var select = _connection.CreateCommand())
+            {
+                select.CommandText =
+                    "SELECT session_id FROM journal_sessions WHERE closed_utc IS NOT NULL AND closed_utc < $cutoff";
+                select.Parameters.AddWithValue("$cutoff", Format(cutoff));
+                await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    sessions.Add(reader.GetString(0));
+            }
+
+            using var transaction = _connection.BeginTransaction();
+            foreach (var session in sessions)
+            {
+                await using var deleteEntries = _connection.CreateCommand();
+                deleteEntries.Transaction = transaction;
+                deleteEntries.CommandText = "DELETE FROM journal_entries WHERE session_id = $session";
+                deleteEntries.Parameters.AddWithValue("$session", session);
+                await deleteEntries.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+                await using var deleteBucket = _connection.CreateCommand();
+                deleteBucket.Transaction = transaction;
+                deleteBucket.CommandText =
+                    "DELETE FROM journal_period_totals WHERE period = 'session' AND period_key = $session";
+                deleteBucket.Parameters.AddWithValue("$session", session);
+                await deleteBucket.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+                await using var deleteSession = _connection.CreateCommand();
+                deleteSession.Transaction = transaction;
+                deleteSession.CommandText =
+                    "DELETE FROM journal_sessions WHERE session_id = $session AND closed_utc IS NOT NULL";
+                deleteSession.Parameters.AddWithValue("$session", session);
+                await deleteSession.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+            transaction.Commit();
+            RebuildBuckets(); // month/year/all totals lost their contributions too
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
 
     public async Task<string?> GetOpenSessionAsync(string characterName, CancellationToken cancellationToken = default)
     {
@@ -827,8 +875,10 @@ public sealed class JournalStore : IAsyncDisposable
 
     
 
-    private void MigrateSchema()
+    /// <summary>Returns true when journal shape changed, forcing a bucket rebuild.</summary>
+    private bool MigrateSchema()
     {
+        var changed = false;
         foreach (var (name, definition) in new[]
                  {
                      ("character_name", "TEXT NOT NULL DEFAULT ''"),
@@ -842,6 +892,7 @@ public sealed class JournalStore : IAsyncDisposable
             using var add = _connection.CreateCommand();
             add.CommandText = $"ALTER TABLE journal_entries ADD COLUMN {name} {definition}";
             add.ExecuteNonQuery();
+            changed = true;
         }
 
         // Buckets are rebuilt from entries at startup, so the old table can simply be replaced.
@@ -866,6 +917,7 @@ public sealed class JournalStore : IAsyncDisposable
                     ON journal_period_totals(character_name, period, period_key);
                 """;
             replace.ExecuteNonQuery();
+            changed = true;
         }
 
         using var totals = _connection.CreateCommand();
@@ -886,6 +938,10 @@ public sealed class JournalStore : IAsyncDisposable
                 ON journal_period_totals(character_name, period, period_key);
             """;
         totals.ExecuteNonQuery();
+        using var groupIndex = _connection.CreateCommand();
+        groupIndex.CommandText = "CREATE INDEX IF NOT EXISTS ix_journal_group ON journal_entries(group_id)";
+        groupIndex.ExecuteNonQuery();
+        return changed;
     }
 
     private bool HasColumn(string table, string column)

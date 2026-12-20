@@ -58,7 +58,6 @@ public sealed class GatheringViewModel : INotifyPropertyChanged, IActivatable
         UiDispatch.Invoke(() =>
         {
         Rows.ResetWith(rows);
-        foreach (var row in rows) Rows.Add(row);
         RowsView.Refresh();
 
         Resources.Clear();

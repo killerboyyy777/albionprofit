@@ -43,7 +43,7 @@ public sealed class RetentionService
         {
             await _events.PruneAsync(cutoff, cancellationToken).ConfigureAwait(false);
             await _history.PruneAsync(cutoff, cancellationToken).ConfigureAwait(false);
-            await _journal.PruneClosedSessionsAsync(cutoff, cancellationToken).ConfigureAwait(false);
+            await _journal.PruneSessionsWithEntriesAsync(cutoff, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception)
         {

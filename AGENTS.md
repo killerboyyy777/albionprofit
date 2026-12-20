@@ -75,7 +75,7 @@ Account settings are shared; character settings are per name. `CharacterSessionT
 
 ## Retention invariant
 
-Captured events, storage/gathering history and closed journal sessions older than the configured age are pruned on startup and daily; default retention is 365 days with a Keep-forever toggle. Open sessions and market data are never deleted. Period buckets are maintained incrementally and rebuilt only on schema migration or first open of an older database, not on every start.
+Captured events, storage/gathering history and expired closed journal sessions (with their entries and buckets) are pruned on startup and daily; default retention is 365 days with a Keep-forever toggle. Open sessions and market data are never deleted. Period buckets are maintained incrementally and rebuilt only on schema migration or first open of an older database, not on every start. The journal service is unlimited by default; the grid pages 500 rows at a time with Load more, while summaries and CSV exports always cover every row.
 
 ## Journal invariant
 

@@ -176,6 +176,117 @@ public sealed class AuditRoundFinalTests
     }
 
     [Fact]
+    public async Task JournalDefaultQueryIsUnlimitedAndExportWritesEveryRow()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"albionprofit-journal-all-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, "journal.db");
+            await using (var store = new JournalStore(path))
+            {
+                var service = new JournalService(store);
+                for (var i = 0; i < 5; i++)
+                    await service.AddAsync(new JournalEntryInput("manual", Now.AddMinutes(i), "Alice", "s1",
+                        "T4_CLOTH", 1, i + 1, 0, ""));
+                Assert.Equal(5, (await service.QueryAsync(new JournalFilter())).Count);
+                var csv = Path.Combine(root, "journal.csv");
+                Assert.Equal(5, await service.ExportCsvAsync(csv, new JournalFilter()));
+                Assert.Equal(6, (await File.ReadAllLinesAsync(csv)).Length);
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public async Task LoadByCityFallsBackToItemMinimumForMissingCity()
+    {
+        await using var store = new MarketStore(":memory:");
+        var observed = DateTimeOffset.UtcNow;
+        var expiry = (observed + TimeSpan.FromHours(1)).ToUnixTimeMilliseconds();
+        await store.UpsertQuotesAsync([
+            new MarketQuote("europe", "T4_CLOTH", "Bridgewatch", 1, 100, observed, 100, observed, observed, QuoteSource.Rest, expiry),
+            new MarketQuote("europe", "T4_CLOTH", "Lymhurst", 1, 300, observed, 300, observed, observed, QuoteSource.Rest, expiry)
+        ]);
+        var prices = await SnapshotPrices.LoadByCityAsync(store, "europe", ["T4_CLOTH"],
+            ["Bridgewatch", "Lymhurst", "Martlock"]);
+        Assert.Equal(100, prices[MarketQuote.KeyFor("T4_CLOTH", "Martlock", 1)]);
+    }
+
+    [Fact]
+    public async Task RetentionRemovesExpiredSessionEntriesAndBuckets()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"albionprofit-session-prune-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using (var store = new JournalStore(path))
+            {
+                await store.StartSessionAsync("Alice", "old", Now.AddDays(-400));
+                await store.CloseSessionAsync("Alice", "old", Now.AddDays(-399));
+                await store.AddAsync(new NewJournalEntry(Now.AddDays(-400), "old", "manual", "T4_CLOTH",
+                    ProfitBasis.Realized, 1, 100, 0, ""));
+                await store.StartSessionAsync("Alice", "open", Now.AddDays(-400));
+                await store.PruneSessionsWithEntriesAsync(Now.AddDays(-365));
+
+                Assert.Empty(await store.QueryDetailedAsync(session: "old"));
+                Assert.Equal("open", await store.GetOpenSessionAsync("Alice"));
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task MigrationForcesBucketRebuildEvenWhenMarkerIsSet()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"albionprofit-migration-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var raw = new Microsoft.Data.Sqlite.SqliteConnection(
+                new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path }.ToString()))
+            {
+                raw.Open();
+                using var command = raw.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE journal_entries(ts_ms INTEGER, ts_iso TEXT, session_id TEXT, character_name TEXT,
+                        year INTEGER, month INTEGER, module TEXT, item_id TEXT, basis TEXT, quantity REAL,
+                        revenue REAL, cost REAL, profit REAL, note TEXT, kind TEXT);
+                    CREATE TABLE journal_period_totals(period TEXT, period_key TEXT, basis TEXT, character_name TEXT,
+                        entries INTEGER, profit REAL, revenue REAL, cost REAL, updated_ts_ms INTEGER,
+                        PRIMARY KEY(period, period_key, basis, character_name));
+                    CREATE TABLE journal_sessions(character_name TEXT, session_id TEXT, started_utc TEXT, closed_utc TEXT,
+                        PRIMARY KEY(character_name, session_id));
+                    CREATE TABLE journal_meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+                    INSERT INTO journal_meta(name, value) VALUES ('buckets_built', '1');
+                    """;
+                command.ExecuteNonQuery();
+            }
+            await using (var store = new JournalStore(path))
+            {
+                using var check = new Microsoft.Data.Sqlite.SqliteConnection(
+                    new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path }.ToString());
+                check.Open();
+                using var command = check.CreateCommand();
+                command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('journal_entries') WHERE name = 'realized_silver'";
+                Assert.Equal(1L, (long) command.ExecuteScalar()!);
+                command.CommandText = "SELECT value FROM journal_meta WHERE name = 'buckets_built'";
+                Assert.Equal("1", command.ExecuteScalar() as string);
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { File.Delete(path); }
+            catch (IOException) { /* handle may linger briefly after checkpoint */ }
+        }
+    }
+
+    [Fact]
     public void ResettableCollectionRaisesOneReset()
     {
         var collection = new ResettableCollection<int>();

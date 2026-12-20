@@ -55,6 +55,8 @@ public sealed class JournalDraft : INotifyPropertyChanged
 public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
 {
     private bool _activated;
+    private int _visiblePages = 1;
+    private bool _hasMore;
     private JournalPeriod _period = JournalPeriod.All;
     private string _character = "All characters";
     private string _status = "Journal entries across characters and periods.";
@@ -69,7 +71,8 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
         if (AppServices.ProfileState.Characters is INotifyCollectionChanged live)
             live.CollectionChanged += Characters_CollectionChanged;
         Periods = Enum.GetValues<JournalPeriod>();
-        RefreshCommand = new RelayCommand(Refresh);
+        RefreshCommand = new RelayCommand(() => { _visiblePages = 1; Refresh(); });
+        LoadMoreCommand = new RelayCommand(() => { _visiblePages++; Refresh(); }, _ => HasMore);
         AddCommand = new RelayCommand(Add);
         EditCommand = new RelayCommand(Edit, _ => SelectedRow is not null);
         DeleteCommand = new RelayCommand(Delete, _ => SelectedRow is not null);
@@ -95,7 +98,20 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
 
     public ICollectionView RowsView { get; }
 
+    public const int PageSize = 500;
+
+    /// <summary>Entries fetched so far: PageSize × pages loaded.</summary>
+    public int VisibleLimit => PageSize * _visiblePages;
+
+    public bool HasMore
+    {
+        get => _hasMore;
+        private set { if (_hasMore == value) return; _hasMore = value; OnPropertyChanged(); }
+    }
+
     public ICommand RefreshCommand { get; }
+
+    public ICommand LoadMoreCommand { get; }
 
     public ICommand AddCommand { get; }
 
@@ -161,12 +177,13 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     private async Task RefreshAsync()
     {
         var filter = Filter();
-        var rows = await AppServices.JournalService.QueryAsync(filter).ConfigureAwait(true);
+        var rows = await AppServices.JournalService.QueryAsync(filter, limit: VisibleLimit).ConfigureAwait(true);
         var best = rows.OrderByDescending(entry => entry.RealizedSilver + entry.ProjectedSilver).FirstOrDefault();
         UiDispatch.Invoke(() =>
         {
             Rows.ResetWith(rows);
             RowsView.Refresh();
+            HasMore = rows.Count >= VisibleLimit;
             // Summary comes from the rows already fetched; no second query needed.
             Summary = new JournalSummary(
                 rows.Sum(entry => entry.RealizedSilver), rows.Sum(entry => entry.ProjectedSilver),
