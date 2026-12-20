@@ -406,7 +406,7 @@ public sealed class JournalStore : IAsyncDisposable
                 ambiguous.CommandText =
                     // A NULL owner is its own owner: COUNT(DISTINCT) would ignore it and
                     // wrongly leave an unattributed entry deletable by the named session.
-                    "SELECT session_id FROM journal_sessions GROUP BY session_id HAVING COUNT(DISTINCT COALESCE(character_name, char(1))) > 1";
+                    "SELECT COALESCE(session_id, '') FROM journal_sessions GROUP BY COALESCE(session_id, '') HAVING COUNT(DISTINCT COALESCE(character_name, char(1))) > 1";
                 await using var reader = await ambiguous.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                 while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 {
@@ -435,7 +435,7 @@ public sealed class JournalStore : IAsyncDisposable
                     deleteOrphans.CommandText = """
                         DELETE FROM journal_entries WHERE session_id = $session AND character_name = ''
                           AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1))) FROM journal_sessions s
-                               WHERE s.session_id = journal_entries.session_id) = 1;
+                               WHERE COALESCE(s.session_id, '') = journal_entries.session_id) = 1;
                         """;
                     deleteOrphans.Parameters.AddWithValue("$session", session);
                     await deleteOrphans.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -1012,6 +1012,7 @@ public sealed class JournalStore : IAsyncDisposable
             normalize.CommandText = """
                 UPDATE journal_entries SET character_name = '' WHERE character_name IS NULL;
                 UPDATE journal_entries SET session_id = '' WHERE session_id IS NULL;
+                UPDATE journal_sessions SET session_id = '' WHERE session_id IS NULL;
                 """;
             normalize.ExecuteNonQuery();
         }
@@ -1028,12 +1029,12 @@ public sealed class JournalStore : IAsyncDisposable
                 backfill.CommandText = """
                     UPDATE journal_entries SET character_name =
                         COALESCE((SELECT s.character_name FROM journal_sessions s
-                                  WHERE s.session_id = journal_entries.session_id
+                                  WHERE COALESCE(s.session_id, '') = journal_entries.session_id
                                     AND s.character_name IS NOT NULL AND s.character_name <> ''
                                   LIMIT 1), '')
                     WHERE character_name = ''
                       AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1))) FROM journal_sessions s
-                           WHERE s.session_id = journal_entries.session_id) = 1;
+                           WHERE COALESCE(s.session_id, '') = journal_entries.session_id) = 1;
                     """;
                 backfill.ExecuteNonQuery();
             }
