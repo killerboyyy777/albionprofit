@@ -20,6 +20,8 @@ public sealed class OptimizerStore : IAsyncDisposable
                 weights TEXT NOT NULL,
                 PRIMARY KEY (account, character)
             );
+            -- Presets are global: the name is the primary key, unlike weights which
+            -- are keyed by account and character above.
             CREATE TABLE IF NOT EXISTS optimizer_presets (
                 name TEXT PRIMARY KEY,
                 weights TEXT NOT NULL

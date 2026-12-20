@@ -1,12 +1,12 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package Name="AlbionProfit"
            Manufacturer="AlbionProfit"
-           Version="0.1.0.0"
+           Version="$(var.ProductVersion).0"
            UpgradeCode="D6F3B2A1-5C4E-4A7B-9E21-0F8B6A4D3C10"
            Scope="perUser"
            Compressed="yes">
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of AlbionProfit is already installed." />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of AlbionProfit is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="AppIcon" SourceFile="..\src\AlbionProfit.App\AlbionProfit.ico" />
@@ -52,7 +52,7 @@
     <Component Id="ArpRegistration" Guid="3B52E711-803F-4F67-8D02-DB36E2570C73">
       <RegistryKey Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]">
         <RegistryValue Name="DisplayName" Type="string" Value="AlbionProfit" KeyPath="yes" />
-        <RegistryValue Name="DisplayVersion" Type="string" Value="0.1.0.0" />
+        <RegistryValue Name="DisplayVersion" Type="string" Value="$(var.ProductVersion).0" />
         <RegistryValue Name="Publisher" Type="string" Value="AlbionProfit" />
         <RegistryValue Name="DisplayIcon" Type="string" Value="[INSTALLFOLDER]AlbionProfit.App.exe,0" />
         <RegistryValue Name="EstimatedSize" Type="integer" Value="71520" />

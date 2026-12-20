@@ -12,6 +12,9 @@ public sealed class DealAlert
 
     public required string Route { get; init; }
 
+    /// <summary>Character that owned the opportunity; part of the dedup fingerprint.</summary>
+    public string Character { get; init; } = "";
+
     public double Profit { get; set; }
 
     public double Roi { get; set; }
@@ -28,8 +31,18 @@ public sealed class DealAlert
 /// <summary>In-app alert list with deduplication, dismiss and snooze.</summary>
 public sealed class AlertCenter
 {
+    private const int MaxAlerts = 100;
+    private const int MaxSuppressed = 200;
+
     private readonly object _gate = new();
     private readonly List<DealAlert> _alerts = [];
+
+    // Dismissed/snoozed deals are also tracked here, keyed by fingerprint. The
+    // newest-only cap on _alerts can evict them, but the bounded set survives that
+    // eviction so an old dismissed deal cannot re-raise as a brand new alert.
+    private readonly LinkedList<DealAlert> _suppressed = new();
+    private readonly Dictionary<string, LinkedListNode<DealAlert>> _suppressedByFingerprint =
+        new(StringComparer.Ordinal);
 
     public event EventHandler? Changed;
 
@@ -47,44 +60,106 @@ public sealed class AlertCenter
                 .OrderByDescending(alert => alert.Profit).ToArray();
     }
 
-    public DealAlert Raise(Opportunity opportunity, DateTimeOffset now)
+    /// <summary>Raise an alert for the default (unattributed) character.</summary>
+    public DealAlert Raise(Opportunity opportunity, DateTimeOffset now) => Raise(opportunity, now, "");
+
+    /// <summary>
+    /// Raise an alert for a specific character. The character is part of the dedup
+    /// fingerprint, so one character's dismissal never suppresses another character's deal.
+    /// </summary>
+    public DealAlert Raise(Opportunity opportunity, DateTimeOffset now, string character)
     {
-        var fingerprint = $"{opportunity.Module}|{opportunity.ItemId}|{opportunity.Target}";
+        character ??= "";
+        var fingerprint = $"{character}|{opportunity.Module}|{opportunity.ItemId}|{opportunity.Target}";
         DealAlert result;
         var changed = false;
         lock (_gate)
         {
             // Include dismissed alerts: otherwise the next scan recreates a dismissed deal.
+            // Look in the suppressed set too, because a dismissed/snoozed record may already
+            // have been pushed out of the newest-only list.
             var existing = _alerts.FirstOrDefault(alert => alert.Fingerprint == fingerprint);
+            if (existing is null
+                && _suppressedByFingerprint.TryGetValue(fingerprint, out var suppressedNode))
+                existing = suppressedNode.Value;
+
             var change = existing is null ? 1d
                 : Math.Abs(existing.Profit - opportunity.ExpectedProfit) / Math.Max(1, Math.Abs(existing.Profit));
             if (existing is not null && change <= 0.05)
             {
                 if (!existing.Dismissed) existing.Roi = opportunity.RoiPercent;
                 result = existing; // deduplicated (and dismissal honoured) until profit moves materially
+                // If the record had been evicted, put it back so its snooze can still
+                // expire into a visible alert; it stays suppressed in the meantime.
+                if (!_alerts.Contains(existing))
+                {
+                    _alerts.Insert(0, existing);
+                    TrimNewest();
+                }
             }
             else
             {
-                if (existing is not null) _alerts.Remove(existing);
+                if (existing is not null)
+                {
+                    _alerts.Remove(existing);
+                    UntrackSuppressed(fingerprint);
+                }
                 result = new DealAlert
                 {
                     Id = Guid.NewGuid().ToString("N"),
                     Module = opportunity.Module,
                     ItemId = opportunity.ItemId,
                     Route = opportunity.Target,
+                    Character = character,
                     Profit = opportunity.ExpectedProfit,
                     Roi = opportunity.RoiPercent,
                     RaisedAt = now,
-                    Fingerprint = fingerprint
+                    Fingerprint = fingerprint,
+                    // A material profit move replaces the alert but must not silently
+                    // discard a snooze the user set on the previous record.
+                    SnoozedUntil = existing?.SnoozedUntil
                 };
                 _alerts.Insert(0, result);
-                if (_alerts.Count > 100) _alerts.RemoveRange(100, _alerts.Count - 100);
+                TrimNewest();
+                if (result.Dismissed || result.SnoozedUntil is not null) TrackSuppressed(result);
                 changed = true;
             }
         }
         // Subscribers may re-enter the alert list; never invoke them under the lock.
         if (changed) Changed?.Invoke(this, EventArgs.Empty);
         return result;
+    }
+
+    /// <summary>Keep only the 100 newest alerts in the visible list.</summary>
+    private void TrimNewest()
+    {
+        if (_alerts.Count > MaxAlerts) _alerts.RemoveRange(MaxAlerts, _alerts.Count - MaxAlerts);
+    }
+
+    /// <summary>Suppression keys are bounded FIFO so the set cannot grow without limit.</summary>
+    private void TrackSuppressed(DealAlert alert)
+    {
+        if (_suppressedByFingerprint.TryGetValue(alert.Fingerprint, out var node))
+        {
+            node.Value = alert;
+            _suppressed.Remove(node);
+            _suppressed.AddFirst(node);
+            return;
+        }
+        var added = _suppressed.AddFirst(alert);
+        _suppressedByFingerprint.Add(alert.Fingerprint, added);
+        while (_suppressed.Count > MaxSuppressed)
+        {
+            var oldest = _suppressed.Last!;
+            _suppressed.RemoveLast();
+            _suppressedByFingerprint.Remove(oldest.Value.Fingerprint);
+        }
+    }
+
+    private void UntrackSuppressed(string fingerprint)
+    {
+        if (!_suppressedByFingerprint.Remove(fingerprint, out var node)) return;
+        _suppressed.Remove(node);
     }
 
     public void Dismiss(string id)
@@ -94,7 +169,11 @@ public sealed class AlertCenter
         {
             var alert = _alerts.FirstOrDefault(entry => entry.Id == id);
             changed = alert is not null;
-            if (alert is not null) alert.Dismissed = true;
+            if (alert is not null)
+            {
+                alert.Dismissed = true;
+                TrackSuppressed(alert);
+            }
         }
         if (changed) Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -106,7 +185,11 @@ public sealed class AlertCenter
         {
             var alert = _alerts.FirstOrDefault(entry => entry.Id == id);
             changed = alert is not null;
-            if (alert is not null) alert.SnoozedUntil = until;
+            if (alert is not null)
+            {
+                alert.SnoozedUntil = until;
+                TrackSuppressed(alert);
+            }
         }
         if (changed) Changed?.Invoke(this, EventArgs.Empty);
     }

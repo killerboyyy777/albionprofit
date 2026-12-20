@@ -19,8 +19,11 @@
                 <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.TopN}" />
             </WrapPanel>
             <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <Label Content="Load preset" Style="{StaticResource FormLabelStyle}" />
+                <!-- Presets are global (keyed by name); only the weights they hold are per account/character. -->
+                <Label Content="Load preset" Style="{StaticResource FormLabelStyle}"
+                       ToolTip="Presets are shared across all accounts and characters." />
                 <ComboBox Width="150" Style="{StaticResource FormComboBoxStyle}"
+                          ToolTip="Presets are shared across all accounts and characters."
                           ItemsSource="{Binding Presets}" SelectedItem="{Binding PresetName}" />
                 <Label Content="Preset name" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="150" Margin="6,0,0,0" Style="{StaticResource FormTextBoxStyle}"

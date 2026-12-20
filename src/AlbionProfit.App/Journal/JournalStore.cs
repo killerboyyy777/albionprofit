@@ -455,6 +455,19 @@ public sealed class JournalStore : IAsyncDisposable
         }
     }
 
+    /// <summary>Closes open sessions left by a crash or forced kill before a restart.</summary>
+    public Task CloseStaleOpenSessionsAsync(string characterName, DateTimeOffset startedBeforeUtc,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync("""
+            UPDATE journal_sessions SET closed_utc = $closed
+            WHERE character_name = $character AND closed_utc IS NULL AND started_utc < $before;
+            """, command =>
+            {
+                command.Parameters.AddWithValue("$character", characterName);
+                command.Parameters.AddWithValue("$closed", Format(startedBeforeUtc));
+                command.Parameters.AddWithValue("$before", Format(startedBeforeUtc));
+            }, cancellationToken);
+
     public async Task<string?> GetOpenSessionAsync(string characterName, CancellationToken cancellationToken = default)
     {
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);

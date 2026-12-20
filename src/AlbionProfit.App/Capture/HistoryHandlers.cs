@@ -36,7 +36,9 @@ public sealed class StorageEventHandler
             string.Equals(c.Name, stamped.Character, StringComparison.Ordinal));
         if (character is not null)
         {
-            UiDispatch.Invoke(() =>
+            // Non-blocking marshal: the storage handler runs on the single capture
+            // pump, so waiting on the UI thread here would stall queued captures.
+            UiDispatch.BeginInvoke(() =>
                 character.MaterialsOnHand[stamped.ItemId] = Math.Max(0, stamped.Balance));
             await _profiles.SaveCharacterAsync(character, cancellationToken).ConfigureAwait(false);
         }

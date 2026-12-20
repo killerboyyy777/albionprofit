@@ -23,6 +23,11 @@ public sealed class JournalService
     public Task<long> AddAsync(JournalEntryInput input, CancellationToken cancellationToken = default) =>
         _store.AddDetailedAsync(input, cancellationToken);
 
+    /// <summary>Closes sessions a crash left open before the next startup session opens.</summary>
+    public Task CloseStaleOpenSessionsAsync(string characterName, DateTimeOffset startedBeforeUtc,
+        CancellationToken cancellationToken = default) =>
+        _store.CloseStaleOpenSessionsAsync(characterName, startedBeforeUtc, cancellationToken);
+
     public Task<bool> UpdateAsync(long id, JournalEntryInput input, CancellationToken cancellationToken = default) =>
         _store.UpdateDetailedAsync(id, input, cancellationToken);
 

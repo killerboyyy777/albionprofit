@@ -95,12 +95,16 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
 
     private bool _loadingPreset;
     private string? _pendingPreset;
+    private bool _suppressPresetSelection;
 
     public string PresetName
     {
         get => _presetName;
         set
         {
+            // Repopulating Presets briefly clears the TwoWay SelectedItem binding;
+            // ignore that transient null/auto-selection instead of loading a preset.
+            if (_suppressPresetSelection) return;
             if (!SetProperty(ref _presetName, value) || string.IsNullOrWhiteSpace(value)) return;
             _pendingPreset = value;
             // A selection made during a load is queued and applied when it finishes.
@@ -176,9 +180,23 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
 
     public async Task RefreshPresetsAsync()
     {
+        // Presets are global: the store keys them by name alone (name is the PK),
+        // while weights are per account/character. Reuse a name across characters.
         var presets = await AppServices.OptimizerStore.ListPresetsAsync().ConfigureAwait(true);
-        Presets.Clear();
-        foreach (var preset in presets) Presets.Add(preset.Name);
+        var selected = PresetName;
+        _suppressPresetSelection = true;
+        try
+        {
+            Presets.Clear();
+            foreach (var preset in presets) Presets.Add(preset.Name);
+        }
+        finally
+        {
+            _suppressPresetSelection = false;
+        }
+        // Clear() pushes null through the TwoWay SelectedItem into PresetName; restore
+        // the selected name silently after repopulating so Save does not need a retype.
+        SetPresetNameSilently(selected);
     }
 
     public async Task LoadPresetAsync(string name)

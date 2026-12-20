@@ -38,10 +38,19 @@ public sealed class IslandViewModel : INotifyPropertyChanged
             },
             _ => SelectedRow is not null);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
+        RefreshProfileValues();
+        // Plots, focus and farming spec are per character: follow header/detected
+        // switches instead of keeping the character that happened to be active at start.
+        AppServices.Sessions.CharacterSwitched += (_, _) => UiDispatch.BeginInvoke(RefreshProfileValues);
+    }
+
+    /// <summary>Re-read the island inputs owned by the active character.</summary>
+    private void RefreshProfileValues()
+    {
         var profile = AppServices.ActiveCharacter;
-        _plots = profile?.IslandSize ?? 1;
-        _focusPool = profile?.FocusPool ?? 30_000;
-        _farmingSpec = profile?.SpecLevels.GetValueOrDefault("island", 0) ?? 0;
+        Plots = profile?.IslandSize ?? 1;
+        FocusPool = profile?.FocusPool ?? 30_000;
+        FarmingSpec = profile?.SpecLevels.GetValueOrDefault("island", 0) ?? 0;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

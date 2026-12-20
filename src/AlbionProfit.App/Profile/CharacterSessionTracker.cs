@@ -89,10 +89,15 @@ public sealed class CharacterSessionTracker : IDisposable
     public Task ManualSwitchAsync(string name) => SwitchAsync(name, detected: false);
 
     /// <summary>Detected by the capture; cannot be overridden by a manual pin.</summary>
-    public Task DetectedChangeAsync(string name)
+    public async Task DetectedChangeAsync(string name)
     {
-        _captureActive = true;
-        return SwitchAsync(name, detected: true);
+        // Only lock manual switching once the profile actually accepted the detected
+        // identity. Setting the flag before the switch used to strand manual selection
+        // forever when the detected name was not in the profile (SwitchAsync returns
+        // without switching in that case).
+        await SwitchAsync(name, detected: true).ConfigureAwait(false);
+        if (_sessionId.Length > 0 && string.Equals(_character, name, StringComparison.Ordinal))
+            _captureActive = true;
     }
 
     public void DetectedChange(string name) => _ = DetectedChangeAsync(name);

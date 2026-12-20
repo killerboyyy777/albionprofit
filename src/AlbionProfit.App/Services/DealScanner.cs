@@ -84,7 +84,7 @@ public sealed class DealScanner : IDisposable
             _lastScan = at;
             Scans++;
             var opportunities = await _collector(cancellationToken).ConfigureAwait(false);
-            var character = "";
+            var character = AppServices.Sessions?.CurrentCharacter ?? "";
             var rules = _rules(character);
 
             foreach (var opportunity in opportunities)
@@ -96,7 +96,7 @@ public sealed class DealScanner : IDisposable
                 var matching = rules.Where(rule => WatchRuleMatcher.Matches(rule, opportunity)).ToArray();
                 if (rules.Count > 0 && matching.Length == 0) continue;
 
-                _alerts.Raise(opportunity, at);
+                _alerts.Raise(opportunity, at, character);
             }
         }
         finally

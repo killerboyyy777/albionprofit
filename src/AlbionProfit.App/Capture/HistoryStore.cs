@@ -13,9 +13,15 @@ public sealed class HistoryStore : IAsyncDisposable
     public const int GridRowLimit = 500;
 
     private readonly SqliteDatabase _db;
+    private Func<string, string, long>? _balanceFallback;
 
-    public HistoryStore(string databasePath)
+    /// <param name="balanceFallback">
+    /// Optional (character, itemId) -> authoritative balance. Used only when no history
+    /// row remains for that character/item, e.g. after age-based retention pruned them.
+    /// </param>
+    public HistoryStore(string databasePath, Func<string, string, long>? balanceFallback = null)
     {
+        _balanceFallback = balanceFallback;
         _db = new SqliteDatabase(databasePath, SqlitePragmaMode.WalNormal);
         using var create = _db.CreateCommand();
         create.CommandText = """
@@ -52,6 +58,16 @@ public sealed class HistoryStore : IAsyncDisposable
         create.ExecuteNonQuery();
     }
 
+    /// <summary>
+    /// Optional (character, itemId) -> authoritative balance lookup, wired by the app
+    /// from the character's MaterialsOnHand. Consulted only when no history row remains.
+    /// </summary>
+    public Func<string, string, long>? BalanceFallback
+    {
+        get => _balanceFallback;
+        set => _balanceFallback = value;
+    }
+
     public async Task AddStorageAsync(StorageChange change, CancellationToken cancellationToken = default)
     {
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -80,25 +96,31 @@ public sealed class HistoryStore : IAsyncDisposable
 
     public async Task<long> GetBalanceAsync(string character, string itemId, CancellationToken cancellationToken = default)
     {
+        long? stored = null;
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await using var command = _db.CreateCommand();
             command.CommandText = """
                 -- Use the last recorded balance: summing deltas is wrong once old
-                -- rows have been pruned by retention.
-                SELECT COALESCE((SELECT balance FROM storage_changes
-                                 WHERE character = $character AND item_id = $item
-                                 ORDER BY ts_ms DESC, id DESC LIMIT 1), 0);
+                -- rows have been pruned by retention. A missing row is distinguishable
+                -- from a stored zero so the caller can fall back to MaterialsOnHand.
+                SELECT balance FROM storage_changes
+                WHERE character = $character AND item_id = $item
+                ORDER BY ts_ms DESC, id DESC LIMIT 1;
                 """;
             command.Parameters.AddWithValue("$character", character);
             command.Parameters.AddWithValue("$item", itemId);
-            return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            if (result is not null && result is not DBNull) stored = (long)result;
         }
         finally
         {
             _db.Gate.Release();
         }
+
+        if (stored.HasValue) return stored.Value;
+        return _balanceFallback?.Invoke(character, itemId) ?? 0;
     }
 
     public async Task<IReadOnlyList<StorageChange>> QueryStorageAsync(

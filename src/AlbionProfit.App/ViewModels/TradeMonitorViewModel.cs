@@ -73,13 +73,16 @@ public sealed class TradeMonitorViewModel : INotifyPropertyChanged, IActivatable
 
     private async Task RefreshAsync()
     {
+        // Aggregate over the full filtered set, matching the CSV export; only the
+        // grid is capped at the store's paging limit.
         var trades = await AppServices.Events.QueryTradesAsync(
             MineOnly ? AppServices.Sessions.CurrentCharacter : null,
-            MineOnly ? AppServices.Sessions.CurrentSessionId : null).ConfigureAwait(true);
+            MineOnly ? AppServices.Sessions.CurrentSessionId : null,
+            limit: 0).ConfigureAwait(true);
 
         UiDispatch.Invoke(() =>
         {
-            Rows.ResetWith(trades);
+            Rows.ResetWith(trades.Take(EventStore.GridRowLimit));
             RowsView.Refresh();
 
             Ranking.Clear();

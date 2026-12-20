@@ -59,7 +59,7 @@ public sealed class RelayCommand : ICommand
             if (_onError is not null)
                 _onError(exception);
             else
-                System.Diagnostics.Debug.WriteLine($"Command failed: {exception}");
+                AlbionProfit.App.Capture.CaptureLog.WriteError(typeof(RelayCommand), exception);
         }
         finally
         {

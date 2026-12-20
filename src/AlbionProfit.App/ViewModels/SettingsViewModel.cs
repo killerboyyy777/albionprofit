@@ -68,7 +68,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
     public AlertSettings Alerts => AppServices.AlertSettings;
 
-    public string Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.1.0";
+    /// <summary>Informational version comes from Directory.Build.props, the same value the MSI uses.</summary>
+    public string Version => Assembly.GetExecutingAssembly()
+        .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.1.0";
 
     private async Task SaveAlertsAsync()
     {

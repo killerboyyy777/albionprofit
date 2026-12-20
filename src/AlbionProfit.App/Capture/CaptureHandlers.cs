@@ -44,8 +44,9 @@ public sealed class WalletHandler
         if (character is null || character.WalletSilver == domainEvent.Silver) return;
 
         var delta = domainEvent.Silver - character.WalletSilver;
-        // The live graph is bound to WPF controls; mutate it only on the dispatcher.
-        UiDispatch.Invoke(() => character.WalletSilver = domainEvent.Silver);
+        // The live graph is bound to WPF controls, but this runs on the single capture
+        // pump: marshal the property mutation without waiting on the UI thread.
+        UiDispatch.BeginInvoke(() => character.WalletSilver = domainEvent.Silver);
         await _profiles.SaveCharacterAsync(character).ConfigureAwait(false);
 
         if (string.Equals(_tracker.CurrentCharacter, domainEvent.Character, StringComparison.Ordinal))

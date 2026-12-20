@@ -75,11 +75,14 @@ public sealed class LootLogViewModel : INotifyPropertyChanged, IActivatable
     private async Task RefreshAsync()
     {
         var prefix = string.IsNullOrWhiteSpace(TierFilter) ? null : TierFilter.Trim().ToUpperInvariant() + "_";
-        var loots = await AppServices.Events.QueryLootsAsync(AppServices.Sessions.CurrentCharacter, null, prefix)
+        // Fetch the full filtered set once so the "All time" summary agrees with the
+        // CSV export (which also queries without a row limit). Only the grid is capped.
+        var loots = await AppServices.Events.QueryLootsAsync(
+            AppServices.Sessions.CurrentCharacter, null, prefix, limit: 0)
             .ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
-            Rows.ResetWith(loots);
+            Rows.ResetWith(loots.Take(EventStore.GridRowLimit));
             RowsView.Refresh();
 
             Players.Clear();

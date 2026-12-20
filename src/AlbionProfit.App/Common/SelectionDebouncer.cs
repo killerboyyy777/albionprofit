@@ -41,7 +41,7 @@ public sealed class SelectionDebouncer
         }
         catch (Exception exception)
         {
-            Debug.WriteLine($"Selection refresh failed: {exception}");
+            AlbionProfit.App.Capture.CaptureLog.WriteError(typeof(SelectionDebouncer), exception);
         }
     }
 }

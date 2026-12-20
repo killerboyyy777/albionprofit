@@ -48,12 +48,19 @@ public sealed class TransportViewModel : INotifyPropertyChanged
             },
             _ => SelectedRow is not null);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
+        RefreshProfileValues();
+        // These caps belong to the active character, not to the view model: follow
+        // header/detected switches the same way WatchlistViewModel follows them.
+        AppServices.Sessions.CharacterSwitched += (_, _) => UiDispatch.BeginInvoke(RefreshProfileValues);
+    }
+
+    /// <summary>Re-read the carry weight and budget owned by the active character.</summary>
+    private void RefreshProfileValues()
+    {
         var profile = AppServices.ActiveCharacter;
-        if (profile is not null)
-        {
-            _carryWeight = profile.CarryWeight;
-            _budget = profile.Budget;
-        }
+        if (profile is null) return;
+        CarryWeight = profile.CarryWeight;
+        Budget = profile.Budget;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

@@ -89,13 +89,16 @@ public sealed class GatheringViewModel : INotifyPropertyChanged, IActivatable
 
     private async Task RefreshAsync()
     {
+        // The resource totals and "All time" status cover every row; only the grid
+        // is limited to the store's page size, as with the CSV export.
         var rows = await AppServices.History.QueryGatheringAsync(
             AppServices.Sessions.CurrentCharacter,
             ThisSession ? AppServices.Sessions.CurrentSessionId : null,
-            Tier).ConfigureAwait(true);
+            Tier,
+            limit: 0).ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
-            Rows.ResetWith(rows);
+            Rows.ResetWith(rows.Take(HistoryStore.GridRowLimit));
             RowsView.Refresh();
 
             Resources.Clear();
@@ -105,7 +108,7 @@ public sealed class GatheringViewModel : INotifyPropertyChanged, IActivatable
                          .OrderByDescending(total => total.Value))
                 Resources.Add(total);
             var period = ThisSession ? "This session" : "All time";
-            Status = $"Gathers: {Rows.Count} | Units: {rows.Sum(row => row.Quantity)} | Silver: {rows.Sum(row => row.Value):N0} | Period: {period}";
+            Status = $"Gathers: {rows.Count} | Units: {rows.Sum(row => row.Quantity)} | Silver: {rows.Sum(row => row.Value):N0} | Period: {period}";
         });
     }
 

@@ -27,7 +27,10 @@ public sealed class CraftViewModel : INotifyPropertyChanged
 
     public CraftViewModel(bool refining)
     {
-        _dailyBonus = AlbionProfit.App.Calc.DailyBonus.Auto(DateTimeOffset.UtcNow);
+        RefreshDailyBonus();
+        // Keep the displayed bonus in step with a switch as well as with the clock;
+        // the authoritative recomputation happens on every calculation below.
+        AppServices.Sessions.CharacterSwitched += (_, _) => UiDispatch.BeginInvoke(RefreshDailyBonus);
         IsRefining = refining;
         Title = refining ? "Refining" : "Crafting";
         foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
@@ -168,9 +171,16 @@ public sealed class CraftViewModel : INotifyPropertyChanged
         StatusIsError = true;
     }
 
+    /// <summary>The daily bonus rolls over at 10:00 UTC; never keep a stale value.</summary>
+    private void RefreshDailyBonus() =>
+        DailyBonus = AlbionProfit.App.Calc.DailyBonus.Auto(DateTimeOffset.UtcNow);
+
     private async Task CalculateAsync()
     {
         if (string.IsNullOrWhiteSpace(ItemId)) return;
+        // Recompute on every pass: a session started before 10:00 UTC must not carry
+        // the pre-reset bonus for the rest of the day.
+        RefreshDailyBonus();
         Status = "Calculating…";
         try
         {

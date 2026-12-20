@@ -295,6 +295,11 @@ public static class AppServices
         _watchlistIds = await Watchlist.ListAsync(cancellationToken).ConfigureAwait(true);
 
         Sessions = new CharacterSessionTracker(Profiles, ProfileViewModel, Journal, RefreshHotSet);
+        // A crash or forced kill leaves the previous session open. Close it before
+        // opening the new one so no session is stuck open forever.
+        if (!string.IsNullOrWhiteSpace(ActiveCharacter?.Name))
+            await JournalService.CloseStaleOpenSessionsAsync(ActiveCharacter.Name, DateTimeOffset.UtcNow,
+                cancellationToken).ConfigureAwait(true);
         await Sessions.StartWithCharacterAsync(ActiveCharacter?.Name ?? "").ConfigureAwait(true);
         RefreshHotSet();
 
@@ -304,7 +309,12 @@ public static class AppServices
             SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
                 (double) task.Result.GetValueOrDefault(itemId), TaskScheduler.Default));
 
-        History = new HistoryStore(Path.Combine(StoreDirectory, "history.db"));
+        // Once retention has aged out all storage rows, the character's on-hand
+        // materials are the authority for the next running balance.
+        History = new HistoryStore(Path.Combine(StoreDirectory, "history.db"),
+            (character, itemId) => ProfileState.Characters
+                .FirstOrDefault(c => string.Equals(c.Name, character, StringComparison.Ordinal))
+                ?.MaterialsOnHand.GetValueOrDefault(itemId) ?? 0);
         StorageEvents = new StorageEventHandler(History, Profiles, ProfileState, Sessions);
         GatheringEvents = new GatheringEventHandler(History, JournalService, Sessions, itemId =>
             SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
@@ -334,7 +344,7 @@ public static class AppServices
         CaptureBus.Subscribe<WalletChangedEvent>(async domainEvent =>
         {
             await walletHandler.HandleAsync(domainEvent).ConfigureAwait(false);
-            UiDispatch.Invoke(() =>
+            UiDispatch.BeginInvoke(() =>
                 (Application.Current.MainWindow?.DataContext as MainWindowViewModel)?.RefreshWallet());
         });
 
@@ -376,6 +386,9 @@ public static class AppServices
         RetentionSettingsStore = new RetentionSettingsStore(Path.Combine(StoreDirectory, "retention.db"));
         RetentionSettings = await RetentionSettingsStore.LoadAsync(cancellationToken).ConfigureAwait(true);
         LoginStartup = new RegistryLoginStartup();
+        // The installer can write the HKCU Run key before this database exists. Adopt
+        // that choice on load so the first launch does not immediately delete it.
+        if (LoginStartup.IsEnabled) Lifecycle.StartAtLogin = true;
         GameWatcher = new GameLifecycleWatcher(
             GameLifecycleWatcher.DetectGameProcess, () => Lifecycle, OnGameStarted, OnGameStoppedAsync);
         ApplyLoginStartup();

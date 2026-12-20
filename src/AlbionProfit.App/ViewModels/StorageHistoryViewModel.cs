@@ -100,16 +100,19 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
 
     private async Task RefreshAsync()
     {
+        // One unlimited query feeds both the summary and the grid so the on-screen
+        // totals cannot drift from the full CSV export past the paging limit.
         var rows = await AppServices.History.QueryStorageAsync(
             AppServices.Sessions.CurrentCharacter,
             string.IsNullOrWhiteSpace(Container) ? null : Container.Trim(),
             CityFilter,
-            string.IsNullOrWhiteSpace(Item) ? null : Item.Trim()).ConfigureAwait(true);
+            string.IsNullOrWhiteSpace(Item) ? null : Item.Trim(),
+            limit: 0).ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
-            Rows.ResetWith(rows);
+            Rows.ResetWith(rows.Take(HistoryStore.GridRowLimit));
             RowsView.Refresh();
-            Status = $"Changes: {Rows.Count} | Balance: {(Rows.FirstOrDefault()?.Balance ?? 0):N0} | Period: All time";
+            Status = $"Changes: {rows.Count} | Balance: {(rows.FirstOrDefault()?.Balance ?? 0):N0} | Period: All time";
         });
     }
 
