@@ -1,0 +1,118 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="AlbionProfit"
+           Manufacturer="AlbionProfit"
+           Version="0.1.0.0"
+           UpgradeCode="D6F3B2A1-5C4E-4A7B-9E21-0F8B6A4D3C10"
+           Scope="perUser"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of AlbionProfit is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon" SourceFile="..\src\AlbionProfit.App\AlbionProfit.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+
+    <!-- Optional choices (set by Install-AlbionProfit.ps1 or msiexec properties). -->
+    <Property Id="INSTALLDESKTOP_SHORTCUT" Value="0" Secure="yes" />
+    <Property Id="RUNATLOGIN" Value="0" Secure="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="AlbionProfit" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AlbionProfitMenu" Name="AlbionProfit">
+        <Component Id="StartMenuShortcut" Guid="*">
+          <Shortcut Id="StartMenuApp" Name="AlbionProfit" Description="AlbionProfit market toolkit"
+                    Target="[INSTALLFOLDER]AlbionProfit.App.exe" WorkingDirectory="INSTALLFOLDER"
+                    Icon="AppIcon" />
+          <RegistryValue Root="HKCU" Key="Software\AlbionProfit\Setup" Name="StartMenuShortcut"
+                         Type="integer" Value="1" KeyPath="yes" />
+          <RemoveFolder Id="RemoveAlbionProfitMenu" Directory="AlbionProfitMenu" On="uninstall" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="*" Condition="INSTALLDESKTOP_SHORTCUT=1">
+        <Shortcut Id="DesktopApp" Name="AlbionProfit" Description="AlbionProfit market toolkit"
+                  Target="[INSTALLFOLDER]AlbionProfit.App.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\AlbionProfit\Setup" Name="DesktopShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <!-- Authoritative per-user Apps & features entry. Windows Installer may also place
+         its own ARP key under HKLM; this HKCU key carries the full contract and is
+         created/updated on install/upgrade and removed on uninstall. -->
+    <Component Id="ArpRegistration" Guid="3B52E711-803F-4F67-8D02-DB36E2570C73">
+      <RegistryKey Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]">
+        <RegistryValue Name="DisplayName" Type="string" Value="AlbionProfit" KeyPath="yes" />
+        <RegistryValue Name="DisplayVersion" Type="string" Value="0.1.0.0" />
+        <RegistryValue Name="Publisher" Type="string" Value="AlbionProfit" />
+        <RegistryValue Name="DisplayIcon" Type="string" Value="[INSTALLFOLDER]AlbionProfit.App.exe,0" />
+        <RegistryValue Name="EstimatedSize" Type="integer" Value="71520" />
+        <RegistryValue Name="InstallLocation" Type="string" Value="[INSTALLFOLDER]" />
+        <RegistryValue Name="UninstallString" Type="string" Value="MsiExec.exe /X[ProductCode]" />
+        <RegistryValue Name="QuietUninstallString" Type="string" Value="MsiExec.exe /X[ProductCode] /qn" />
+        <RegistryValue Name="NoModify" Type="integer" Value="1" />
+        <RegistryValue Name="NoRepair" Type="integer" Value="1" />
+        <RegistryValue Name="WindowsInstaller" Type="integer" Value="1" />
+      </RegistryKey>
+    </Component>
+
+    <Component Id="RunAtLogin" Guid="*" Directory="TARGETDIR" Condition="RUNATLOGIN=1">
+      <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                     Name="AlbionProfit" Type="string"
+                     Value="&quot;[INSTALLFOLDER]AlbionProfit.App.exe&quot; --minimized" KeyPath="yes" />
+    </Component>
+
+    <!-- Only program files: store\*.db and cache are created at runtime and survive upgrades/uninstall. -->
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <!-- Per-user components need an HKCU key path (ICE38). -->
+      <Component Id="AppExecutable" Guid="45501F3F-B8B7-4C25-8A86-C7C304076699">
+        <RegistryValue Root="HKCU" Key="Software\AlbionProfit\Setup\Files" Name="AppExecutable"
+                       Type="integer" Value="1" KeyPath="yes" />
+        <File Id="AlbionProfitExe" Source="$(var.PublishDir)AlbionProfit.App.exe" KeyPath="no" />
+      </Component>
+      <Component Id="Attribution" Guid="A4386731-FED4-4337-8209-45D8928FEE53">
+        <RegistryValue Root="HKCU" Key="Software\AlbionProfit\Setup\Files" Name="Attribution"
+                       Type="integer" Value="1" KeyPath="yes" />
+        <File Id="AttributionFile" Source="..\data\ATTRIBUTION.md" KeyPath="no" />
+      </Component>
+      <Component Id="DatasetHashes" Guid="7158CDBF-0237-43F4-BFB0-0E0D937A8AC5">
+        <RegistryValue Root="HKCU" Key="Software\AlbionProfit\Setup\Files" Name="DatasetHashes"
+                       Type="integer" Value="1" KeyPath="yes" />
+        <File Id="DatasetHashFile" Source="..\data\datasets.sha256" KeyPath="no" />
+      </Component>
+      <Component Id="NpcapHelper" Guid="952C05D8-CE76-4F44-9A29-D61891D08EFF">
+        <RegistryValue Root="HKCU" Key="Software\AlbionProfit\Setup\Files" Name="NpcapHelper"
+                       Type="integer" Value="1" KeyPath="yes" />
+        <File Id="NpcapHelperFile" Source="Install-Npcap.ps1" KeyPath="no" />
+      </Component>
+      <Component Id="RemoveInstallDirs" Guid="*">
+        <RegistryValue Root="HKCU" Key="Software\AlbionProfit\Setup" Name="RemoveInstallDirs"
+                       Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFolder Id="RemoveINSTALLFOLDER" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Main" Title="AlbionProfit" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="ArpRegistration" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="RunAtLogin" />
+    </Feature>
+
+    <UI>
+      <ui:WixUI Id="WixUI_InstallDir" />
+    </UI>
+    <UIRef Id="WixUI_ErrorProgressText" />
+  </Package>
+</Wix>

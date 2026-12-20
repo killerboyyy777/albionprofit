@@ -24,12 +24,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Publish self-contained single-file
-        run: dotnet publish src/AlbionProfit.App/AlbionProfit.App.csproj -c Release -p:PublishProfile=win-x64 -o publish
-
-      - name: Zip build
+      - name: Build installer and portable ZIP
         shell: pwsh
-        run: Compress-Archive -Path publish/* -DestinationPath AlbionProfit-win-x64.zip
+        run: ./installer/build-installer.ps1
 
       - name: Create GitHub release
         shell: pwsh
@@ -37,4 +34,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create $env:RELEASE_TAG AlbionProfit-win-x64.zip --title "AlbionProfit $env:RELEASE_TAG" --generate-notes
+          gh release create $env:RELEASE_TAG `
+            artifacts/AlbionProfitSetup.msi `
+            artifacts/Install-AlbionProfit.ps1 `
+            artifacts/Install-Npcap.ps1 `
+            artifacts/AlbionProfit-win-x64.zip `
+            --title "AlbionProfit $env:RELEASE_TAG" --generate-notes

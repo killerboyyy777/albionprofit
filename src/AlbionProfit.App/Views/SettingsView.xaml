@@ -6,6 +6,8 @@
         <TextBlock Margin="0,10,0,0" Style="{StaticResource ModuleDescriptionStyle}"
                    Text="Capture source: Npcap adapters or raw sockets, like Statistics Analysis. Backends are injected; Npcap still needs the ported packet library and administrator rights." />
 
+        <TextBlock Margin="0,6,0,0" Style="{StaticResource ModuleDescriptionStyle}"
+                   Text="{Binding BackendStatus}" TextWrapping="Wrap" />
         <CheckBox Margin="0,12,0,0" Content="Start capture at launch (on by default)" IsChecked="{Binding StartCapture}"
                   Foreground="{StaticResource SolidColorBrush.Text.1}" />
         <TextBlock Margin="0,6,0,0" Style="{StaticResource ModuleDescriptionStyle}"

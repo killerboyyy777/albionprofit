@@ -20,6 +20,7 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 - `src/AlbionProfit.App/Profile/` — account settings, per-character profiles, gameinfo resolver and `CharacterSessionTracker`.
 - `src/AlbionProfit.App/Journal/` — journal store. Its schema is a durable contract.
 - `data/` — downloaded datasets (JSON gitignored); sources and licenses are in `data/ATTRIBUTION.md`. `cache/` and `store/` are runtime state and gitignored.
+- `installer/` — WiX per-user MSI (`Product.wxs`, `AlbionProfit.Installer.wixproj`), install/Npcap helper scripts and `build-installer.ps1`; `artifacts/` holds the MSI, helpers and portable ZIP.
 
 ## Capture invariants
 
@@ -72,6 +73,10 @@ Native WPF on `net8.0-windows` with `UseWPF`; the web project is gone. The shell
 ## Character and session invariant
 
 Account settings are shared; character settings are per name. `CharacterSessionTracker` owns the active character: a detected in-game change always wins over a manual pin, closes the previous character's session, starts a new one, updates the header, refreshes the hot set and stamps later events. Journal rows and period buckets carry the character and session; combined views sum across characters but never mix sessions. Capture integrations implement `ICharacterChangeSource` and call `ObserveLiveOrderAsync(..., characterName)`.
+
+## Installer invariants
+
+The WiX MSI is per-user (no `ALLUSERS`) and installs to `%LOCALAPPDATA%\Programs\AlbionProfit` without admin. It authors the full Apps & features entry under `HKCU\...\Uninstall\[ProductCode]` (display fields, icon, size, install location, quiet and normal uninstall commands); Windows may mirror a second entry under HKLM, and both share the product code so uninstalling from either removes both. It owns only program files; `store\*.db` and `cache\` are created at runtime and survive upgrades and uninstall. The Start Menu shortcut is always installed; the desktop shortcut and the HKCU Run entry (`--minimized`) are optional public properties (`INSTALLDESKTOP_SHORTCUT`, `RUNATLOGIN`) that default off. Npcap is never bundled: `Install-Npcap.ps1` checks the official uninstall keys, and only downloads and launches the official signed installer after consent, verifying its Authenticode signature. The app never requests elevation; a missing or restricted backend is reported in Settings while the REST-driven toolkit stays usable, and an elevated game needs elevated capture. `build-installer.ps1` is the single entry point for the MSI, helper scripts and portable ZIP; the `v*` release workflow attaches all four artifacts.
 
 ## Retention invariant
 

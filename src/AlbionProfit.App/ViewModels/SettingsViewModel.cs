@@ -39,6 +39,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         set => SetProperty(ref _status, value);
     }
 
+    /// <summary>Backend availability without requesting elevation.</summary>
+    public string BackendStatus => NpcapDetector.Describe()
+        + " If the game itself runs elevated, capture needs elevation too.";
+
     public ICommand StartCommand { get; }
 
     public ICommand StopCommand { get; }
