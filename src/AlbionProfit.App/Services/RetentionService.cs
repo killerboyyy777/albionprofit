@@ -10,7 +10,10 @@ public sealed class RetentionService
     private readonly HistoryStore _history;
     private readonly JournalStore _journal;
     private readonly Func<RetentionSettings> _settings;
+    private readonly object _sync = new();
+    private readonly List<Task> _passes = [];
     private Timer? _timer;
+    private CancellationTokenSource? _cts;
 
     public RetentionService(EventStore events, HistoryStore history, JournalStore journal,
         Func<RetentionSettings> settings)
@@ -24,14 +27,44 @@ public sealed class RetentionService
     public void Start()
     {
         _timer?.Dispose();
-        _ = ApplyAsync();
-        _timer = new Timer(_ => _ = ApplyAsync(), null, TimeSpan.FromHours(24), TimeSpan.FromHours(24));
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+        var token = _cts.Token;
+        QueuePass(token);
+        _timer = new Timer(_ => QueuePass(token), null, TimeSpan.FromHours(24), TimeSpan.FromHours(24));
     }
 
+    private void QueuePass(CancellationToken token)
+    {
+        lock (_sync)
+        {
+            _passes.RemoveAll(pass => pass.IsCompleted);
+            _passes.Add(ApplyAsync(token));
+        }
+    }
+
+    /// <summary>
+    /// Stops new passes, cancels the ones in flight and waits for them with a bounded
+    /// timeout. The timer alone used to leave a prune writing to stores being disposed.
+    /// </summary>
     public void Stop()
     {
         _timer?.Dispose();
         _timer = null;
+        _cts?.Cancel();
+        Task[] passes;
+        lock (_sync)
+        {
+            passes = _passes.ToArray();
+            _passes.Clear();
+        }
+        foreach (var pass in passes)
+        {
+            try { pass.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); }
+            catch (Exception) { /* shutdown must not hang on a retention pass */ }
+        }
+        _cts?.Dispose();
+        _cts = null;
     }
 
     public async Task ApplyAsync(CancellationToken cancellationToken = default)
@@ -44,6 +77,10 @@ public sealed class RetentionService
             await _events.PruneAsync(cutoff, cancellationToken).ConfigureAwait(false);
             await _history.PruneAsync(cutoff, cancellationToken).ConfigureAwait(false);
             await _journal.PruneSessionsWithEntriesAsync(cutoff, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Stop() cancelled a pass; no warning needed during shutdown.
         }
         catch (Exception exception)
         {

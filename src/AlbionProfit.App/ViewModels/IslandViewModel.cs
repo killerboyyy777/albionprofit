@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Data;
 using System.Windows.Input;
 using AlbionProfit.App.Calc;
+using AlbionProfit.App.Capture;
 using AlbionProfit.App.Common;
 using AlbionProfit.App.Profile;
 using AlbionProfit.App.Data;
@@ -23,6 +24,7 @@ public sealed class IslandViewModel : INotifyPropertyChanged
     private bool _statusIsError;
     private bool _hasMissingPrices;
     private string _missingPriceText = "";
+    private bool _refreshingProfile;
 
     public IslandViewModel()
     {
@@ -42,15 +44,46 @@ public sealed class IslandViewModel : INotifyPropertyChanged
         // Plots, focus and farming spec are per character: follow header/detected
         // switches instead of keeping the character that happened to be active at start.
         AppServices.Sessions.CharacterSwitched += (_, _) => UiDispatch.BeginInvoke(RefreshProfileValues);
+        // Saving in the Profile tab changes these values without switching characters.
+        AppServices.Sessions.CharacterUpdated += (_, _) => UiDispatch.BeginInvoke(RefreshProfileValues);
     }
 
     /// <summary>Re-read the island inputs owned by the active character.</summary>
     private void RefreshProfileValues()
     {
         var profile = AppServices.ActiveCharacter;
-        Plots = profile?.IslandSize ?? 1;
-        FocusPool = profile?.FocusPool ?? 30_000;
-        FarmingSpec = profile?.SpecLevels.GetValueOrDefault("island", 0) ?? 0;
+        _refreshingProfile = true;
+        try
+        {
+            Plots = profile?.IslandSize ?? 1;
+            FocusPool = profile?.FocusPool ?? 30_000;
+            FarmingSpec = profile?.SpecLevels.GetValueOrDefault("island", 0) ?? 0;
+        }
+        finally
+        {
+            _refreshingProfile = false;
+        }
+    }
+
+    /// <summary>
+    /// Edited island inputs belong to the active character: write them back and persist
+    /// instead of keeping a detached copy that is lost on the next switch. Refresh
+    /// assignments are suppressed so re-reading the profile does not write it straight back.
+    /// </summary>
+    private async void PersistProfileValue(Action<CharacterProfile> apply)
+    {
+        if (_refreshingProfile) return;
+        var profile = AppServices.ActiveCharacter;
+        if (profile is null) return;
+        apply(profile);
+        try
+        {
+            await AppServices.Profiles.SaveCharacterAsync(profile).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            CaptureLog.WriteError(typeof(IslandViewModel), exception);
+        }
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -69,11 +102,40 @@ public sealed class IslandViewModel : INotifyPropertyChanged
 
     public bool Watered { get => _watered; set => SetProperty(ref _watered, value); }
 
-    public int FarmingSpec { get => _farmingSpec; set => SetProperty(ref _farmingSpec, value); }
+    public int FarmingSpec
+    {
+        get => _farmingSpec;
+        set
+        {
+            if (!SetProperty(ref _farmingSpec, value)) return;
+            // Zero means "not learned"; never persist it as a real spec level.
+            PersistProfileValue(profile =>
+            {
+                if (value > 0) profile.SpecLevels["island"] = value;
+                else profile.SpecLevels.Remove("island");
+            });
+        }
+    }
 
-    public int Plots { get => _plots; set => SetProperty(ref _plots, value); }
+    public int Plots
+    {
+        get => _plots;
+        set
+        {
+            if (!SetProperty(ref _plots, value)) return;
+            PersistProfileValue(profile => profile.IslandSize = value);
+        }
+    }
 
-    public int FocusPool { get => _focusPool; set => SetProperty(ref _focusPool, value); }
+    public int FocusPool
+    {
+        get => _focusPool;
+        set
+        {
+            if (!SetProperty(ref _focusPool, value)) return;
+            PersistProfileValue(profile => profile.FocusPool = value);
+        }
+    }
 
     public IslandResult? SelectedRow
     {

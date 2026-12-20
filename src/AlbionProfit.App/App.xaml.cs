@@ -8,9 +8,23 @@ public partial class App : Application
 {
     private TrayService? _tray;
 
+    // Held for the lifetime of the process. A second instance must never reach the
+    // startup stale-session sweep, which would close this instance's live session.
+    private static Mutex? _singleInstanceMutex;
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // Claim the guard before any store is opened or any session is closed.
+        _singleInstanceMutex = new Mutex(true, @"Local\AlbionProfit_SingleInstance", out var createdNew);
+        if (!createdNew)
+        {
+            MessageBox.Show("AlbionProfit is already running.", "AlbionProfit",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            Shutdown(0);
+            return;
+        }
+
         try
         {
             await AppServices.InitializeAsync().ConfigureAwait(true);
@@ -50,6 +64,19 @@ public partial class App : Application
             AppServices.Capture?.Dispose();
             Task.Run(async () =>
             {
+                // Queued handlers read Sessions.CurrentSessionId when they start. Drain
+                // the bus before the session is closed, otherwise a handler that starts
+                // after the close can stamp rows with session_id = ''.
+                try
+                {
+                    await AppServices.CaptureBus.DisposeAsync().AsTask()
+                        .WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    // A slow handler must not block shutdown indefinitely.
+                }
+
                 await AppServices.StopBackgroundServicesAsync().ConfigureAwait(false);
                 await AppServices.Sessions.CloseActiveSessionAsync().ConfigureAwait(false);
                 await AppServices.FlushAsync().ConfigureAwait(false);

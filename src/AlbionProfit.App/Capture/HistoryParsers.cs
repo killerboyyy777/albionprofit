@@ -31,7 +31,8 @@ public static class StorageEventParser
 
     private static long Number(IReadOnlyDictionary<byte, object> parameters, byte key) =>
         parameters.TryGetValue(key, out var raw)
-        && long.TryParse(raw?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
+        && long.TryParse(Convert.ToString(raw, CultureInfo.InvariantCulture),
+            NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
             ? value : 0;
 }
 
@@ -56,7 +57,8 @@ public static class GatheringEventParser
 
     private static long Number(IReadOnlyDictionary<byte, object> parameters, byte key) =>
         parameters.TryGetValue(key, out var raw)
-        && long.TryParse(raw?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
+        && long.TryParse(Convert.ToString(raw, CultureInfo.InvariantCulture),
+            NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
             ? value : 0;
 
     private static int InferTier(string id)

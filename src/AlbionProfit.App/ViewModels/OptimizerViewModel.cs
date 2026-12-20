@@ -119,7 +119,11 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
 
     private void SetPresetNameSilently(string name)
     {
-        if (string.Equals(_presetName, name, StringComparison.Ordinal)) return;
+        // Always raise, even when the value is unchanged: Presets.Clear() pushes null
+        // through the TwoWay SelectedItem binding, so the ComboBox can stay unselected
+        // while PresetName still holds the restored name. Re-raising reselects it.
+        // PresetName is itself the selected-preset property, so no second notification
+        // is needed here.
         _presetName = name;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PresetName)));
     }

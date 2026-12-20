@@ -91,6 +91,7 @@ public static class LootEventParser
 
     private static long Number(IReadOnlyDictionary<byte, object> parameters, byte key) =>
         parameters.TryGetValue(key, out var raw)
-        && long.TryParse(raw?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
+        && long.TryParse(Convert.ToString(raw, CultureInfo.InvariantCulture),
+            NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
             ? value : 0;
 }

@@ -58,20 +58,23 @@ public sealed class SnapshotService
 
     public AodpQuery DefaultQuery => new() { Locations = _options.Locations, Qualities = _options.Qualities };
 
-    public async Task<int> RefreshBaselineAsync(IReadOnlyList<string> marketableIds, CancellationToken cancellationToken = default)
+    public async Task<int> RefreshBaselineAsync(IReadOnlyList<string> marketableIds,
+        CancellationToken cancellationToken = default, string? server = null)
     {
-        var written = await RefreshAsync(marketableIds, DefaultQuery, cancellationToken).ConfigureAwait(false);
+        server ??= _options.Server;
+        var written = await RefreshAsync(marketableIds, DefaultQuery, cancellationToken, server).ConfigureAwait(false);
         // AodpClient batches ids internally; refresh the whole universe so no item keeps normal = 0.
-        await RefreshNormalsAsync(marketableIds, cancellationToken).ConfigureAwait(false);
-        await _store.SetLastRefreshAsync(_options.Server, "baseline", _time.UtcNow, cancellationToken).ConfigureAwait(false);
+        await RefreshNormalsAsync(marketableIds, cancellationToken, server).ConfigureAwait(false);
+        await _store.SetLastRefreshAsync(server, "baseline", _time.UtcNow, cancellationToken).ConfigureAwait(false);
         return written;
     }
 
     /// <summary>Builds and stores the monthly normal price per item/quality from daily history.</summary>
     public async Task<int> RefreshNormalsAsync(
-        IReadOnlyList<string> itemIds, CancellationToken cancellationToken = default)
+        IReadOnlyList<string> itemIds, CancellationToken cancellationToken = default, string? server = null)
     {
         if (itemIds.Count == 0) return 0;
+        server ??= _options.Server;
         var query = new AodpQuery
         {
             Locations = _options.Locations,
@@ -79,7 +82,7 @@ public sealed class SnapshotService
             TimeScale = "24",
             Count = 30
         };
-        var blocks = await _client.GetHistoryDataAsync(itemIds, query, cancellationToken).ConfigureAwait(false);
+        var blocks = await _client.GetHistoryDataAsync(itemIds, query, cancellationToken, server).ConfigureAwait(false);
         var now = _time.UtcNow;
         var normals = new List<MarketNormal>();
         foreach (var group in blocks.GroupBy(block => (block.ItemId, block.Quality)))
@@ -94,17 +97,19 @@ public sealed class SnapshotService
                 .ToArray();
             var normal = PriceCleaner.MonthlyNormal(points, now);
             if (normal <= 0) continue;
-            normals.Add(new MarketNormal(_options.Server, group.Key.ItemId, group.Key.Quality, normal,
+            normals.Add(new MarketNormal(server, group.Key.ItemId, group.Key.Quality, normal,
                 PriceCleaner.Volume7d(points, now), now));
         }
-        await _store.SetNormalsAsync(_options.Server, normals, cancellationToken).ConfigureAwait(false);
+        await _store.SetNormalsAsync(server, normals, cancellationToken).ConfigureAwait(false);
         return normals.Count;
     }
 
-    public async Task<int> RefreshHotSetAsync(IReadOnlyList<string> hotIds, CancellationToken cancellationToken = default)
+    public async Task<int> RefreshHotSetAsync(IReadOnlyList<string> hotIds,
+        CancellationToken cancellationToken = default, string? server = null)
     {
-        var written = await RefreshAsync(hotIds, DefaultQuery, cancellationToken).ConfigureAwait(false);
-        await _store.SetLastRefreshAsync(_options.Server, "hotset", _time.UtcNow, cancellationToken).ConfigureAwait(false);
+        server ??= _options.Server;
+        var written = await RefreshAsync(hotIds, DefaultQuery, cancellationToken, server).ConfigureAwait(false);
+        await _store.SetLastRefreshAsync(server, "hotset", _time.UtcNow, cancellationToken).ConfigureAwait(false);
         return written;
     }
 
@@ -112,14 +117,18 @@ public sealed class SnapshotService
     public Task<IReadOnlyList<MarketQuote>> GetQuotesAsync(
         IReadOnlyList<string> itemIds,
         AodpQuery? query = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? server = null)
     {
         ArgumentNullException.ThrowIfNull(itemIds);
+        server ??= _options.Server;
         var resolvedQuery = query ?? DefaultQuery;
-        var key = CoalescingKey(itemIds, resolvedQuery);
+        // The server is part of the coalescing signature: an in-flight read for the old
+        // server must not be handed to a caller after a rebind.
+        var key = CoalescingKey(itemIds, resolvedQuery, server);
         var lazy = _inFlight.GetOrAdd(key, _ => new Lazy<Task<IReadOnlyList<MarketQuote>>>(
             // Shared work must not be cancelled by the first caller's token.
-            () => LoadQuotesAsync(itemIds, resolvedQuery, CancellationToken.None),
+            () => LoadQuotesAsync(itemIds, resolvedQuery, CancellationToken.None, server),
             LazyThreadSafetyMode.ExecutionAndPublication));
 
         var task = lazy.Value;
@@ -140,11 +149,13 @@ public sealed class SnapshotService
         long buyPriceMax,
         DateTimeOffset? observedAt = null,
         CancellationToken cancellationToken = default,
-        string characterName = "")
+        string characterName = "",
+        string? server = null)
     {
+        server ??= _options.Server;
         var now = _time.UtcNow;
         var quote = new MarketQuote(
-            _options.Server, itemId, location, quality,
+            server, itemId, location, quality,
             sellPriceMin, observedAt, buyPriceMax, observedAt,
             now, QuoteSource.Live, (now + _options.LiveFreshnessTtl).ToUnixTimeMilliseconds(),
             characterName);
@@ -164,22 +175,27 @@ public sealed class SnapshotService
         {
             try
             {
+                // Pin this iteration's server. RebindServerAsync may change the live
+                // option while a refresh is in flight; every read and write below must
+                // stay on the server the iteration started with.
+                var server = _options.Server;
                 var now = _time.UtcNow;
-                var lastBaseline = await _store.GetLastRefreshAsync(_options.Server, "baseline", cancellationToken).ConfigureAwait(false);
-                var lastHot = await _store.GetLastRefreshAsync(_options.Server, "hotset", cancellationToken).ConfigureAwait(false);
+                var lastBaseline = await _store.GetLastRefreshAsync(server, "baseline", cancellationToken).ConfigureAwait(false);
+                var lastHot = await _store.GetLastRefreshAsync(server, "hotset", cancellationToken).ConfigureAwait(false);
 
                 // The hot set is what the views actually use, so refresh it before the
                 // full-catalogue baseline: a due baseline must not delay profile items.
                 if (lastHot is null || now - lastHot.Value >= _options.HotSetInterval)
-                    await RefreshHotSetAsync(await hotSetProvider(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+                    await RefreshHotSetAsync(await hotSetProvider(cancellationToken).ConfigureAwait(false),
+                        cancellationToken, server).ConfigureAwait(false);
 
                 if (IsBaselineDue(now, lastBaseline))
-                    await RefreshBaselineAsync(catalog.MarketableIds, cancellationToken).ConfigureAwait(false);
+                    await RefreshBaselineAsync(catalog.MarketableIds, cancellationToken, server).ConfigureAwait(false);
 
                 // Recompute after the work: stale pre-refresh state produced a 1 s busy loop.
                 var nextNow = _time.UtcNow;
-                var refreshedBaseline = await _store.GetLastRefreshAsync(_options.Server, "baseline", cancellationToken).ConfigureAwait(false);
-                var refreshedHot = await _store.GetLastRefreshAsync(_options.Server, "hotset", cancellationToken).ConfigureAwait(false);
+                var refreshedBaseline = await _store.GetLastRefreshAsync(server, "baseline", cancellationToken).ConfigureAwait(false);
+                var refreshedHot = await _store.GetLastRefreshAsync(server, "hotset", cancellationToken).ConfigureAwait(false);
                 await _time.DelayAsync(DelayUntil(nextNow, refreshedBaseline, refreshedHot), cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -231,12 +247,13 @@ public sealed class SnapshotService
         return delay > TimeSpan.Zero ? delay : TimeSpan.FromSeconds(1);
     }
 
-    private async Task<int> RefreshAsync(IReadOnlyList<string> itemIds, AodpQuery query, CancellationToken cancellationToken)
+    private async Task<int> RefreshAsync(IReadOnlyList<string> itemIds, AodpQuery query,
+        CancellationToken cancellationToken, string server)
     {
         if (itemIds.Count == 0) return 0;
 
         var now = _time.UtcNow;
-        var fresh = await _store.GetFreshKeysAsync(_options.Server, now.ToUnixTimeMilliseconds(), cancellationToken)
+        var fresh = await _store.GetFreshKeysAsync(server, now.ToUnixTimeMilliseconds(), cancellationToken)
             .ConfigureAwait(false);
 
         var needed = itemIds
@@ -245,14 +262,14 @@ public sealed class SnapshotService
             .ToArray();
         if (needed.Length == 0) return 0;
 
-        var prices = await _client.GetPricesAsync(needed, query, cancellationToken).ConfigureAwait(false);
+        var prices = await _client.GetPricesAsync(needed, query, cancellationToken, server).ConfigureAwait(false);
         var restFreshUntil = (now + _options.RestFreshnessTtl).ToUnixTimeMilliseconds();
         var quotes = new List<MarketQuote>();
         foreach (var price in prices)
         {
             if (fresh.Contains(MarketQuote.KeyFor(price.ItemId, price.City, price.Quality))) continue; // live wins
             quotes.Add(new MarketQuote(
-                _options.Server,
+                server,
                 price.ItemId,
                 price.City,
                 price.Quality,
@@ -272,16 +289,17 @@ public sealed class SnapshotService
     }
 
     private async Task<IReadOnlyList<MarketQuote>> LoadQuotesAsync(
-        IReadOnlyList<string> itemIds, AodpQuery query, CancellationToken cancellationToken)
+        IReadOnlyList<string> itemIds, AodpQuery query, CancellationToken cancellationToken, string server)
     {
-        await RefreshAsync(itemIds, query, cancellationToken).ConfigureAwait(false);
-        return await _store.GetQuotesAsync(_options.Server, itemIds, query.Locations, query.Qualities, cancellationToken)
+        await RefreshAsync(itemIds, query, cancellationToken, server).ConfigureAwait(false);
+        return await _store.GetQuotesAsync(server, itemIds, query.Locations, query.Qualities, cancellationToken)
             .ConfigureAwait(false);
     }
 
-    private static string CoalescingKey(IReadOnlyList<string> itemIds, AodpQuery query)
+    private static string CoalescingKey(IReadOnlyList<string> itemIds, AodpQuery query, string server)
     {
-        var input = string.Join("|", itemIds.OrderBy(id => id, StringComparer.Ordinal)) + "?" + query.ToQueryString();
+        var input = server + "|" + string.Join("|", itemIds.OrderBy(id => id, StringComparer.Ordinal))
+                    + "?" + query.ToQueryString();
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
     }
 

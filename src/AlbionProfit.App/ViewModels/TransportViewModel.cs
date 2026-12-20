@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Data;
 using System.Windows.Input;
 using AlbionProfit.App.Calc;
+using AlbionProfit.App.Capture;
 using AlbionProfit.App.Common;
 using AlbionProfit.App.Profile;
 using AlbionProfit.App.Data;
@@ -23,6 +24,7 @@ public sealed class TransportViewModel : INotifyPropertyChanged
     private TransportResult? _selectedRow;
     private string _status = "Hauls ranked by net profit per trip.";
     private bool _statusIsError;
+    private bool _refreshingProfile;
 
     public TransportViewModel()
     {
@@ -52,6 +54,8 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         // These caps belong to the active character, not to the view model: follow
         // header/detected switches the same way WatchlistViewModel follows them.
         AppServices.Sessions.CharacterSwitched += (_, _) => UiDispatch.BeginInvoke(RefreshProfileValues);
+        // Saving in the Profile tab also changes these caps without switching characters.
+        AppServices.Sessions.CharacterUpdated += (_, _) => UiDispatch.BeginInvoke(RefreshProfileValues);
     }
 
     /// <summary>Re-read the carry weight and budget owned by the active character.</summary>
@@ -59,8 +63,37 @@ public sealed class TransportViewModel : INotifyPropertyChanged
     {
         var profile = AppServices.ActiveCharacter;
         if (profile is null) return;
-        CarryWeight = profile.CarryWeight;
-        Budget = profile.Budget;
+        _refreshingProfile = true;
+        try
+        {
+            CarryWeight = profile.CarryWeight;
+            Budget = profile.Budget;
+        }
+        finally
+        {
+            _refreshingProfile = false;
+        }
+    }
+
+    /// <summary>
+    /// Edited caps belong to the active character: write them back and persist instead of
+    /// keeping a detached copy that is lost on the next switch. Refresh assignments are
+    /// suppressed so re-reading the profile does not write it straight back.
+    /// </summary>
+    private async void PersistProfileValue(Action<CharacterProfile> apply)
+    {
+        if (_refreshingProfile) return;
+        var profile = AppServices.ActiveCharacter;
+        if (profile is null) return;
+        apply(profile);
+        try
+        {
+            await AppServices.Profiles.SaveCharacterAsync(profile).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            CaptureLog.WriteError(typeof(TransportViewModel), exception);
+        }
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -83,9 +116,25 @@ public sealed class TransportViewModel : INotifyPropertyChanged
 
     public string ItemId { get => _itemId; set => SetProperty(ref _itemId, value); }
 
-    public double CarryWeight { get => _carryWeight; set => SetProperty(ref _carryWeight, value); }
+    public double CarryWeight
+    {
+        get => _carryWeight;
+        set
+        {
+            if (!SetProperty(ref _carryWeight, value)) return;
+            PersistProfileValue(profile => profile.CarryWeight = value);
+        }
+    }
 
-    public double Budget { get => _budget; set => SetProperty(ref _budget, value); }
+    public double Budget
+    {
+        get => _budget;
+        set
+        {
+            if (!SetProperty(ref _budget, value)) return;
+            PersistProfileValue(profile => profile.Budget = value);
+        }
+    }
 
     public bool PostSellOrder { get => _postSellOrder; set => SetProperty(ref _postSellOrder, value); }
 

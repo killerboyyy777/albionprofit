@@ -1,4 +1,5 @@
 using AlbionProfit.App.Calc;
+using AlbionProfit.App.Capture;
 using AlbionProfit.App.Data;
 
 namespace AlbionProfit.App.Services;
@@ -20,15 +21,22 @@ public static class WatchRuleMatcher
 /// <summary>Periodic scanner: hot set + watchlist through the shared rules and doability filters.</summary>
 public sealed class DealScanner : IDisposable
 {
+    /// <summary>Upper bound for how long shutdown waits on an in-flight scan.</summary>
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(5);
+
     private readonly ITimeSource _time;
     private readonly Func<CancellationToken, Task<IReadOnlyList<Opportunity>>> _collector;
     private readonly Func<Opportunity, DoabilityVerdict> _doability;
     private readonly Func<AlertSettings> _settings;
     private readonly Func<string, IReadOnlyList<WatchRule>> _rules;
     private readonly AlertCenter _alerts;
+    private readonly object _lifecycleGate = new();
     private DateTimeOffset? _lastScan;
     private Timer? _timer;
     private int _scanning;
+    private CancellationTokenSource? _tickCts;
+    private Task? _runningTask;
+    private bool _stopped;
 
     public DealScanner(
         ITimeSource time,
@@ -48,26 +56,101 @@ public sealed class DealScanner : IDisposable
 
     public int Scans { get; private set; }
 
-    public void StartMonitoring() =>
-        _timer = new Timer(_ => _ = CheckAsync(), null,
-            TimeSpan.FromSeconds(Math.Max(1, _settings().ScanIntervalSeconds)),
-            TimeSpan.FromSeconds(Math.Max(1, _settings().ScanIntervalSeconds)));
+    public void StartMonitoring()
+    {
+        var interval = ScanInterval();
+        lock (_lifecycleGate)
+        {
+            _stopped = false;
+            _tickCts?.Dispose();
+            _tickCts = new CancellationTokenSource();
+            _timer?.Dispose();
+            _timer = new Timer(_ => Tick(), null, interval, interval);
+        }
+    }
+
+    private TimeSpan ScanInterval() =>
+        TimeSpan.FromSeconds(Math.Max(1, _settings().ScanIntervalSeconds));
+
+    /// <summary>
+    /// Timer/manual entry point. The scan runs under a wrapper that observes failures and
+    /// a cancellation token, so no exception escapes the callback and no alert fires after
+    /// monitoring stopped.
+    /// </summary>
+    private void Tick()
+    {
+        CancellationToken token;
+        lock (_lifecycleGate)
+        {
+            if (_stopped) return;
+            token = _tickCts?.Token ?? CancellationToken.None;
+            // A timer tick must never start a second scan while one is still collecting.
+            if (_runningTask is not null && !_runningTask.IsCompleted) return;
+            _runningTask = RunTickAsync(token);
+        }
+    }
+
+    private async Task RunTickAsync(CancellationToken token)
+    {
+        try
+        {
+            await CheckAsync(null, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // Expected during shutdown; nothing more to do.
+        }
+        catch (Exception exception)
+        {
+            CaptureLog.WriteError(typeof(DealScanner), exception);
+        }
+    }
 
     public void StopMonitoring()
     {
-        _timer?.Dispose();
-        _timer = null;
+        CancellationTokenSource? cts;
+        Task? running;
+        lock (_lifecycleGate)
+        {
+            _stopped = true;
+            _timer?.Dispose();
+            _timer = null;
+            cts = _tickCts;
+            running = _runningTask;
+            _tickCts = null;
+            _runningTask = null;
+        }
+        cts?.Cancel();
+        if (running is not null)
+        {
+            try
+            {
+                if (!running.Wait(StopTimeout))
+                    CaptureLog.WriteWarn(typeof(DealScanner),
+                        $"Scan did not stop within {StopTimeout.TotalSeconds:0} s of shutdown.");
+            }
+            catch (Exception exception)
+            {
+                CaptureLog.WriteError(typeof(DealScanner), exception);
+            }
+        }
+        // Only dispose the source once nothing can still register on its token.
+        if (running is null || running.IsCompleted) cts?.Dispose();
     }
 
     /// <summary>Re-arm the timer so a changed ScanIntervalSeconds is picked up without a restart.</summary>
     public void ResetTimer()
     {
-        if (_timer is null) return;
-        StopMonitoring();
-        StartMonitoring();
+        lock (_lifecycleGate)
+        {
+            if (_timer is null) return;
+            var interval = ScanInterval();
+            _timer.Dispose();
+            _timer = new Timer(_ => Tick(), null, interval, interval);
+        }
     }
 
-    public void Check() => _ = CheckAsync();
+    public void Check() => Tick();
 
     public async Task CheckAsync(DateTimeOffset? now = null, CancellationToken cancellationToken = default)
     {
@@ -81,14 +164,17 @@ public sealed class DealScanner : IDisposable
         if (Interlocked.Exchange(ref _scanning, 1) != 0) return;
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _lastScan = at;
             Scans++;
             var opportunities = await _collector(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             var character = AppServices.Sessions?.CurrentCharacter ?? "";
             var rules = _rules(character);
 
             foreach (var opportunity in opportunities)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!settings.IsEnabled(opportunity.Module)) continue;
                 if (opportunity.ExpectedProfit < settings.MinProfit || opportunity.RoiPercent < settings.MinRoi) continue;
                 if (!_doability(opportunity).Allowed) continue;

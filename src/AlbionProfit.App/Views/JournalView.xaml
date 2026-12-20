@@ -39,6 +39,9 @@
                     Command="{Binding RefreshCommand}" />
             <Button Margin="8,0,0,0" Content="Load more" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding LoadMoreCommand}" IsEnabled="{Binding HasMore}" />
+            <Button Margin="8,0,0,0" Content="Cancel" Style="{StaticResource DangerButtonStyle}"
+                    Command="{Binding CancelCommand}" ToolTip="Cancel the running journal operation"
+                    ToolTipService.ShowOnDisabled="True" />
             <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
                        Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
         </WrapPanel>

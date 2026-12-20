@@ -124,8 +124,10 @@ public sealed class Wave3CaptureTests
 
         Assert.DoesNotContain("UiDispatch.Invoke", capture);
         Assert.DoesNotContain("UiDispatch.Invoke", history);
-        Assert.Contains("UiDispatch.BeginInvoke", capture);
-        Assert.Contains("UiDispatch.BeginInvoke", history);
+        // Profile mutations now happen synchronously under ProfileStateAccess before
+        // saving, so no UI marshalling is needed on the pump at all.
+        Assert.DoesNotContain("UiDispatch.BeginInvoke", capture);
+        Assert.DoesNotContain("UiDispatch.BeginInvoke", history);
     }
 
     [Fact]

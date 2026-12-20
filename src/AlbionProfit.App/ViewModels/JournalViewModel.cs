@@ -62,9 +62,12 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     private string _character = "All characters";
     private string _status = "Journal entries across characters and periods.";
     private bool _statusIsError;
+    private bool _isBusy;
     private string _csvPath = "journal-export.csv";
     private JournalDetail? _selectedRow;
     private JournalSummary _summary = new(0, 0, 0, "", 0);
+    private CancellationTokenSource? _operationCts;
+    private int _operationRunning;
 
     public JournalViewModel()
     {
@@ -75,11 +78,12 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
         Periods = Enum.GetValues<JournalPeriod>();
         RefreshCommand = new RelayCommand(() => { _visiblePages = 1; Refresh(); });
         LoadMoreCommand = new RelayCommand(() => { _visiblePages++; Refresh(); }, _ => HasMore);
-        AddCommand = new RelayCommand(Add);
-        EditCommand = new RelayCommand(Edit, _ => SelectedRow is not null);
-        DeleteCommand = new RelayCommand(Delete, _ => SelectedRow is not null);
-        ExportCommand = new RelayCommand(Export, ex => SetStatusError($"Export failed: {ex.Message}"));
-        ImportCommand = new RelayCommand(Import, ex => SetStatusError($"Import failed: {ex.Message}"));
+        AddCommand = new RelayCommand(AddAsync);
+        EditCommand = new RelayCommand(EditAsync, _ => SelectedRow is not null);
+        DeleteCommand = new RelayCommand(DeleteAsync, _ => SelectedRow is not null);
+        ExportCommand = new RelayCommand(ExportAsync, ex => SetStatusError($"Export failed: {ex.Message}"));
+        ImportCommand = new RelayCommand(ImportAsync, ex => SetStatusError($"Import failed: {ex.Message}"));
+        CancelCommand = new RelayCommand(Cancel, _ => IsBusy);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
     }
 
@@ -124,6 +128,16 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     public ICommand ExportCommand { get; }
 
     public ICommand ImportCommand { get; }
+
+    /// <summary>Cancels the journal read/write currently in progress (typically a large import).</summary>
+    public ICommand CancelCommand { get; }
+
+    /// <summary>True while an add/edit/delete/export/import is awaiting the store.</summary>
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set => SetProperty(ref _isBusy, value);
+    }
 
     public JournalDraft Draft { get; } = new();
 
@@ -205,12 +219,13 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
         return (rows, summary);
     }
 
-    private async Task RefreshAsync()
+    private async Task RefreshAsync(CancellationToken cancellationToken = default)
     {
         var filter = Filter();
         // KPIs must cover every entry, not just the currently loaded page.
-        var (rows, summary) = await LoadPageAsync(AppServices.JournalService, filter, VisibleLimit)
+        var (rows, summary) = await LoadPageAsync(AppServices.JournalService, filter, VisibleLimit, cancellationToken)
             .ConfigureAwait(true);
+        if (cancellationToken.IsCancellationRequested) return;
         UiDispatch.Invoke(() =>
         {
             Rows.ResetWith(rows);
@@ -221,39 +236,91 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
         });
     }
 
-    private void Add()
+    /// <summary>
+    /// Runs one journal operation off the dispatcher with a progress status and a token
+    /// the Cancel command can fire. Only one operation may be in flight, matching the
+    /// serial behaviour the old blocking calls had.
+    /// </summary>
+    private async Task RunAsync(string progress, Func<CancellationToken, Task> work)
     {
-        if (string.IsNullOrWhiteSpace(Draft.ItemId)) return;
-        AppServices.JournalService.AddAsync(new JournalEntryInput(
-            Draft.Kind, DateTimeOffset.UtcNow,
-            AppServices.Sessions.CurrentCharacter, AppServices.Sessions.CurrentSessionId,
-            Draft.ItemId, Draft.Quantity, Draft.Realized, Draft.Projected, Draft.Notes))
-            .GetAwaiter().GetResult();
-        Refresh();
+        if (Interlocked.Exchange(ref _operationRunning, 1) != 0) return;
+        var cts = new CancellationTokenSource();
+        _operationCts = cts;
+        IsBusy = true;
+        Status = progress;
+        CommandManager.InvalidateRequerySuggested();
+        try
+        {
+            await work(cts.Token).ConfigureAwait(true);
+            if (cts.IsCancellationRequested) Status = "Operation cancelled.";
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            Status = "Operation cancelled.";
+        }
+        finally
+        {
+            _operationCts = null;
+            IsBusy = false;
+            cts.Dispose();
+            Volatile.Write(ref _operationRunning, 0);
+            CommandManager.InvalidateRequerySuggested();
+        }
     }
 
-    private void Edit()
+    private void Cancel()
     {
-        if (SelectedRow is null) return;
-        AppServices.JournalService.UpdateAsync(SelectedRow.Id, new JournalEntryInput(
-            Draft.Kind, SelectedRow.Timestamp, SelectedRow.CharacterId, SelectedRow.SessionId,
-            Draft.ItemId, Draft.Quantity, Draft.Realized, Draft.Projected, Draft.Notes, SelectedRow.GroupId))
-            .GetAwaiter().GetResult();
-        Refresh();
+        var cts = _operationCts;
+        if (cts is null) return;
+        Status = "Cancelling…";
+        cts.Cancel();
     }
 
-    private void Delete()
+    private Task AddAsync()
     {
-        if (SelectedRow is null) return;
+        if (string.IsNullOrWhiteSpace(Draft.ItemId)) return Task.CompletedTask;
+        return RunAsync("Adding entry…", async token =>
+        {
+            await AppServices.JournalService.AddAsync(new JournalEntryInput(
+                Draft.Kind, DateTimeOffset.UtcNow,
+                AppServices.Sessions.CurrentCharacter, AppServices.Sessions.CurrentSessionId,
+                Draft.ItemId, Draft.Quantity, Draft.Realized, Draft.Projected, Draft.Notes), token)
+                .ConfigureAwait(true);
+            await RefreshAsync(token).ConfigureAwait(true);
+            Status = "Entry added.";
+        });
+    }
+
+    private Task EditAsync()
+    {
+        if (SelectedRow is null) return Task.CompletedTask;
+        return RunAsync("Updating entry…", async token =>
+        {
+            await AppServices.JournalService.UpdateAsync(SelectedRow.Id, new JournalEntryInput(
+                Draft.Kind, SelectedRow.Timestamp, SelectedRow.CharacterId, SelectedRow.SessionId,
+                Draft.ItemId, Draft.Quantity, Draft.Realized, Draft.Projected, Draft.Notes, SelectedRow.GroupId),
+                token).ConfigureAwait(true);
+            await RefreshAsync(token).ConfigureAwait(true);
+            Status = "Entry updated.";
+        });
+    }
+
+    private Task DeleteAsync()
+    {
+        if (SelectedRow is null) return Task.CompletedTask;
         var answer = MessageBox.Show(
             "Delete this entry and every row in its group? This cannot be undone.",
             "Delete journal entry", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-        if (answer != MessageBoxResult.Yes) return;
-        AppServices.JournalService.DeleteAsync(SelectedRow.GroupId).GetAwaiter().GetResult();
-        Refresh();
+        if (answer != MessageBoxResult.Yes) return Task.CompletedTask;
+        return RunAsync("Deleting entry…", async token =>
+        {
+            await AppServices.JournalService.DeleteAsync(SelectedRow.GroupId, token).ConfigureAwait(true);
+            await RefreshAsync(token).ConfigureAwait(true);
+            Status = "Entry deleted.";
+        });
     }
 
-    private void Export()
+    private Task ExportAsync()
     {
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
@@ -262,13 +329,17 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
             AddExtension = true,
             Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*"
         };
-        if (dialog.ShowDialog() != true) return;
+        if (dialog.ShowDialog() != true) return Task.CompletedTask;
         CsvPath = dialog.FileName;
-        var exported = AppServices.JournalService.ExportCsvAsync(CsvPath, Filter()).GetAwaiter().GetResult();
-        Status = $"Exported {exported} entries to {CsvPath}";
+        return RunAsync("Exporting CSV…", async token =>
+        {
+            var exported = await AppServices.JournalService.ExportCsvAsync(CsvPath, Filter(), token)
+                .ConfigureAwait(true);
+            Status = $"Exported {exported} entries to {CsvPath}";
+        });
     }
 
-    private void Import()
+    private Task ImportAsync()
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
@@ -277,11 +348,14 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
             CheckFileExists = true,
             Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*"
         };
-        if (dialog.ShowDialog() != true) return;
+        if (dialog.ShowDialog() != true) return Task.CompletedTask;
         CsvPath = dialog.FileName;
-        var count = AppServices.JournalService.ImportCsvAsync(CsvPath).GetAwaiter().GetResult();
-        Refresh();
-        Status = $"Imported {count} entries from {CsvPath}";
+        return RunAsync("Importing CSV…", async token =>
+        {
+            var count = await AppServices.JournalService.ImportCsvAsync(CsvPath, token).ConfigureAwait(true);
+            await RefreshAsync(token).ConfigureAwait(true);
+            Status = $"Imported {count} entries from {CsvPath}";
+        });
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

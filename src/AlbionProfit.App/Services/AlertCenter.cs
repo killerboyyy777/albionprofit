@@ -89,9 +89,12 @@ public sealed class AlertCenter
             {
                 if (!existing.Dismissed) existing.Roi = opportunity.RoiPercent;
                 result = existing; // deduplicated (and dismissal honoured) until profit moves materially
-                // If the record had been evicted, put it back so its snooze can still
-                // expire into a visible alert; it stays suppressed in the meantime.
-                if (!_alerts.Contains(existing))
+                // Only an active snooze still needs expiry tracking in the newest-only
+                // list. A dismissed record is already suppressed by fingerprint and must
+                // NOT be reinserted: doing so would permanently evict a newer alert on
+                // every rescan after the record had been trimmed away.
+                if (!_alerts.Contains(existing)
+                    && existing.SnoozedUntil is not null && !existing.Dismissed)
                 {
                     _alerts.Insert(0, existing);
                     TrimNewest();

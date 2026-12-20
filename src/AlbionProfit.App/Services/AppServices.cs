@@ -180,7 +180,8 @@ public static class AppServices
                && item.Enchantment <= profile.EnchantCaps.GetValueOrDefault(category, 3);
     };
 
-    public static IEventBus CaptureBus { get; private set; } = null!;
+    /// <summary>Concrete bus so shutdown can drain and dispose it with a bounded wait.</summary>
+    public static EventBus CaptureBus { get; private set; } = null!;
 
     public static CaptureReceiver CaptureReceiver { get; private set; } = null!;
 
@@ -218,10 +219,10 @@ public static class AppServices
         Capture?.UpdateIdentity(target, Sessions?.CurrentCharacter ?? "");
     }
 
-    public static CharacterProfile? ActiveCharacter =>
+    public static CharacterProfile? ActiveCharacter => ProfileStateAccess.Read(() =>
         Sessions?.CurrentCharacter is { Length: > 0 } name
             ? ProfileState.Characters.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal))
-            : ProfileState.Active;
+            : ProfileState.Active);
 
     public static IReadOnlyList<string> CurrentHotSet => _hotSet;
 
@@ -295,11 +296,11 @@ public static class AppServices
         _watchlistIds = await Watchlist.ListAsync(cancellationToken).ConfigureAwait(true);
 
         Sessions = new CharacterSessionTracker(Profiles, ProfileViewModel, Journal, RefreshHotSet);
-        // A crash or forced kill leaves the previous session open. Close it before
-        // opening the new one so no session is stuck open forever.
-        if (!string.IsNullOrWhiteSpace(ActiveCharacter?.Name))
-            await JournalService.CloseStaleOpenSessionsAsync(ActiveCharacter.Name, DateTimeOffset.UtcNow,
-                cancellationToken).ConfigureAwait(true);
+        // A crash or forced kill leaves sessions open for every character, not just the
+        // one that happens to be active on this launch. The single-instance mutex in
+        // App.OnStartup keeps a second copy from closing this process's live session.
+        await Journal.CloseStaleOpenSessionsAsync(DateTimeOffset.UtcNow, cancellationToken)
+            .ConfigureAwait(true);
         await Sessions.StartWithCharacterAsync(ActiveCharacter?.Name ?? "").ConfigureAwait(true);
         RefreshHotSet();
 
@@ -312,9 +313,7 @@ public static class AppServices
         // Once retention has aged out all storage rows, the character's on-hand
         // materials are the authority for the next running balance.
         History = new HistoryStore(Path.Combine(StoreDirectory, "history.db"),
-            (character, itemId) => ProfileState.Characters
-                .FirstOrDefault(c => string.Equals(c.Name, character, StringComparison.Ordinal))
-                ?.MaterialsOnHand.GetValueOrDefault(itemId) ?? 0);
+            (character, itemId) => ProfileStateAccess.MaterialOnHand(ProfileState, character, itemId));
         StorageEvents = new StorageEventHandler(History, Profiles, ProfileState, Sessions);
         GatheringEvents = new GatheringEventHandler(History, JournalService, Sessions, itemId =>
             SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
@@ -552,8 +551,10 @@ public static class AppServices
 
     public static void RefreshHotSet()
     {
-        var active = ActiveCharacter;
-        var derived = active is null ? [] : ProfileHotSet.Derive(Catalog, active, 250);
+        // Runs on the capture pump: take a consistent copy rather than enumerating the
+        // UI-bound character collection (or its dictionaries) while it is being edited.
+        var snapshot = ProfileStateAccess.SnapshotActive(ProfileState, Sessions?.CurrentCharacter);
+        var derived = snapshot is null ? [] : ProfileHotSet.Derive(Catalog, snapshot, 250);
         _hotSet = derived.Concat(_watchlistIds).Distinct(StringComparer.Ordinal).Take(500).ToArray();
     }
 

@@ -61,6 +61,7 @@ public sealed class MarketOrderEventDecoder
 public sealed class CaptureReceiver : PhotonParser, ICharacterChangeSource
 {
     public const byte NewCharacterEventCode = 29;
+    private const int MaxTrackedMailTypes = 512;
 
     private readonly IEventBus _bus;
     private readonly MarketOrderEventDecoder _orders = new();
@@ -102,9 +103,13 @@ public sealed class CaptureReceiver : PhotonParser, ICharacterChangeSource
 
         if (MailInfosOperationCode.HasValue && operationCode == MailInfosOperationCode.Value)
         {
-            // The mail-infos response carries the type of each mail; remember it so a
-            // later mail body can be stamped as a purchase or a sale instead of "mail".
-            foreach (var info in TradeEventParser.ParseMailInfos(parameters))
+            // The mail-infos response carries the type of each mail; remember the newest
+            // ones so a later mail body can be stamped as a purchase or a sale instead of
+            // "mail". Each response replaces the previous snapshot and is capped, so the
+            // cache cannot grow for the lifetime of a long-running capture process.
+            _mailTypes.Clear();
+            var infos = TradeEventParser.ParseMailInfos(parameters);
+            foreach (var info in infos.Skip(Math.Max(0, infos.Count - MaxTrackedMailTypes)))
                 _mailTypes[info.MailId.ToString(CultureInfo.InvariantCulture)] = info.Type;
         }
 

@@ -75,6 +75,12 @@ public sealed class CharacterSessionTracker : IDisposable
 
     public event EventHandler<CharacterChangedEventArgs>? CharacterSwitched;
 
+    /// <summary>Raised after a profile save so views can refresh derived character data.</summary>
+    public event EventHandler? CharacterUpdated;
+
+    /// <summary>Raises <see cref="CharacterUpdated"/> after a successful profile save.</summary>
+    public void NotifyCharacterUpdated() => CharacterUpdated?.Invoke(this, EventArgs.Empty);
+
     public void ListenTo(ICharacterChangeSource source)
     {
         if (_source is not null) _source.CharacterChanged -= Source_CharacterChanged;
@@ -110,15 +116,28 @@ public sealed class CharacterSessionTracker : IDisposable
         _captureActive = false;
     }
 
-    /// <summary>Closes the current session for a graceful shutdown; no further entries are stamped.</summary>
+    /// <summary>
+    /// Closes the current session for a graceful shutdown; no further entries are stamped.
+    /// Takes the same gate as a switch so a close cannot race an in-flight switch that
+    /// would otherwise open a fresh session after shutdown has already checkpointed.
+    /// </summary>
     public async Task CloseActiveSessionAsync(CancellationToken cancellationToken = default)
     {
         if (_sessionId.Length == 0) return;
-        var character = _character;
-        var session = _sessionId;
-        await _journal.CloseSessionAsync(character, session, DateTimeOffset.UtcNow, cancellationToken)
-            .ConfigureAwait(false);
-        _sessionId = "";
+        await _switchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_sessionId.Length == 0) return;
+            var character = _character;
+            var session = _sessionId;
+            await _journal.CloseSessionAsync(character, session, DateTimeOffset.UtcNow, cancellationToken)
+                .ConfigureAwait(false);
+            _sessionId = "";
+        }
+        finally
+        {
+            _switchGate.Release();
+        }
     }
 
     /// <summary>Stamps any trade, loot or storage event with the active character and session.</summary>

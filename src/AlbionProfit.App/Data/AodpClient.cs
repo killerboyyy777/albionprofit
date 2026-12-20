@@ -57,59 +57,83 @@ public sealed class AodpClient
         return client;
     }
 
+    // The optional server argument lets a refresh pin the base URL it started with.
+    // RebindServerAsync can change AodpOptions.Server while batches are still in flight;
+    // without a local capture one refresh could hit two different servers.
+
     public Task<IReadOnlyList<AodpPrice>> GetPricesAsync(
         IReadOnlyList<string> itemIds,
         AodpQuery? query = null,
-        CancellationToken cancellationToken = default) =>
-        GetAsync<AodpPrice>("prices", itemIds, query, _options.PriceCacheTtl, cancellationToken);
+        CancellationToken cancellationToken = default,
+        string? server = null) =>
+        GetAsync<AodpPrice>("prices", itemIds, query, _options.PriceCacheTtl, cancellationToken, server);
 
     public Task<IReadOnlyList<AodpOrderbook>> GetOrderbooksAsync(
         IReadOnlyList<string> itemIds,
         AodpQuery? query = null,
-        CancellationToken cancellationToken = default) =>
-        GetAsync<AodpOrderbook>("orderbook", itemIds, query, _options.OrderbookCacheTtl, cancellationToken);
+        CancellationToken cancellationToken = default,
+        string? server = null) =>
+        GetAsync<AodpOrderbook>("orderbook", itemIds, query, _options.OrderbookCacheTtl, cancellationToken, server);
 
     public Task<IReadOnlyList<AodpHistoryBlock>> GetHistoryDataAsync(
         IReadOnlyList<string> itemIds,
         AodpQuery? query = null,
-        CancellationToken cancellationToken = default) =>
-        GetAsync<AodpHistoryBlock>("history", itemIds, query, _options.HistoryCacheTtl, cancellationToken);
+        CancellationToken cancellationToken = default,
+        string? server = null) =>
+        GetAsync<AodpHistoryBlock>("history", itemIds, query, _options.HistoryCacheTtl, cancellationToken, server);
 
     public Task<IReadOnlyList<T>> GetHistoryAsync<T>(
         IReadOnlyList<string> itemIds,
         AodpQuery? query = null,
-        CancellationToken cancellationToken = default) =>
-        GetAsync<T>("history", itemIds, query, _options.HistoryCacheTtl, cancellationToken);
+        CancellationToken cancellationToken = default,
+        string? server = null) =>
+        GetAsync<T>("history", itemIds, query, _options.HistoryCacheTtl, cancellationToken, server);
 
     public Task<IReadOnlyList<T>> GetOrderbookAsync<T>(
         IReadOnlyList<string> itemIds,
         AodpQuery? query = null,
-        CancellationToken cancellationToken = default) =>
-        GetAsync<T>("orderbook", itemIds, query, _options.OrderbookCacheTtl, cancellationToken);
+        CancellationToken cancellationToken = default,
+        string? server = null) =>
+        GetAsync<T>("orderbook", itemIds, query, _options.OrderbookCacheTtl, cancellationToken, server);
 
     public async Task<IReadOnlyList<T>> GetAsync<T>(
         string endpoint,
         IReadOnlyList<string> itemIds,
         AodpQuery? query = null,
         TimeSpan? cacheTtl = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? server = null)
     {
         ArgumentNullException.ThrowIfNull(itemIds);
         var queryString = (query ?? AodpQuery.FromOptions(_options)).ToQueryString();
         var ttl = cacheTtl ?? _options.PriceCacheTtl;
+        var baseUrl = ResolveBaseUrl(server);
         // Batches are requested concurrently; the shared rate limiter still hands out one
         // token at a time, so this adds throughput without raising the request rate.
-        var batches = BatchIds(itemIds, endpoint, queryString);
-        var pages = await Task.WhenAll(batches.Select(batch => FetchBatchAsync<T>(batch, endpoint, queryString, ttl, cancellationToken)))
+        var batches = BatchIds(itemIds, endpoint, queryString, baseUrl);
+        var pages = await Task.WhenAll(batches.Select(batch =>
+                FetchBatchAsync<T>(batch, endpoint, queryString, ttl, baseUrl, cancellationToken)))
             .ConfigureAwait(false);
         return pages.SelectMany(page => page).ToList();
     }
 
+    private string ResolveBaseUrl(string? server)
+    {
+        // The live option still supplies the URL for its own server, so an explicit
+        // BaseUrl override (proxies, tests) keeps working. A pinned older/different
+        // server is resolved from its name and is unaffected by a concurrent rebind.
+        var pinned = server?.Trim();
+        if (string.IsNullOrEmpty(pinned) || string.Equals(pinned, _options.Server,
+                StringComparison.OrdinalIgnoreCase))
+            return _options.BaseUrl;
+        return $"https://{pinned!.ToLowerInvariant()}.albion-online-data.com";
+    }
+
     private async Task<IReadOnlyList<T>> FetchBatchAsync<T>(
         IReadOnlyList<string> batch, string endpoint, string queryString, TimeSpan ttl,
-        CancellationToken cancellationToken)
+        string baseUrl, CancellationToken cancellationToken)
     {
-        var url = BuildUrl(endpoint, batch, queryString);
+        var url = BuildUrl(endpoint, batch, queryString, baseUrl);
         var cached = await _cache.GetAsync(url, cancellationToken).ConfigureAwait(false);
         if (cached is not null && cached.ExpiresAtUtc > _time.UtcNow)
         {
@@ -144,9 +168,10 @@ public sealed class AodpClient
     }
 
     /// <summary>Splits ids so no generated URL exceeds <see cref="AodpOptions.MaxUrlLength"/>.</summary>
-    internal List<List<string>> BatchIds(IReadOnlyList<string> itemIds, string endpoint, string queryString)
+    internal List<List<string>> BatchIds(IReadOnlyList<string> itemIds, string endpoint, string queryString,
+        string? baseUrl = null)
     {
-        var prefixLength = BuildUrl(endpoint, [], queryString).Length + 1; // the '/' before the id list
+        var prefixLength = BuildUrl(endpoint, [], queryString, baseUrl).Length + 1; // the '/' before the id list
         var batches = new List<List<string>>();
         var current = new List<string>();
         var length = prefixLength;
@@ -176,9 +201,10 @@ public sealed class AodpClient
         return batches;
     }
 
-    internal string BuildUrl(string endpoint, IReadOnlyList<string> itemIds, string queryString)
+    internal string BuildUrl(string endpoint, IReadOnlyList<string> itemIds, string queryString,
+        string? baseUrl = null)
     {
-        var url = new StringBuilder(_options.BaseUrl.TrimEnd('/'))
+        var url = new StringBuilder((baseUrl ?? _options.BaseUrl).TrimEnd('/'))
             .Append("/api/v2/stats/")
             .Append(endpoint.Trim('/'));
         if (itemIds.Count > 0)

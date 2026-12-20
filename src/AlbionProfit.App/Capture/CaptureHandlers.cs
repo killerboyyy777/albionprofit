@@ -1,4 +1,3 @@
-using AlbionProfit.App.Common;
 using AlbionProfit.App.Data;
 using AlbionProfit.App.Journal;
 using AlbionProfit.App.Profile;
@@ -37,17 +36,22 @@ public sealed class WalletHandler
 
     public async Task HandleAsync(WalletChangedEvent domainEvent)
     {
-        // Mutate the live graph AppServices/ProfileViewModel already hold, not a
-        // detached copy, so the header wallet and doability see captured silver.
-        var character = _state.Characters.FirstOrDefault(c =>
-            string.Equals(c.Name, domainEvent.Character, StringComparison.Ordinal));
-        if (character is null || character.WalletSilver == domainEvent.Silver) return;
+        // Mutate the live graph under the shared profile gate and persist a detached
+        // snapshot. Posting the mutation with BeginInvoke used to save the old balance
+        // when serialization beat the dispatcher, and two queued events could both
+        // read the same starting balance and double-count the journal delta.
+        var changed = false;
+        var delta = 0L;
+        var snapshot = ProfileStateAccess.UpdateAndSnapshot(_state, domainEvent.Character, character =>
+        {
+            if (character.WalletSilver == domainEvent.Silver) return;
+            delta = domainEvent.Silver - character.WalletSilver;
+            character.WalletSilver = domainEvent.Silver;
+            changed = true;
+        });
+        if (!changed || snapshot is null) return;
 
-        var delta = domainEvent.Silver - character.WalletSilver;
-        // The live graph is bound to WPF controls, but this runs on the single capture
-        // pump: marshal the property mutation without waiting on the UI thread.
-        UiDispatch.BeginInvoke(() => character.WalletSilver = domainEvent.Silver);
-        await _profiles.SaveCharacterAsync(character).ConfigureAwait(false);
+        await _profiles.SaveCharacterAsync(snapshot).ConfigureAwait(false);
 
         if (string.Equals(_tracker.CurrentCharacter, domainEvent.Character, StringComparison.Ordinal))
         {

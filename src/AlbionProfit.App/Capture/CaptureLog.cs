@@ -1,6 +1,7 @@
 // Adapted from Statistics Analysis (Triky313/AlbionOnline-StatisticsAnalysis),
 // AlbionProfit.App.Capture.Diagnostics.DebugConsole, licensed GPL-3.0.
 using System.Diagnostics;
+using System.Reflection;
 
 namespace AlbionProfit.App.Capture;
 
@@ -13,6 +14,7 @@ public static class CaptureLog
     private const long MaxFileBytes = 1_000_000;
     private const int RetainedFiles = 3;
     private static readonly object Gate = new();
+    private static readonly bool IsTestHost = DetectTestHost();
 
     public static bool IsAttached => Debugger.IsAttached;
 
@@ -42,10 +44,40 @@ public static class CaptureLog
     public static void LogEvent(byte code, Dictionary<byte, object> parameters) =>
         Write("EVENT", null, $"{code}: {parameters.Count} parameters");
 
+    private static bool DetectTestHost()
+    {
+        try
+        {
+            var processName = Process.GetCurrentProcess().ProcessName;
+            if (processName.Contains("testhost", StringComparison.OrdinalIgnoreCase)
+                || processName.Contains("vstest", StringComparison.OrdinalIgnoreCase)) return true;
+
+            var entryName = Assembly.GetEntryAssembly()?.GetName().Name ?? "";
+            if (entryName.Contains("testhost", StringComparison.OrdinalIgnoreCase)
+                || entryName.Contains("vstest", StringComparison.OrdinalIgnoreCase)) return true;
+
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                var name = assembly.GetName().Name ?? "";
+                if (name.StartsWith("xunit", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("Microsoft.VisualStudio.TestPlatform", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("testhost", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+        }
+        catch (Exception)
+        {
+            // Detection is best-effort; diagnostics still must never break the caller.
+        }
+        return false;
+    }
+
     private static void Write(string level, Type? source, string message)
     {
         var line = $"[{DateTimeOffset.UtcNow:O}] [{level}] {source?.Name}: {message}";
         if (IsAttached) Debug.WriteLine(line);
+        // Test runs deliberately exercise failure paths: keep LastError and the debugger
+        // line, but never append exception text to the user's real application log.
+        if (IsTestHost) return;
         try
         {
             lock (Gate)

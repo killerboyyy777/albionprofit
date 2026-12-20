@@ -94,14 +94,18 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
 
     public string MaterialsJson
     {
-        get => JsonSerializer.Serialize(ActiveCharacter?.MaterialsOnHand ?? new Dictionary<string, long>(StringComparer.Ordinal));
+        get => ProfileStateAccess.Read(() =>
+            JsonSerializer.Serialize(ActiveCharacter?.MaterialsOnHand
+                                     ?? new Dictionary<string, long>(StringComparer.Ordinal)));
         set
         {
-            if (ActiveCharacter is null) return;
+            var active = ActiveCharacter;
+            if (active is null) return;
             try
             {
-                ActiveCharacter.MaterialsOnHand = JsonSerializer.Deserialize<Dictionary<string, long>>(value)
-                    ?? new Dictionary<string, long>(StringComparer.Ordinal);
+                var materials = JsonSerializer.Deserialize<Dictionary<string, long>>(value)
+                                ?? new Dictionary<string, long>(StringComparer.Ordinal);
+                ProfileStateAccess.Apply(() => active.MaterialsOnHand = materials);
             }
             catch (JsonException)
             {
@@ -166,7 +170,8 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
             return;
         }
         await _store.SetActiveAsync(name).ConfigureAwait(true);
-        var character = Characters.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal));
+        var character = ProfileStateAccess.Read(() => Characters.FirstOrDefault(c =>
+            string.Equals(c.Name, name, StringComparison.Ordinal)));
         if (character is not null && !ReferenceEquals(_activeCharacter, character)) SetActiveCharacter(character, false);
         StatusMessage = $"Active character: {name}";
     }
@@ -174,23 +179,30 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
     private async Task SaveAsync()
     {
         if (_activeCharacter is null) return;
-        foreach (var setting in Categories)
+        // Apply every edit under the shared profile gate, then persist a detached copy:
+        // serializing the live object on this thread can race the capture pump's
+        // mutations and either save a stale value or throw mid-enumeration.
+        var snapshot = ProfileStateAccess.SnapshotAfter(_activeCharacter, () =>
         {
-            _activeCharacter.TierCaps[setting.Category] = setting.TierCap;
-            _activeCharacter.EnchantCaps[setting.Category] = setting.EnchantCap;
-            // Zero means "not learned"; writing it as a real level would make the
-            // hot set treat every category as unlearned and skip every item.
-            if (setting.SpecLevel > 0)
-                _activeCharacter.SpecLevels[setting.Category] = setting.SpecLevel;
-            else
-                _activeCharacter.SpecLevels.Remove(setting.Category);
-            _activeCharacter.LaborerCounts[setting.Category] = setting.LaborerCount;
-        }
+            foreach (var setting in Categories)
+            {
+                _activeCharacter.TierCaps[setting.Category] = setting.TierCap;
+                _activeCharacter.EnchantCaps[setting.Category] = setting.EnchantCap;
+                // Zero means "not learned"; writing it as a real level would make the
+                // hot set treat every category as unlearned and skip every item.
+                if (setting.SpecLevel > 0)
+                    _activeCharacter.SpecLevels[setting.Category] = setting.SpecLevel;
+                else
+                    _activeCharacter.SpecLevels.Remove(setting.Category);
+                _activeCharacter.LaborerCounts[setting.Category] = setting.LaborerCount;
+            }
+        });
 
         await _store.SaveAccountAsync(Account).ConfigureAwait(true);
-        await _store.SaveCharacterAsync(_activeCharacter).ConfigureAwait(true);
+        await _store.SaveCharacterAsync(snapshot).ConfigureAwait(true);
         await AppServices.RebindServerAsync(Account.Server).ConfigureAwait(true);
         AppServices.RefreshHotSet();
+        AppServices.Sessions?.NotifyCharacterUpdated();
         StatusMessage = $"Saved {_activeCharacter.Name} ({Account.Server}).";
     }
 
@@ -198,7 +210,8 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
     {
         var name = NewCharacterName.Trim();
         if (name.Length == 0) return;
-        if (Characters.Any(c => string.Equals(c.Name, name, StringComparison.Ordinal)))
+        if (ProfileStateAccess.Read(() => Characters.Any(c =>
+                string.Equals(c.Name, name, StringComparison.Ordinal))))
         {
             StatusMessage = $"Character '{name}' already exists.";
             return;
@@ -206,7 +219,7 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
 
         var character = new CharacterProfile { Name = name };
         await _store.SaveCharacterAsync(character).ConfigureAwait(true);
-        Characters.Add(character);
+        ProfileStateAccess.Apply(() => Characters.Add(character));
         NewCharacterName = "";
         await SwitchAsync(name).ConfigureAwait(true);
     }
@@ -221,8 +234,9 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
             return;
         }
 
-        _activeCharacter.PlayerId = identity.Id;
-        await _store.SaveCharacterAsync(_activeCharacter).ConfigureAwait(true);
+        var snapshot = ProfileStateAccess.SnapshotAfter(_activeCharacter,
+            () => _activeCharacter.PlayerId = identity.Id);
+        await _store.SaveCharacterAsync(snapshot).ConfigureAwait(true);
         StatusMessage = $"Resolved {identity.Name} as {identity.Id}.";
     }
 

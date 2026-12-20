@@ -1,4 +1,3 @@
-using AlbionProfit.App.Common;
 using AlbionProfit.App.Journal;
 using AlbionProfit.App.Profile;
 
@@ -32,16 +31,13 @@ public sealed class StorageEventHandler
         };
         await _store.AddStorageAsync(stamped, cancellationToken).ConfigureAwait(false);
 
-        var character = _state.Characters.FirstOrDefault(c =>
-            string.Equals(c.Name, stamped.Character, StringComparison.Ordinal));
-        if (character is not null)
-        {
-            // Non-blocking marshal: the storage handler runs on the single capture
-            // pump, so waiting on the UI thread here would stall queued captures.
-            UiDispatch.BeginInvoke(() =>
-                character.MaterialsOnHand[stamped.ItemId] = Math.Max(0, stamped.Balance));
-            await _profiles.SaveCharacterAsync(character, cancellationToken).ConfigureAwait(false);
-        }
+        // Apply under the shared profile gate before saving. The old BeginInvoke left
+        // the dictionary edit pending while the pump serialized the same object, so a
+        // concurrent UI edit could throw or the new balance could be lost.
+        var snapshot = ProfileStateAccess.UpdateAndSnapshot(_state, stamped.Character,
+            character => character.MaterialsOnHand[stamped.ItemId] = Math.Max(0, stamped.Balance));
+        if (snapshot is not null)
+            await _profiles.SaveCharacterAsync(snapshot, cancellationToken).ConfigureAwait(false);
         return stamped;
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AlbionProfit.App.Capture;
 using Microsoft.Data.Sqlite;
 
 namespace AlbionProfit.App;
@@ -80,15 +81,32 @@ public sealed class SqliteDatabase : IAsyncDisposable
     }
 
     /// <summary>Forces this database's WAL data into the main database file.</summary>
-    public void Checkpoint()
+    public void Checkpoint() => CheckpointFile(_path, typeof(SqliteDatabase));
+
+    /// <summary>
+    /// Runs WAL checkpoint and reads its (busy, log, checkpointed) result. ExecuteNonQuery
+    /// silently discarded a busy result, so a live reader could lose the last WAL frames.
+    /// </summary>
+    internal static void CheckpointFile(string path, Type owner)
     {
-        if (!File.Exists(_path)) return;
+        if (!File.Exists(path)) return;
         using var connection = new SqliteConnection(
-            new SqliteConnectionStringBuilder { DataSource = _path, Pooling = false }.ToString());
+            new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
-        command.ExecuteNonQuery();
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            long busy;
+            using (var reader = command.ExecuteReader())
+                busy = reader.Read() ? reader.GetInt64(0) : -1;
+            if (busy == 0) return;
+            CaptureLog.WriteWarn(owner,
+                $"WAL checkpoint on {Path.GetFileName(path)} was busy (busy={busy}, attempt {attempt}); retrying.");
+            if (attempt < 3) Thread.Sleep(50);
+        }
+        CaptureLog.WriteWarn(owner,
+            $"WAL checkpoint on {Path.GetFileName(path)} stayed busy after 3 attempts; some WAL data may remain.");
     }
 
     /// <summary>Checkpoints every file-backed database that is still open.</summary>

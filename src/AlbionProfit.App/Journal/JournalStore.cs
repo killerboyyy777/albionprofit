@@ -468,6 +468,22 @@ public sealed class JournalStore : IAsyncDisposable
                 command.Parameters.AddWithValue("$before", Format(startedBeforeUtc));
             }, cancellationToken);
 
+    /// <summary>
+    /// Closes stale open sessions for every character. A crash can leave more than the
+    /// active character's session open; the single-instance guard keeps a second process
+    /// from using this to close the first process's live session.
+    /// </summary>
+    public Task CloseStaleOpenSessionsAsync(DateTimeOffset startedBeforeUtc,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync("""
+            UPDATE journal_sessions SET closed_utc = $closed
+            WHERE closed_utc IS NULL AND started_utc < $before;
+            """, command =>
+            {
+                command.Parameters.AddWithValue("$closed", Format(startedBeforeUtc));
+                command.Parameters.AddWithValue("$before", Format(startedBeforeUtc));
+            }, cancellationToken);
+
     public async Task<string?> GetOpenSessionAsync(string characterName, CancellationToken cancellationToken = default)
     {
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
