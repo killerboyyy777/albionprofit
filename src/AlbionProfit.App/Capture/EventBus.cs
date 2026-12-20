@@ -95,6 +95,9 @@ public sealed class EventBus : IEventBus, IDisposable, IAsyncDisposable
         if (snapshot.Length == 0) return Task.CompletedTask;
 
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Deliveries signal `settled`, not the caller's task: the counters must be
+        // updated before an awaiting caller is released and can read them.
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var remaining = snapshot.Length;
         var accepted = 0;
         var refused = 0;
@@ -113,7 +116,7 @@ public sealed class EventBus : IEventBus, IDisposable, IAsyncDisposable
                     }
                     finally
                     {
-                        if (Interlocked.Decrement(ref remaining) == 0) completion.TrySetResult();
+                        if (Interlocked.Decrement(ref remaining) == 0) settled.TrySetResult();
                     }
                 }))
             {
@@ -125,13 +128,15 @@ public sealed class EventBus : IEventBus, IDisposable, IAsyncDisposable
             // event's remaining work and release the caller instead of blocking the
             // capture thread or growing memory without bound.
             refused++;
-            if (Interlocked.Decrement(ref remaining) == 0) completion.TrySetResult();
+            if (Interlocked.Decrement(ref remaining) == 0) settled.TrySetResult();
         }
 
         // Counters are per event, not per handler delivery, so they describe what
         // callers published and what they lost.
         if (accepted > 0) Interlocked.Increment(ref _published);
         if (refused > 0) Interlocked.Increment(ref _dropped);
+        _ = settled.Task.ContinueWith(_ => completion.TrySetResult(),
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         return completion.Task;
     }
 

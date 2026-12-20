@@ -1,4 +1,5 @@
 <UserControl x:Class="AlbionProfit.App.Views.EnchantingView"
+             x:Name="Root"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <DockPanel Margin="20">
@@ -31,7 +32,25 @@
                     <DataGridTextColumn Header="Count" Binding="{Binding ResourceCount}" Width="80" />
                     <DataGridTextColumn Header="Base" Binding="{Binding BasePrice, StringFormat=N0}" Width="100" />
                     <DataGridTextColumn Header="Enchanted" Binding="{Binding EnchantedPrice, StringFormat=N0}" Width="100" />
-                    <DataGridTextColumn Header="Profit" Binding="{Binding Profit, StringFormat=N0}" Width="100" />
+                    <DataGridTemplateColumn Header="Profit" Width="100">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock HorizontalAlignment="Right">
+                                    <TextBlock.Style>
+                                        <Style TargetType="{x:Type TextBlock}">
+                                            <Setter Property="Text" Value="{Binding Profit, StringFormat=N0}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DataContext.HasMissingPrices, ElementName=Root}" Value="True">
+                                                    <Setter Property="Text" Value="—" />
+                                                    <Setter Property="ToolTip" Value="Profit hidden: a required price is missing" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
                 </DataGrid.Columns>
             </DataGrid>
             <TextBlock Grid.Row="0" HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -53,8 +72,30 @@
                            Text="{Binding Result.TotalCost, StringFormat='Full chain cost: {0:N0}'}" />
                 <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
                            Text="{Binding Result.FinalPrice, StringFormat='Final sale: {0:N0}'}" />
-                <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
-                           Text="{Binding Result.TotalProfit, StringFormat='Chain profit: {0:N0}'}" />
+                <TextBlock Text="{Binding Result.TotalProfit, StringFormat='Chain profit: {0:N0}'}">
+                    <TextBlock.Style>
+                        <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource ModuleDescriptionStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasMissingPrices}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <TextBlock Foreground="{StaticResource SolidColorBrush.Accent.Red.3}"
+                           Text="{Binding MissingPriceText, StringFormat='Missing prices: {0}'}">
+                    <TextBlock.Style>
+                        <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource ModuleDescriptionStyle}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasMissingPrices}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </StackPanel>
         </Grid>
     </DockPanel>

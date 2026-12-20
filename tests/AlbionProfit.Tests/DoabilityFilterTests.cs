@@ -23,7 +23,7 @@ public sealed class DoabilityFilterTests
     [Fact]
     public void EachCriterionHidesIndependentlyWhenEnabled()
     {
-        var service = new DoabilityService(id => (8, 0, "bow"));
+        var service = new DoabilityService(id => (8, 0, "weapons"));
         var profile = Profile();
 
         var affordability = service.Evaluate(Opportunity(), profile, new DoabilityFilters
@@ -64,7 +64,7 @@ public sealed class DoabilityFilterTests
     [Fact]
     public void CombinationsAccumulateReasonsAndMasterCanDisableAll()
     {
-        var service = new DoabilityService(id => (8, 0, "bow"));
+        var service = new DoabilityService(id => (8, 0, "weapons"));
         var filters = new DoabilityFilters
         {
             Master = true, Affordability = true, CraftMastery = true, CarryWeight = true

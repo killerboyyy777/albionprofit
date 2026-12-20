@@ -45,14 +45,16 @@ public static class ProfileCategories
 
         var upper = id.ToUpperInvariant();
         if (upper.Contains("FARM") || upper.Contains("SEED") || upper.Contains("ANIMAL")) return "island";
-        if (upper.Contains("POTION") || upper.Contains("FOOD") || upper.Contains("MEAL")
+        if (upper.Contains("MEAL") || upper.Contains("POTION")) return "consumables";
+        if (upper.Contains("FOOD") || upper.Contains("MEAL")
             || upper.Contains("DISH") || upper.Contains("HEAL") || upper.Contains("SOUP")
             || upper.Contains("STEW") || upper.Contains("BREAD") || upper.Contains("PIE")) return "consumables";
         if (upper.Contains("RUNE") || upper.Contains("SOUL") || upper.Contains("RELIC")
             || upper.Contains("PLANKS") || upper.Contains("STONEBLOCK") || upper.Contains("METALBAR")
             || upper.Contains("LEATHER") || upper.Contains("CLOTH")) return "refining";
         if (upper.Contains("ORE") || upper.Contains("WOOD") || upper.Contains("STONE")
-            || upper.Contains("HIDE") || upper.Contains("FIBER") || upper.Contains("FISHING")) return "gathering";
+            || upper.Contains("ROCK") || upper.Contains("HIDE") || upper.Contains("FIBER")
+            || upper.Contains("FISHING")) return "gathering";
         if (upper.Contains("JOURNAL")) return "crafting";
         return "crafting";
     }

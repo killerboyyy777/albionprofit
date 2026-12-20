@@ -27,6 +27,7 @@ public sealed class PriceCleaner
     public const double HardCapMultiple = 1.4;
     public const double FloorMultiple = 0.5;
     public const double MaterialTrustThreshold = 1.25;
+    public const long AbsurdAsk = 1_000_000_000L;
     public static readonly TimeSpan OrderMaxAge = TimeSpan.FromHours(24);
     public static readonly TimeSpan ArtifactMaxAge = TimeSpan.FromHours(72);
 
@@ -46,12 +47,19 @@ public sealed class PriceCleaner
             && now - asOf.Value > (artifact ? ArtifactMaxAge : OrderMaxAge))
             return new CleanPrice(0, normal, Spike(ask, normal), asOf, true, false, "stale");
 
+        // A non-positive ask is missing data, not a real price. Never let it through
+        // as a negative or zero value that downstream math can treat as free silver.
+        if (ask <= 0)
+            return new CleanPrice(0, normal, Spike(ask, normal), asOf, true, false, "missing");
+
         var spike = Spike(ask, normal);
         if (kind == PriceKind.MaterialAsk && normal > 0 && spike <= (MaterialTrustThreshold - 1) * 100)
             return new CleanPrice(normal, normal, spike, asOf, false, false, "normal");
 
         var cap = normal > 0 ? (long)Math.Floor(normal * HardCapMultiple) : long.MaxValue;
-        var capped = ask > cap;
+        // Without a normal there is no relative cap, so an extreme absolute ask
+        // is still flagged as capped instead of silently trusted.
+        var capped = ask > cap || (normal <= 0 && ask >= AbsurdAsk);
         var value = Math.Min(ask, cap);
         var suspicious = normal > 0 && value < normal * FloorMultiple;
         return new CleanPrice(value, normal, spike, asOf, suspicious, capped, kind.ToString());
@@ -73,7 +81,7 @@ public sealed class PriceCleaner
     public static long MonthlyNormal(IReadOnlyList<DailyCityAverage> data, DateTimeOffset now)
     {
         var dailyMedians = data
-            .Where(point => point.Date >= now.AddDays(-30))
+            .Where(point => point.AvgPrice > 0 && point.Date >= now.AddDays(-30) && point.Date <= now)
             .GroupBy(point => point.Date.Date)
             .OrderBy(group => group.Key)
             .Select(group => Median(group.Select(point => (double)point.AvgPrice).ToArray()))

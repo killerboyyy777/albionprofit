@@ -168,11 +168,13 @@ public sealed class SnapshotService
                 var lastBaseline = await _store.GetLastRefreshAsync(_options.Server, "baseline", cancellationToken).ConfigureAwait(false);
                 var lastHot = await _store.GetLastRefreshAsync(_options.Server, "hotset", cancellationToken).ConfigureAwait(false);
 
-                if (IsBaselineDue(now, lastBaseline))
-                    await RefreshBaselineAsync(catalog.MarketableIds, cancellationToken).ConfigureAwait(false);
-
+                // The hot set is what the views actually use, so refresh it before the
+                // full-catalogue baseline: a due baseline must not delay profile items.
                 if (lastHot is null || now - lastHot.Value >= _options.HotSetInterval)
                     await RefreshHotSetAsync(await hotSetProvider(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+
+                if (IsBaselineDue(now, lastBaseline))
+                    await RefreshBaselineAsync(catalog.MarketableIds, cancellationToken).ConfigureAwait(false);
 
                 // Recompute after the work: stale pre-refresh state produced a 1 s busy loop.
                 var nextNow = _time.UtcNow;

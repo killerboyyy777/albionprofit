@@ -89,7 +89,7 @@ public sealed class HistoryStore : IAsyncDisposable
                 -- rows have been pruned by retention.
                 SELECT COALESCE((SELECT balance FROM storage_changes
                                  WHERE character = $character AND item_id = $item
-                                 ORDER BY ts_ms DESC LIMIT 1), 0);
+                                 ORDER BY ts_ms DESC, id DESC LIMIT 1), 0);
                 """;
             command.Parameters.AddWithValue("$character", character);
             command.Parameters.AddWithValue("$item", itemId);

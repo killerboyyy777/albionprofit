@@ -179,7 +179,8 @@ public sealed class CraftViewModel : INotifyPropertyChanged
             var exits = await PricesAsync([ItemId], null).ConfigureAwait(true);
             var bmPrice = await BmPriceAsync(ItemId).ConfigureAwait(true);
             var profile = AppServices.ActiveCharacter;
-            var category = AppServices.Catalog.Items.GetValueOrDefault(ItemId)?.Category ?? "misc";
+            var item = AppServices.Catalog.Items.GetValueOrDefault(ItemId);
+            var category = ProfileCategories.For(item?.Category, ItemId);
             var spec = SpecLevel > 0 ? SpecLevel : profile?.SpecLevels.GetValueOrDefault(category, 0) ?? 0;
 
             var input = new CraftInput

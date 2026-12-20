@@ -108,7 +108,7 @@ public sealed class IntegrationPassTests
     [Fact]
     public void DoabilityChecksAffordabilityCapsAndMaterials()
     {
-        var service = new DoabilityService(id => id == "T4_CLOTH" ? (4, 0, "cloth") : (8, 0, "bow"));
+        var service = new DoabilityService(id => id == "T4_CLOTH" ? (4, 0, "refining") : (8, 0, "weapons"));
         var profile = new CharacterProfile
         {
             OnlyAffordable = true, WalletSilver = 100,

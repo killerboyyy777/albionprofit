@@ -72,9 +72,12 @@ public sealed partial class CountdownWindow : Window
     private void UpdateMessage(int remaining) =>
         Message.Text = $"Albion Online closed. Closing AlbionProfit in {remaining} s.";
 
-    private void Cancel_Click(object sender, RoutedEventArgs e)
+    /// <summary>Cancels the countdown without running the shutdown callback.</summary>
+    public void Cancel()
     {
         _timer.Stop();
         Close();
     }
+
+    private void Cancel_Click(object sender, RoutedEventArgs e) => Cancel();
 }

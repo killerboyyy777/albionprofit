@@ -112,24 +112,38 @@ public sealed class JournalService
     {
         if (!File.Exists(path)) return 0;
         var text = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
-        // Parse the whole file first so the dedup rule can consider the complete group.
+        // Stage and validate the whole file in memory before writing anything. A bad
+        // numeric value must never leave a partially imported journal behind.
         var rows = new List<(string Group, string Body, JournalEntryInput Entry)>();
-        foreach (var fields in ParseCsv(text).Skip(1))
+        var allFields = ParseCsv(text);
+        // A data row carries a parseable timestamp in field 1; a header does not.
+        // Only drop the first row when it is a header, so a headerless file keeps
+        // its first entry instead of silently losing it.
+        var firstIsHeader = allFields.Count > 0
+            && (allFields[0].Count < 2 || ParseTimestamp(allFields[0][1]) is null);
+        foreach (var fields in firstIsHeader ? allFields.Skip(1) : allFields)
         {
             if (fields.Count < 10 || fields.All(field => field.Length == 0)) continue;
             var timestamp = ParseTimestamp(fields[1]);
             if (timestamp is null) continue;
 
+            // Non-finite numbers (NaN, Infinity, 1e999, ...) and unparseable values
+            // are error rows: skip them instead of storing NaN or a fabricated 0.
+            var quantity = Parse(fields[6]);
+            var realized = Parse(fields[7]);
+            var projected = Parse(fields[8]);
+            if (quantity is null || realized is null || projected is null) continue;
+
             // Only text columns were passed through CsvOut.Quote; numeric and timestamp
-            // columns must keep their leading '-' or '+' verbatim.
-            var row = fields.ToArray();
-            foreach (var index in new[] { 0, 2, 3, 4, 5, 9 }) row[index] = UnescapeFormula(row[index]);
+            // columns must keep their leading '-' or '+' verbatim. Extra unquoted
+            // comma columns belong to the note, so rejoin fields 9.. before unescaping.
+            var row = NormalizeRow(fields);
             var groupId = string.IsNullOrWhiteSpace(row[0])
                 ? StableGroupId(row).ToString("N")
                 : row[0].Trim();
             rows.Add((groupId, string.Join("\u001f", row), new JournalEntryInput(
                 row[4], timestamp.Value, row[2], row[3], row[5],
-                Parse(row[6]), Parse(row[7]), Parse(row[8]), row[9], groupId)));
+                quantity.Value, realized.Value, projected.Value, row[9], groupId)));
         }
 
         // Groups whose legs are all identical keep every row (they are distinct legs).
@@ -160,6 +174,19 @@ public sealed class JournalService
         return imported;
     }
 
+    /// <summary>
+    /// Collapses a CSV row to its ten logical columns. Extra unquoted comma columns
+    /// are rejoined into the note (field 9), then text columns lose the formula prefix.
+    /// </summary>
+    private static string[] NormalizeRow(IReadOnlyList<string> fields)
+    {
+        var row = new string[10];
+        for (var index = 0; index < 9; index++) row[index] = fields[index];
+        row[9] = string.Join(",", fields.Skip(9));
+        foreach (var index in new[] { 0, 2, 3, 4, 5, 9 }) row[index] = UnescapeFormula(row[index]);
+        return row;
+    }
+
     /// <summary>Removes the single quote CsvOut adds in front of formula-like values.</summary>
     private static string UnescapeFormula(string value) =>
         AlbionProfit.App.Common.CsvOut.NeedsEscape(value) ? value[1..] : value;
@@ -185,8 +212,12 @@ public sealed class JournalService
         return new Guid(hash.AsSpan(0, 16).ToArray());
     }
 
-    private static double Parse(string value) =>
-        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result) ? result : 0;
+    /// <summary>Parses a finite number, or null for a malformed/non-finite error row.</summary>
+    private static double? Parse(string value) =>
+        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result)
+        && double.IsFinite(result)
+            ? result
+            : null;
 
     
 

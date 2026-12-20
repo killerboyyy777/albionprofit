@@ -50,7 +50,9 @@ public sealed class DoabilityService
 
         var reasons = new List<string>();
         var info = (_itemInfo ?? (_ => (0, 0, "misc")))(opportunity.ItemId);
-        var category = ProfileCategories.For(info.Category, opportunity.ItemId);
+        // The lookup already supplies the profile group; mapping again would collapse
+        // group names such as "weapons" into the fallback group.
+        var category = info.Category;
         var tierBlocked = info.Tier > profile.TierCaps.GetValueOrDefault(category, 8)
                           || info.Enchantment > profile.EnchantCaps.GetValueOrDefault(category, 3);
         if (filters.CraftMastery && opportunity.Module == "Crafting" && tierBlocked)

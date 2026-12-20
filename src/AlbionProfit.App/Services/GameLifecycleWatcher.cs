@@ -18,6 +18,7 @@ public sealed class GameLifecycleWatcher : IDisposable
     private readonly Func<Task> _onGameStopped;
     private Timer? _timer;
     private bool _wasRunning;
+    private bool _initialized;
     private int _checking;
 
     public GameLifecycleWatcher(
@@ -65,6 +66,15 @@ public sealed class GameLifecycleWatcher : IDisposable
         try
         {
             var running = _isGameRunning();
+            // The first sample establishes the baseline. A game that is already running
+            // when the app starts is not a start transition, so no start action fires.
+            if (!_initialized)
+            {
+                _initialized = true;
+                _wasRunning = running;
+                IsGameRunning = running;
+                return;
+            }
             if (running == _wasRunning) { IsGameRunning = running; return; }
 
             // Commit state before awaiting so a slow stop cannot fire twice.

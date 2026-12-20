@@ -5,6 +5,7 @@ using System.Windows.Input;
 using AlbionProfit.App.Calc;
 using AlbionProfit.App.Common;
 using AlbionProfit.App.Data;
+using AlbionProfit.App.Profile;
 using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.ViewModels;
@@ -96,7 +97,8 @@ public sealed class CookingViewModel : INotifyPropertyChanged
     private async Task CalculateAsync()
     {
         if (string.IsNullOrWhiteSpace(ItemId)) return;
-        var category = AppServices.Catalog.Items.GetValueOrDefault(ItemId)?.Category ?? "misc";
+        var item = AppServices.Catalog.Items.GetValueOrDefault(ItemId);
+        var category = ProfileCategories.For(item?.Category, ItemId);
         var spec = SpecLevel > 0 ? SpecLevel : AppServices.ActiveCharacter?.SpecLevels.GetValueOrDefault(category, 0) ?? 0;
         var materials = AppServices.CraftCatalog.ResolveTree(ItemId).Select(line => line.Id).Distinct().ToArray();
         var prices = await SnapshotPrices.LoadAsync(AppServices.Market, AppServices.Account.Server, materials, City).ConfigureAwait(true);

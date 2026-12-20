@@ -155,6 +155,9 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
 
     public async Task SwitchAsync(string name)
     {
+        // Persisting the active character is not enough: the live session and every
+        // later journal stamp must follow the switch too.
+        await AppServices.Sessions.ManualSwitchAsync(name).ConfigureAwait(true);
         await _store.SetActiveAsync(name).ConfigureAwait(true);
         var character = Characters.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal));
         if (character is not null && !ReferenceEquals(_activeCharacter, character)) SetActiveCharacter(character, false);

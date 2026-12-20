@@ -1,4 +1,5 @@
 <UserControl x:Class="AlbionProfit.App.Views.IslandView"
+             x:Name="Root"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <DockPanel Margin="20">
@@ -38,9 +39,60 @@
                     <DataGridCheckBoxColumn Header="Pasture" Binding="{Binding IsPasture}" Width="80" />
                     <DataGridTextColumn Header="Yield" Binding="{Binding Yield, StringFormat=N2}" Width="80" />
                     <DataGridTextColumn Header="Focus" Binding="{Binding FocusCost, StringFormat=N0}" Width="80" />
-                    <DataGridTextColumn Header="Per cycle" Binding="{Binding ProfitPerCycle, StringFormat=N0}" Width="110" />
-                    <DataGridTextColumn Header="Per day" Binding="{Binding ProfitPerDay, StringFormat=N0}" Width="110" />
-                    <DataGridTextColumn Header="Island total" Binding="{Binding TotalIslandProfit, StringFormat=N0}" Width="120" />
+                    <DataGridTemplateColumn Header="Per cycle" Width="110">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock HorizontalAlignment="Right">
+                                    <TextBlock.Style>
+                                        <Style TargetType="{x:Type TextBlock}">
+                                            <Setter Property="Text" Value="{Binding ProfitPerCycle, StringFormat=N0}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DataContext.HasMissingPrices, ElementName=Root}" Value="True">
+                                                    <Setter Property="Text" Value="—" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Per day" Width="110">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock HorizontalAlignment="Right">
+                                    <TextBlock.Style>
+                                        <Style TargetType="{x:Type TextBlock}">
+                                            <Setter Property="Text" Value="{Binding ProfitPerDay, StringFormat=N0}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DataContext.HasMissingPrices, ElementName=Root}" Value="True">
+                                                    <Setter Property="Text" Value="—" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Island total" Width="120">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock HorizontalAlignment="Right">
+                                    <TextBlock.Style>
+                                        <Style TargetType="{x:Type TextBlock}">
+                                            <Setter Property="Text" Value="{Binding TotalIslandProfit, StringFormat=N0}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DataContext.HasMissingPrices, ElementName=Root}" Value="True">
+                                                    <Setter Property="Text" Value="—" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
                 </DataGrid.Columns>
             </DataGrid>
             <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -51,6 +103,20 @@
                         <Setter Property="Visibility" Value="Collapsed" />
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding Items.Count, ElementName=PlotsGrid}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+            <TextBlock HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,24"
+                       Text="{Binding MissingPriceText, StringFormat='Missing prices: {0}'}">
+                <TextBlock.Style>
+                    <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource ModuleDescriptionStyle}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Accent.Red.3}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasMissingPrices}" Value="True">
                                 <Setter Property="Visibility" Value="Visible" />
                             </DataTrigger>
                         </Style.Triggers>

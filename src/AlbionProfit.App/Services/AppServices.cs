@@ -21,6 +21,7 @@ public static class AppServices
     private static IReadOnlyList<string> _watchlistIds = [];
     private static CancellationTokenSource? _snapshotCts;
     private static Task? _snapshotTask;
+    private static CountdownWindow? _countdownWindow;
 
     public static string CacheDirectory { get; private set; } = "";
 
@@ -475,6 +476,9 @@ public static class AppServices
         }
         Application.Current?.Dispatcher.Invoke(() =>
         {
+            // The game came back during the close countdown: cancel it explicitly so
+            // the pending shutdown callback never fires while the game is running.
+            CancelCloseCountdown();
             if (Application.Current.MainWindow is { } window)
             {
                 window.Show();
@@ -487,13 +491,32 @@ public static class AppServices
     private static async Task OnGameStoppedAsync()
     {
         Capture.Stop();
-        await Sessions.CloseActiveSessionAsync().ConfigureAwait(true);
+        // Do not close the journal session here: the app may keep running (CloseWithGame
+        // off, or the countdown cancelled). App.xaml.cs's shutdown path owns that close,
+        // so later journal writes keep a valid session id. Capture stop and the SQLite
+        // checkpoint still run on every game stop.
         await FlushAsync().ConfigureAwait(true);
         LastLifecycleMessage = "Albion closed; capture stopped and journal flushed.";
         if (!Lifecycle.CloseWithGame) return;
 
         Application.Current?.Dispatcher.Invoke(() =>
-            CountdownWindow.Show(5, () => Application.Current?.Shutdown()));
+        {
+            var countdown = CountdownWindow.Show(5, () => Application.Current?.Shutdown());
+            countdown.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_countdownWindow, countdown)) _countdownWindow = null;
+            };
+            _countdownWindow = countdown;
+        });
+    }
+
+    /// <summary>Cancels a pending close-with-game countdown without shutting down.</summary>
+    private static void CancelCloseCountdown()
+    {
+        var countdown = _countdownWindow;
+        if (countdown is null) return;
+        _countdownWindow = null;
+        if (countdown.IsLoaded) countdown.Cancel();
     }
 
     /// <summary>Adds an inspected row to the watchlist and folds it into the hot set.</summary>
