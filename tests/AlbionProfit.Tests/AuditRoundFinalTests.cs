@@ -480,8 +480,78 @@ public sealed class AuditRoundFinalTests
 
         Assert.Equal(6, (await service.SummaryAsync(new JournalFilter(Session: "s1"))).Count);
         Assert.Equal(0, (await service.SummaryAsync(new JournalFilter(JournalPeriod.Session, ""))).Count);
-        Assert.Equal(0, (await service.SummaryAsync(new JournalFilter(JournalPeriod.Session))).Count);
+        // No session key at all must match QueryDetailedAsync's unpredicated grid (all rows).
+        Assert.Equal(7, (await service.SummaryAsync(new JournalFilter(JournalPeriod.Session))).Count);
         Assert.Equal(0, (await service.SummaryAsync(new JournalFilter(JournalPeriod.Year, " 2026"))).Count);
+    }
+
+    [Fact]
+    public async Task BackfillIgnoresNullCharacterRowsWithoutViolatingNotNull()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"albionprofit-null-char-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var raw = new Microsoft.Data.Sqlite.SqliteConnection(
+                new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path }.ToString()))
+            {
+                raw.Open();
+                using var command = raw.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE journal_entries(id INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER, ts_iso TEXT,
+                        session_id TEXT, year INTEGER, month INTEGER, module TEXT, item_id TEXT, basis TEXT,
+                        quantity REAL, revenue REAL, cost REAL, profit REAL, note TEXT, kind TEXT);
+                    CREATE TABLE journal_period_totals(period TEXT, period_key TEXT, basis TEXT, character_name TEXT,
+                        entries INTEGER, profit REAL, revenue REAL, cost REAL, updated_ts_ms INTEGER,
+                        PRIMARY KEY(period, period_key, basis, character_name));
+                    CREATE TABLE journal_sessions(character_name TEXT, session_id TEXT, started_utc TEXT, closed_utc TEXT);
+                    CREATE TABLE journal_meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+                    INSERT INTO journal_meta(name, value) VALUES ('buckets_built', '1');
+                    INSERT INTO journal_sessions VALUES (NULL, 'mix', '2025-01-01T00:00:00Z', NULL);
+                    INSERT INTO journal_sessions VALUES ('Alice', 'mix', '2025-01-01T00:00:00Z', NULL);
+                    INSERT INTO journal_entries(ts_ms, ts_iso, session_id, year, month, module, item_id, basis,
+                        quantity, revenue, cost, profit, note, kind) VALUES (1735689600000,
+                        '2025-01-01T00:00:00Z', 'mix', 2025, 1, 'manual', 'T4_CLOTH', 'Realized',
+                        1, 100, 0, 100, '', 'manual');
+                    """;
+                command.ExecuteNonQuery();
+            }
+            await using var store = new JournalStore(path);
+            var row = Assert.Single(await store.QueryDetailedAsync(session: "mix"));
+            Assert.Equal("Alice", row.CharacterId);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { File.Delete(path); }
+            catch (IOException) { /* handle may linger briefly */ }
+        }
+    }
+
+    [Fact]
+    public async Task PruneKeepsAmbiguousUnattributedEntryEvenAfterBothSessionsExpire()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"albionprofit-stale-ambiguity-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using (var store = new JournalStore(path))
+            {
+                await store.StartSessionAsync("Alice", "both", Now.AddDays(-400));
+                await store.CloseSessionAsync("Alice", "both", Now.AddDays(-399));
+                await store.StartSessionAsync("Bob", "both", Now.AddDays(-400));
+                await store.CloseSessionAsync("Bob", "both", Now.AddDays(-399));
+                await store.AddAsync(new NewJournalEntry(Now.AddDays(-400), "both", "manual", "T4_CLOTH",
+                    ProfitBasis.Realized, 1, 100, 0, ""));
+
+                await store.PruneSessionsWithEntriesAsync(Now.AddDays(-365));
+                Assert.Single(await store.QueryDetailedAsync(session: "both")); // never deleted
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { File.Delete(path); }
+            catch (IOException) { /* handle may linger briefly */ }
+        }
     }
 
     [Fact]

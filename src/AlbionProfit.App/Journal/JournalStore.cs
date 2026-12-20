@@ -393,6 +393,18 @@ public sealed class JournalStore : IAsyncDisposable
                     sessions.Add((reader.GetString(0), reader.GetString(1)));
             }
 
+            // Ambiguity must be judged before any session row is removed, otherwise a
+            // later iteration sees only one owner and would delete an unattributed row.
+            var ambiguousSessions = new HashSet<string>(StringComparer.Ordinal);
+            await using (var ambiguous = _connection.CreateCommand())
+            {
+                ambiguous.CommandText =
+                    "SELECT session_id FROM journal_sessions GROUP BY session_id HAVING COUNT(DISTINCT character_name) > 1";
+                await using var reader = await ambiguous.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    ambiguousSessions.Add(reader.GetString(0));
+            }
+
             using var transaction = _connection.BeginTransaction();
             foreach (var (character, session) in sessions)
             {
@@ -406,15 +418,18 @@ public sealed class JournalStore : IAsyncDisposable
 
                 // Rows that predate character_name (or were never backfilled) have
                 // an empty character; they belong to this session and must not become orphans.
-                await using var deleteOrphans = _connection.CreateCommand();
-                deleteOrphans.Transaction = transaction;
-                deleteOrphans.CommandText = """
-                    DELETE FROM journal_entries WHERE session_id = $session AND character_name = ''
-                      AND (SELECT COUNT(DISTINCT s.character_name) FROM journal_sessions s
-                           WHERE s.session_id = journal_entries.session_id) = 1;
-                    """;
-                deleteOrphans.Parameters.AddWithValue("$session", session);
-                await deleteOrphans.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                if (!ambiguousSessions.Contains(session))
+                {
+                    await using var deleteOrphans = _connection.CreateCommand();
+                    deleteOrphans.Transaction = transaction;
+                    deleteOrphans.CommandText = """
+                        DELETE FROM journal_entries WHERE session_id = $session AND character_name = ''
+                          AND (SELECT COUNT(DISTINCT s.character_name) FROM journal_sessions s
+                               WHERE s.session_id = journal_entries.session_id) = 1;
+                        """;
+                    deleteOrphans.Parameters.AddWithValue("$session", session);
+                    await deleteOrphans.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
 
                 await using var deleteBucket = _connection.CreateCommand();
                 deleteBucket.Transaction = transaction;
@@ -897,16 +912,14 @@ public sealed class JournalStore : IAsyncDisposable
         var parameters = new List<(string, object)>();
         var where = period switch
         {
-            JournalPeriod.Session => "session_id = $session",
+            JournalPeriod.Session => "1 = 1",
             JournalPeriod.Month => "year = $year AND month = $month",
             JournalPeriod.Year => "year = $year",
             JournalPeriod.All => "1 = 1",
             _ => throw new ArgumentOutOfRangeException(nameof(period), period, "Unknown journal period.")
         };
 
-        if (period == JournalPeriod.Session)
-            parameters.Add(("$session", (object)(session ?? key)));
-        else if (period == JournalPeriod.Month && DateTimeOffset.TryParseExact(
+        if (period == JournalPeriod.Month && DateTimeOffset.TryParseExact(
                      key + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
         {
             parameters.Add(("$year", (object)month.Year));
@@ -919,10 +932,15 @@ public sealed class JournalStore : IAsyncDisposable
         else if (period == JournalPeriod.Year)
             throw new ArgumentException("A year key must look like yyyy.", nameof(key));
 
-        if (period != JournalPeriod.Session && session is not null)
+        if (session is not null)
         {
             where += " AND session_id = $session";
             parameters.Add(("$session", (object)session));
+        }
+        else if (period == JournalPeriod.Session && !string.IsNullOrEmpty(key))
+        {
+            where += " AND session_id = $session";
+            parameters.Add(("$session", (object)key));
         }
         if (characterName is not null)
         {
@@ -988,11 +1006,14 @@ public sealed class JournalStore : IAsyncDisposable
                 using var backfill = _connection.CreateCommand();
                 backfill.CommandText = """
                     UPDATE journal_entries SET character_name =
-                        (SELECT s.character_name FROM journal_sessions s
-                         WHERE s.session_id = journal_entries.session_id LIMIT 1)
+                        COALESCE((SELECT s.character_name FROM journal_sessions s
+                                  WHERE s.session_id = journal_entries.session_id
+                                    AND s.character_name IS NOT NULL AND s.character_name <> ''
+                                  LIMIT 1), '')
                     WHERE character_name = ''
                       AND (SELECT COUNT(DISTINCT s.character_name) FROM journal_sessions s
-                           WHERE s.session_id = journal_entries.session_id) = 1;
+                           WHERE s.session_id = journal_entries.session_id
+                             AND s.character_name IS NOT NULL AND s.character_name <> '') = 1;
                     """;
                 backfill.ExecuteNonQuery();
             }

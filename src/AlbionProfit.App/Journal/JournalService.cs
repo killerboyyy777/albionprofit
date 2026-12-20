@@ -51,7 +51,8 @@ public sealed class JournalService
                 else return []; // an invalid key must never degrade into "all entries"
                 break;
             case JournalPeriod.Year:
-                if (int.TryParse(filter.Key, out var parsedYear)) year = parsedYear;
+                if (int.TryParse(filter.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedYear))
+                    year = parsedYear;
                 else return [];
                 break;
         }
