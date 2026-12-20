@@ -101,7 +101,8 @@ public sealed class LifecycleFreshSweepTests
         Assert.DoesNotContain("CloseActiveSessionAsync", stopped);
 
         var app = Read("src/AlbionProfit.App/App.xaml.cs");
-        var exit = Method(app, "void OnExit(ExitEventArgs e)");
+        // Shutdown cleanup now runs in ExitAsync so the dispatcher is never blocked.
+        var exit = Method(app, "Task ExitAsync()");
         Assert.Contains("CloseActiveSessionAsync", exit);
         Assert.Contains("FlushAsync", exit);
     }

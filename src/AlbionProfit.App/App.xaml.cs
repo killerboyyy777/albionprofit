@@ -1,4 +1,6 @@
+using System.Security.Principal;
 using System.Windows;
+using System.Windows.Threading;
 using AlbionProfit.App.Services;
 using AlbionProfit.App.Views;
 
@@ -7,39 +9,48 @@ namespace AlbionProfit.App;
 public partial class App : Application
 {
     private TrayService? _tray;
+    private bool _cleanupStarted;
+    private EventWaitHandle? _restoreSignal;
+    private Task? _restoreListener;
 
-    // Held for the lifetime of the process. A second instance must never reach the
-    // startup stale-session sweep, which would close this instance's live session.
+    // Held for the lifetime of the process. The SID makes it global across console
+    // and RDP sessions for the same user without needing a custom ACL.
     private static Mutex? _singleInstanceMutex;
+    private static string InstanceName => "AlbionProfit_" + (WindowsIdentity.GetCurrent().User?.Value ?? "default");
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        // Claim the guard before any store is opened or any session is closed.
-        _singleInstanceMutex = new Mutex(true, @"Local\AlbionProfit_SingleInstance", out var createdNew);
+        _singleInstanceMutex = new Mutex(true, @"Global\" + InstanceName, out var createdNew);
         if (!createdNew)
         {
-            MessageBox.Show("AlbionProfit is already running.", "AlbionProfit",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+            // Wake the running instance so a --minimized second launch is reachable.
+            try
+            {
+                using var signal = EventWaitHandle.OpenExisting(@"Global\Restore_" + InstanceName);
+                signal.Set();
+            }
+            catch (Exception) { /* the first instance may not be listening yet */ }
             Shutdown(0);
             return;
         }
+
+        _restoreSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\Restore_" + InstanceName);
+        _restoreListener = Task.Run(() =>
+        {
+            while (_restoreSignal.WaitOne())
+                Dispatcher.Invoke(() => RestoreWindow());
+        });
 
         try
         {
             await AppServices.InitializeAsync().ConfigureAwait(true);
             var window = new MainWindow();
             MainWindow = window;
+            window.Closing += Window_Closing;
             var minimized = e.Args.Any(argument => argument == "--minimized");
             if (minimized)
-                _tray = new TrayService(
-                    () => Dispatcher.Invoke(() =>
-                    {
-                        window.Show();
-                        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
-                        window.Activate();
-                    }),
-                    () => Dispatcher.Invoke(Shutdown));
+                _tray = new TrayService(() => Dispatcher.Invoke(RestoreWindow), RequestExit);
             else
                 window.Show();
 
@@ -52,44 +63,61 @@ public partial class App : Application
         }
     }
 
-    protected override void OnExit(ExitEventArgs e)
+    private void RestoreWindow()
     {
-        // Run shutdown off the dispatcher: every await uses ConfigureAwait(false), so
-        // the continuation never needs the blocked UI thread. Capture stops first.
+        if (MainWindow is not { } window) return;
+        window.Show();
+        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+        window.Activate();
+    }
+
+    private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_cleanupStarted) return;
+        e.Cancel = true;
+        _ = ExitAsync();
+    }
+
+    private void RequestExit() => _ = ExitAsync();
+
+    private async Task ExitAsync()
+    {
+        if (_cleanupStarted) return;
+        _cleanupStarted = true;
+        AppServices.RequestShutdown();
         try
         {
-            // Capture must stop before any checkpoint or dispose: a live backend can
-            // otherwise raise events into stores that are already closing.
             AppServices.Capture?.Stop();
             AppServices.Capture?.Dispose();
-            Task.Run(async () =>
+            if (AppServices.CaptureBus is { } bus)
             {
-                // Queued handlers read Sessions.CurrentSessionId when they start. Drain
-                // the bus before the session is closed, otherwise a handler that starts
-                // after the close can stamp rows with session_id = ''.
-                try
-                {
-                    await AppServices.CaptureBus.DisposeAsync().AsTask()
-                        .WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-                }
-                catch (TimeoutException)
-                {
-                    // A slow handler must not block shutdown indefinitely.
-                }
-
-                await AppServices.StopBackgroundServicesAsync().ConfigureAwait(false);
-                await AppServices.Sessions.CloseActiveSessionAsync().ConfigureAwait(false);
-                await AppServices.FlushAsync().ConfigureAwait(false);
-            }).GetAwaiter().GetResult();
+                try { await bus.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(true); }
+                catch (TimeoutException) { /* a slow handler must not hang shutdown */ }
+            }
+            await AppServices.StopBackgroundServicesAsync().ConfigureAwait(true);
+            if (AppServices.Sessions is { } sessions)
+                await sessions.CloseActiveSessionAsync().ConfigureAwait(true);
+            await AppServices.FlushAsync().ConfigureAwait(true);
         }
         catch (Exception)
         {
-            // A failed background stop must not prevent the checkpoint attempt below.
-            try { AppServices.FlushAsync().ConfigureAwait(false).GetAwaiter().GetResult(); }
+            // A failed background stop must not prevent the checkpoint attempt.
+            try { await AppServices.FlushAsync().ConfigureAwait(false); }
             catch (Exception) { /* best effort at exit */ }
         }
+        Dispatcher.Invoke(Shutdown);
+    }
 
+    protected override void OnExit(ExitEventArgs e)
+    {
+        // Never block the dispatcher here: an in-flight switch holds the session
+        // gate while its UI continuation waits for this thread. Cleanup is awaited
+        // before Shutdown in ExitAsync, so OnExit only does best-effort fallback.
+        AppServices.RequestShutdown();
+        if (!_cleanupStarted) _ = ExitAsync();
         _tray?.Dispose();
+        _restoreSignal?.Dispose();
+        _singleInstanceMutex?.Dispose();
         base.OnExit(e);
     }
 }

@@ -75,10 +75,15 @@ public sealed class IslandViewModel : INotifyPropertyChanged
         if (_refreshingProfile) return;
         var profile = AppServices.ActiveCharacter;
         if (profile is null) return;
-        apply(profile);
         try
         {
-            await AppServices.Profiles.SaveCharacterAsync(profile).ConfigureAwait(false);
+            // Apply under the shared profile gate, save a detached snapshot, and keep
+            // both under the save gate so a capture save cannot overwrite this edit.
+            await ProfileStateAccess.SerializeSaveAsync(async () =>
+            {
+                var snapshot = ProfileStateAccess.SnapshotAfter(profile, () => apply(profile));
+                await AppServices.Profiles.SaveCharacterAsync(snapshot).ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
         catch (Exception exception)
         {

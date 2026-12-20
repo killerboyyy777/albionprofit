@@ -179,27 +179,30 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
     private async Task SaveAsync()
     {
         if (_activeCharacter is null) return;
-        // Apply every edit under the shared profile gate, then persist a detached copy:
-        // serializing the live object on this thread can race the capture pump's
-        // mutations and either save a stale value or throw mid-enumeration.
-        var snapshot = ProfileStateAccess.SnapshotAfter(_activeCharacter, () =>
+        // Apply every edit under the shared profile gate, then persist a detached copy.
+        // Both run under the save gate so a capture snapshot taken earlier cannot
+        // overwrite these TierCaps/Spec edits with a stale whole-row upsert.
+        await ProfileStateAccess.SerializeSaveAsync(async () =>
         {
-            foreach (var setting in Categories)
+            var snapshot = ProfileStateAccess.SnapshotAfter(_activeCharacter, () =>
             {
-                _activeCharacter.TierCaps[setting.Category] = setting.TierCap;
-                _activeCharacter.EnchantCaps[setting.Category] = setting.EnchantCap;
-                // Zero means "not learned"; writing it as a real level would make the
-                // hot set treat every category as unlearned and skip every item.
-                if (setting.SpecLevel > 0)
-                    _activeCharacter.SpecLevels[setting.Category] = setting.SpecLevel;
-                else
-                    _activeCharacter.SpecLevels.Remove(setting.Category);
-                _activeCharacter.LaborerCounts[setting.Category] = setting.LaborerCount;
-            }
-        });
+                foreach (var setting in Categories)
+                {
+                    _activeCharacter.TierCaps[setting.Category] = setting.TierCap;
+                    _activeCharacter.EnchantCaps[setting.Category] = setting.EnchantCap;
+                    // Zero means "not learned"; writing it as a real level would make the
+                    // hot set treat every category as unlearned and skip every item.
+                    if (setting.SpecLevel > 0)
+                        _activeCharacter.SpecLevels[setting.Category] = setting.SpecLevel;
+                    else
+                        _activeCharacter.SpecLevels.Remove(setting.Category);
+                    _activeCharacter.LaborerCounts[setting.Category] = setting.LaborerCount;
+                }
+            });
 
-        await _store.SaveAccountAsync(Account).ConfigureAwait(true);
-        await _store.SaveCharacterAsync(snapshot).ConfigureAwait(true);
+            await _store.SaveAccountAsync(Account).ConfigureAwait(true);
+            await _store.SaveCharacterAsync(snapshot).ConfigureAwait(true);
+        }).ConfigureAwait(true);
         await AppServices.RebindServerAsync(Account.Server).ConfigureAwait(true);
         AppServices.RefreshHotSet();
         AppServices.Sessions?.NotifyCharacterUpdated();
@@ -234,9 +237,12 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
             return;
         }
 
-        var snapshot = ProfileStateAccess.SnapshotAfter(_activeCharacter,
-            () => _activeCharacter.PlayerId = identity.Id);
-        await _store.SaveCharacterAsync(snapshot).ConfigureAwait(true);
+        await ProfileStateAccess.SerializeSaveAsync(async () =>
+        {
+            var snapshot = ProfileStateAccess.SnapshotAfter(_activeCharacter,
+                () => _activeCharacter.PlayerId = identity.Id);
+            await _store.SaveCharacterAsync(snapshot).ConfigureAwait(true);
+        }).ConfigureAwait(true);
         StatusMessage = $"Resolved {identity.Name} as {identity.Id}.";
     }
 

@@ -68,6 +68,7 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     private JournalSummary _summary = new(0, 0, 0, "", 0);
     private CancellationTokenSource? _operationCts;
     private int _operationRunning;
+    private int _refreshGeneration;
 
     public JournalViewModel()
     {
@@ -210,6 +211,25 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
 
     private void Refresh() => _ = RefreshAsync();
 
+    /// <summary>
+    /// Identity of one in-flight grid query: the generation that started it and the
+    /// row limit it actually queried. A newer refresh supersedes older generations,
+    /// and HasMore must be derived from this query's limit, not the limit current
+    /// when the result finally gets applied.
+    /// </summary>
+    internal readonly record struct JournalRefreshQuery(int Generation, int Limit)
+    {
+        internal bool HasMore(int rowCount) => rowCount >= Limit;
+    }
+
+    /// <summary>Registers a new grid query, superseding any older one still in flight.</summary>
+    internal JournalRefreshQuery BeginRefresh(int limit) =>
+        new(Interlocked.Increment(ref _refreshGeneration), limit);
+
+    /// <summary>True only while the query is still the newest and has not been cancelled.</summary>
+    internal bool IsCurrentRefresh(JournalRefreshQuery query, CancellationToken cancellationToken) =>
+        query.Generation == Volatile.Read(ref _refreshGeneration) && !cancellationToken.IsCancellationRequested;
+
     /// <summary>Paged rows plus the full-range KPIs; extracted so the wiring is testable.</summary>
     internal static async Task<(IReadOnlyList<JournalDetail> Rows, JournalSummary Summary)> LoadPageAsync(
         JournalService service, JournalFilter filter, int limit, CancellationToken cancellationToken = default)
@@ -221,18 +241,24 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
 
     private async Task RefreshAsync(CancellationToken cancellationToken = default)
     {
+        var query = BeginRefresh(VisibleLimit);
         var filter = Filter();
+        var period = Period;
+        var character = Character;
         // KPIs must cover every entry, not just the currently loaded page.
-        var (rows, summary) = await LoadPageAsync(AppServices.JournalService, filter, VisibleLimit, cancellationToken)
+        var (rows, summary) = await LoadPageAsync(AppServices.JournalService, filter, query.Limit, cancellationToken)
             .ConfigureAwait(true);
-        if (cancellationToken.IsCancellationRequested) return;
+        if (!IsCurrentRefresh(query, cancellationToken)) return;
         UiDispatch.Invoke(() =>
         {
+            // Check again at apply time: a newer refresh may have started while this
+            // result was waiting for the dispatcher.
+            if (!IsCurrentRefresh(query, cancellationToken)) return;
             Rows.ResetWith(rows);
             RowsView.Refresh();
-            HasMore = rows.Count >= VisibleLimit;
+            HasMore = query.HasMore(rows.Count);
             Summary = summary;
-            Status = $"{Rows.Count} entries · {Period} · {Character}";
+            Status = $"{Rows.Count} entries · {period} · {character}";
         });
     }
 

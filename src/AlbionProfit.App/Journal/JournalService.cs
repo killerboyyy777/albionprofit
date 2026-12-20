@@ -113,7 +113,15 @@ public sealed class JournalService
         return entries.Count;
     }
 
-    public async Task<int> ImportCsvAsync(string path, CancellationToken cancellationToken = default)
+    public Task<int> ImportCsvAsync(string path, CancellationToken cancellationToken = default) =>
+        ImportCsvAsync(path, null, cancellationToken);
+
+    /// <summary>
+    /// Imports the CSV; <paramref name="afterLeg"/> is an optional test seam invoked
+    /// right after each committed leg so cancellation can be forced mid-group.
+    /// </summary>
+    internal async Task<int> ImportCsvAsync(string path, Action<string>? afterLeg,
+        CancellationToken cancellationToken = default)
     {
         if (!File.Exists(path)) return 0;
         var text = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
@@ -160,23 +168,40 @@ public sealed class JournalService
                 StringComparer.Ordinal);
         var seenBodies = new HashSet<string>(StringComparer.Ordinal);
         var checkedGroups = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var pendingGroups = new HashSet<string>(StringComparer.Ordinal);
         var imported = 0;
-        foreach (var row in rows)
+        try
         {
-            if (bodiesPerGroup[row.Group] > 1 && !seenBodies.Add(row.Group + "\u001f" + row.Body)) continue;
-
-            // Group existence is resolved once; an existing group is skipped as a unit.
-            if (!checkedGroups.TryGetValue(row.Group, out var exists))
+            foreach (var row in rows)
             {
-                exists = await _store.HasGroupAsync(row.Group, cancellationToken).ConfigureAwait(false);
-                checkedGroups[row.Group] = exists;
-            }
-            if (exists) continue;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (bodiesPerGroup[row.Group] > 1 && !seenBodies.Add(row.Group + "\u001f" + row.Body)) continue;
 
-            await AddAsync(row.Entry, cancellationToken).ConfigureAwait(false);
-            imported++;
+                // Group existence is resolved once; an existing group is skipped as a unit.
+                if (!checkedGroups.TryGetValue(row.Group, out var exists))
+                {
+                    exists = await _store.HasGroupAsync(row.Group, cancellationToken).ConfigureAwait(false);
+                    checkedGroups[row.Group] = exists;
+                }
+                if (exists) continue;
+
+                // Remember the group before writing its first leg: each leg commits its
+                // own transaction, so cancellation must be able to undo a partial group.
+                pendingGroups.Add(row.Group);
+                await AddAsync(row.Entry, cancellationToken).ConfigureAwait(false);
+                afterLeg?.Invoke(row.Group);
+                imported++;
+            }
+            return imported;
         }
-        return imported;
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // HasGroupAsync skips a group as soon as any leg exists. Rolling every group
+            // touched by this import back lets a retry start each one from scratch.
+            foreach (var group in pendingGroups)
+                await DeleteAsync(group, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
     }
 
     /// <summary>

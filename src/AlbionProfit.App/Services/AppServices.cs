@@ -23,6 +23,11 @@ public static class AppServices
     private static Task? _snapshotTask;
     private static CountdownWindow? _countdownWindow;
 
+    /// <summary>Set as soon as shutdown starts so no in-flight switch can reopen a session.</summary>
+    public static bool ShutdownRequested { get; private set; }
+
+    public static void RequestShutdown() => ShutdownRequested = true;
+
     public static string CacheDirectory { get; private set; } = "";
 
     public static string StoreDirectory { get; private set; } = "";

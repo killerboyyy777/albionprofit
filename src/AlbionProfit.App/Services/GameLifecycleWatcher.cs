@@ -166,7 +166,9 @@ public sealed class GameLifecycleWatcher : IDisposable
                 {
                     GameStopped?.Invoke(this, EventArgs.Empty);
                     if (settings.StartWithGame)
-                        await _onGameStopped().WaitAsync(cancellationToken).ConfigureAwait(false);
+                        // Await the whole stop action: cancelling this wait would let
+                        // StopMonitoring return while the stop/checkpoint still runs.
+                        await _onGameStopped().ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

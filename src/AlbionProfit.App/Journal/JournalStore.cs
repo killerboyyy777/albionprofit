@@ -402,6 +402,8 @@ public sealed class JournalStore : IAsyncDisposable
                 }
             }
 
+            if (sessions.Count == 0) return; // nothing pruned: never rebuild buckets
+
             using var transaction = _db.Connection.BeginTransaction();
             foreach (var (character, session) in sessions)
             {
@@ -658,6 +660,10 @@ public sealed class JournalStore : IAsyncDisposable
 
     public async Task<long> AddDetailedAsync(JournalEntryInput entry, CancellationToken cancellationToken = default)
     {
+        // A queued capture handler must never write an entry after its session was
+        // closed at shutdown; an empty session id is not a valid journal fact.
+        if (string.IsNullOrWhiteSpace(entry.SessionId))
+            throw new ArgumentException("A journal entry requires a session id.", nameof(entry));
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {

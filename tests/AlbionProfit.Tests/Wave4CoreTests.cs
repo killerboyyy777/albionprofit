@@ -52,9 +52,11 @@ public sealed class Wave4CoreTests
     public void OnExitDrainsCaptureBusBeforeClosingSessionAndFlushing()
     {
         var source = Source("App.xaml.cs");
-        var onExit = Body(source, "protected override void OnExit", 2200);
+        // Cleanup moved out of OnExit so it never blocks the dispatcher; the
+        // ordering invariant now lives in ExitAsync.
+        var onExit = Body(source, "private async Task ExitAsync", 2600);
 
-        var dispose = onExit.IndexOf("CaptureBus.DisposeAsync()", StringComparison.Ordinal);
+        var dispose = onExit.IndexOf("bus.DisposeAsync()", StringComparison.Ordinal);
         var close = onExit.IndexOf("CloseActiveSessionAsync()", StringComparison.Ordinal);
         var flush = onExit.IndexOf("FlushAsync()", StringComparison.Ordinal);
         var stop = onExit.IndexOf("Capture?.Stop()", StringComparison.Ordinal);
@@ -94,8 +96,8 @@ public sealed class Wave4CoreTests
     public void CloseActiveSessionTakesTheSameGateAsASwitch()
     {
         var source = Source("Profile", "CharacterSessionTracker.cs");
-        var close = Body(source, "public async Task CloseActiveSessionAsync", 900);
-        Assert.Contains("_switchGate.WaitAsync", close);
+        var close = Body(source, "public async Task CloseActiveSessionAsync", 1200);
+        Assert.Contains("_switchGate.WaitAsync(TimeSpan.FromSeconds(2)", close);
         Assert.Contains("finally", close);
         Assert.Contains("_switchGate.Release()", close);
     }

@@ -2,6 +2,7 @@ using AlbionProfit.App.Journal;
 
 using AlbionProfit.App.Capture;
 using AlbionProfit.App.Common;
+using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.Profile;
 
@@ -124,7 +125,14 @@ public sealed class CharacterSessionTracker : IDisposable
     public async Task CloseActiveSessionAsync(CancellationToken cancellationToken = default)
     {
         if (_sessionId.Length == 0) return;
-        await _switchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!await _switchGate.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false))
+        {
+            // A stuck switch must not hang shutdown; the store now rejects entries
+            // with an empty session id, so later queued handlers cannot write facts.
+            CaptureLog.WriteWarn(typeof(CharacterSessionTracker), "Session close timed out waiting for a switch.");
+            _sessionId = "";
+            return;
+        }
         try
         {
             if (_sessionId.Length == 0) return;
@@ -147,9 +155,10 @@ public sealed class CharacterSessionTracker : IDisposable
     private async Task SwitchAsync(string name, bool detected)
     {
         if (string.IsNullOrWhiteSpace(name)) return;
-        await _switchGate.WaitAsync().ConfigureAwait(false);
+        if (!await _switchGate.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false)) return;
         try
         {
+            if (AppServices.ShutdownRequested) return;
             // Manual pinning is allowed only while no capture is driving identity.
             if (!detected && _captureActive) return;
             if (string.Equals(name, _character, StringComparison.Ordinal) && _sessionId.Length > 0) return;
@@ -178,7 +187,9 @@ public sealed class CharacterSessionTracker : IDisposable
                 throw;
             }
 
-            UiDispatch.Invoke(() =>
+            // Never block the owner of the gate on the dispatcher: shutdown closes
+            // the session from the dispatcher thread, which would deadlock here.
+            UiDispatch.BeginInvoke(() =>
             {
                 var selected = _viewModel.Characters.FirstOrDefault(c =>
                     string.Equals(c.Name, name, StringComparison.Ordinal));

@@ -39,7 +39,9 @@ public sealed class RetentionService
         lock (_sync)
         {
             _passes.RemoveAll(pass => pass.IsCompleted);
-            _passes.Add(ApplyAsync(token));
+            // Start off the caller's thread: uncontended SQLite/gate awaits otherwise
+            // complete synchronously on the UI thread during background startup.
+            _passes.Add(Task.Run(() => ApplyAsync(token)));
         }
     }
 

@@ -58,8 +58,8 @@ public sealed class Wave4ProfileViewsTests
         var persist = Body(source, "private async void PersistProfileValue", 900);
         Assert.Contains("if (_refreshingProfile) return;", persist);
         Assert.Contains("AppServices.ActiveCharacter", persist);
-        Assert.Contains("apply(profile);", persist);
-        Assert.Contains("AppServices.Profiles.SaveCharacterAsync(profile)", persist);
+        Assert.Contains("ProfileStateAccess.SnapshotAfter(profile, () => apply(profile))", persist);
+        Assert.Contains("AppServices.Profiles.SaveCharacterAsync(snapshot)", persist);
         Assert.Contains("CaptureLog.WriteError(typeof(TransportViewModel), exception)", persist);
 
         // Calculation still reads the same editable properties.
@@ -94,8 +94,8 @@ public sealed class Wave4ProfileViewsTests
         var persist = Body(source, "private async void PersistProfileValue", 900);
         Assert.Contains("if (_refreshingProfile) return;", persist);
         Assert.Contains("AppServices.ActiveCharacter", persist);
-        Assert.Contains("apply(profile);", persist);
-        Assert.Contains("AppServices.Profiles.SaveCharacterAsync(profile)", persist);
+        Assert.Contains("ProfileStateAccess.SnapshotAfter(profile, () => apply(profile))", persist);
+        Assert.Contains("AppServices.Profiles.SaveCharacterAsync(snapshot)", persist);
         Assert.Contains("CaptureLog.WriteError(typeof(IslandViewModel), exception)", persist);
 
         // Calculation still reads the same editable properties.

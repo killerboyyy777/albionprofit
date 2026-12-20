@@ -14,6 +14,31 @@ public static class ProfileStateAccess
 {
     private static readonly object Gate = new();
 
+    // A plain lock cannot span an await, but character saves are whole-row upserts:
+    // a detached snapshot taken before a concurrent save can overwrite that save's
+    // edits (e.g. a capture storage snapshot clobbering a later Profile-tab
+    // TierCaps/Spec save). One semaphore serializes mutation, snapshot and save for
+    // every caller so the next save's snapshot always includes the previous one's edits.
+    private static readonly SemaphoreSlim SaveGate = new(1, 1);
+
+    /// <summary>
+    /// Runs a mutation+snapshot+save sequence under one gate. Every character save goes
+    /// through here, so a stale whole-row snapshot cannot interleave with another save.
+    /// </summary>
+    public static async Task SerializeSaveAsync(Func<Task> operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        await SaveGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await operation().ConfigureAwait(false);
+        }
+        finally
+        {
+            SaveGate.Release();
+        }
+    }
+
     /// <summary>Runs a mutation while holding the shared profile gate.</summary>
     public static void Apply(Action mutation)
     {

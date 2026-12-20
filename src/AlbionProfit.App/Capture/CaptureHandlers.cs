@@ -37,21 +37,25 @@ public sealed class WalletHandler
     public async Task HandleAsync(WalletChangedEvent domainEvent)
     {
         // Mutate the live graph under the shared profile gate and persist a detached
-        // snapshot. Posting the mutation with BeginInvoke used to save the old balance
-        // when serialization beat the dispatcher, and two queued events could both
-        // read the same starting balance and double-count the journal delta.
+        // snapshot while holding the save gate. Posting the mutation with BeginInvoke
+        // used to save the old balance when serialization beat the dispatcher, two queued
+        // events could both read the same balance and double-count the journal delta,
+        // and a stale snapshot could overwrite a concurrent Profile-tab save.
         var changed = false;
         var delta = 0L;
-        var snapshot = ProfileStateAccess.UpdateAndSnapshot(_state, domainEvent.Character, character =>
+        await ProfileStateAccess.SerializeSaveAsync(async () =>
         {
-            if (character.WalletSilver == domainEvent.Silver) return;
-            delta = domainEvent.Silver - character.WalletSilver;
-            character.WalletSilver = domainEvent.Silver;
-            changed = true;
-        });
-        if (!changed || snapshot is null) return;
-
-        await _profiles.SaveCharacterAsync(snapshot).ConfigureAwait(false);
+            var snapshot = ProfileStateAccess.UpdateAndSnapshot(_state, domainEvent.Character, character =>
+            {
+                if (character.WalletSilver == domainEvent.Silver) return;
+                delta = domainEvent.Silver - character.WalletSilver;
+                character.WalletSilver = domainEvent.Silver;
+                changed = true;
+            });
+            if (changed && snapshot is not null)
+                await _profiles.SaveCharacterAsync(snapshot).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+        if (!changed) return;
 
         if (string.Equals(_tracker.CurrentCharacter, domainEvent.Character, StringComparison.Ordinal))
         {
