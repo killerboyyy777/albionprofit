@@ -21,11 +21,12 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
     private string _city = AllCities;
     private string _item = "";
     private string _status = "Storage deltas from the capture, with running balance.";
+    private bool _statusIsError;
 
     public StorageHistoryViewModel()
     {
         RefreshCommand = new RelayCommand(RefreshNow);
-        ExportCommand = new RelayCommand(Export, ex => Status = "Export failed: " + ex.Message);
+        ExportCommand = new RelayCommand(Export, ex => SetStatusError("Export failed: " + ex.Message));
         RowsView = CollectionViewSource.GetDefaultView(Rows);
         Cities.Add(AllCities);
         foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
@@ -61,7 +62,27 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
 
     public string CsvPath { get; set; } = "storage-export.csv";
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     /// <summary>"All" is the no-city sentinel; the query logic still receives null for it.</summary>
     private string? CityFilter =>

@@ -14,6 +14,9 @@ public sealed class EnchantingViewModel : INotifyPropertyChanged
     private string _itemId = "";
     private EnchantChainResult? _result;
     private string _status = "Pick an item to price its enchant chain.";
+    private bool _statusIsError;
+    private bool _hasMissingPrices;
+    private string _missingPriceText = "";
 
     public EnchantingViewModel()
     {
@@ -38,7 +41,41 @@ public sealed class EnchantingViewModel : INotifyPropertyChanged
 
     public EnchantChainResult? Result { get => _result; set => SetProperty(ref _result, value); }
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    /// <summary>True when the chain's base, resource or enchanted price was unavailable.</summary>
+    public bool HasMissingPrices
+    {
+        get => _hasMissingPrices;
+        private set => SetProperty(ref _hasMissingPrices, value);
+    }
+
+    /// <summary>Comma-separated ids of the prices that were unavailable.</summary>
+    public string MissingPriceText
+    {
+        get => _missingPriceText;
+        private set => SetProperty(ref _missingPriceText, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     private async Task CalculateAsync()
     {
@@ -52,13 +89,22 @@ public sealed class EnchantingViewModel : INotifyPropertyChanged
             ids.Add(requirement.ResourceId);
         }
 
+        var neededIds = ids.Distinct(StringComparer.Ordinal).ToArray();
         var prices = await SnapshotPrices.LoadAsync(
-            AppServices.Market, AppServices.Account.Server, ids.Distinct().ToArray()).ConfigureAwait(true);
+            AppServices.Market, AppServices.Account.Server, neededIds).ConfigureAwait(true);
+
+        var missing = neededIds.Where(id => !prices.TryGetValue(id, out var price) || price <= 0).ToArray();
+        HasMissingPrices = missing.Length > 0;
+        MissingPriceText = string.Join(", ", missing);
+
         Result = EnchantCalculator.CalculateChain(ItemId, prices, AppServices.CraftCatalog,
             AppServices.Premium, AppServices.Account.DefaultTaxRate);
-        Status = Result.Steps.All(step => step.PricesKnown)
-            ? $"{Result.Steps.Count} steps priced"
-            : "Some prices are missing; affected steps show zero profit.";
+        // With a price missing the calculator treats the resource as free, so TotalProfit
+        // is fabricated. Show the missing ids in the error status instead of that profit.
+        if (HasMissingPrices)
+            SetStatusError($"{Result.Steps.Count} steps · profit hidden, missing prices: {MissingPriceText}");
+        else
+            Status = $"{Result.Steps.Count} steps priced";
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

@@ -22,6 +22,7 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
     private ExitGesture _gesture = ExitGesture.FillBuyOrder;
     private FlipResult? _selectedRow;
     private string _status = "Scan the SQLite snapshot to find flips.";
+    private bool _statusIsError;
     private string _stabilityText = "";
 
     public FlipperViewModel()
@@ -35,10 +36,14 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
         ScanCommand = new RelayCommand(ScanAsync);
         AddToWatchlistCommand = new RelayCommand(AddToWatchlistAsync, _ => SelectedRow is not null);
         MarkTakenCommand = new RelayCommand(MarkTakenAsync, _ => SelectedRow is not null);
-        MarkPlacedCommand = new RelayCommand(() =>
-        {
-            if (SelectedRow is not null) _ = AppServices.MarkPlacedAsync("trade", SelectedRow.ItemId, SelectedRow.NetProfit);
-        });
+        MarkPlacedCommand = new RelayCommand(
+            () =>
+            {
+                var row = SelectedRow;
+                if (row is null) return;
+                _ = AppServices.MarkPlacedAsync("trade", row.ItemId, row.NetProfit);
+            },
+            _ => SelectedRow is not null);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
     }
 
@@ -96,7 +101,23 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
     public string Status
     {
         get => _status;
-        set => SetProperty(ref _status, value);
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
     }
 
     public string StabilityText
@@ -117,6 +138,9 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
                 Count = 21
             };
             var blocks = await AppServices.Aodp.GetHistoryDataAsync([row.ItemId], query).ConfigureAwait(true);
+            // A slower response for a row the user has since left must not overwrite the
+            // stability line that belongs to the row currently being inspected.
+            if (!ReferenceEquals(SelectedRow, row)) return;
             // One PriceDay needs both city averages for the same date, otherwise the replay
             // sees a zero spread and reports 0% no matter how stable the route was.
             var days = blocks
@@ -146,6 +170,7 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
         }
         catch (Exception exception)
         {
+            if (!ReferenceEquals(SelectedRow, row)) return;
             StabilityText = $"Stability check unavailable: {exception.Message}";
         }
     }
@@ -155,7 +180,7 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
         var ids = AppServices.CurrentHotSet.Take(150).ToArray();
         if (ids.Length == 0)
         {
-            Status = "No hot-set items yet. Save a profile or add a watchlist item first.";
+            SetStatusError("No hot-set items yet. Save a profile or add a watchlist item first.");
             return;
         }
 
@@ -190,7 +215,7 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
         }
         catch (Exception exception)
         {
-            Status = exception.Message;
+            SetStatusError(exception.Message);
         }
     }
 
@@ -205,7 +230,7 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
         }
         catch (Exception exception)
         {
-            Status = exception.Message;
+            SetStatusError(exception.Message);
         }
     }
 

@@ -11,6 +11,7 @@ namespace AlbionProfit.App.ViewModels;
 public sealed class AlertCenterViewModel : INotifyPropertyChanged
 {
     private string _status = "In-app alerts only; no desktop notifications.";
+    private bool _statusIsError;
 
     public AlertCenterViewModel()
     {
@@ -51,7 +52,27 @@ public sealed class AlertCenterViewModel : INotifyPropertyChanged
 
     public DealAlert? Selected { get; set; }
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     private void Refresh()
     {

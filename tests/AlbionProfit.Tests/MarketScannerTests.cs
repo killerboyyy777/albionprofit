@@ -88,7 +88,7 @@ public sealed class MarketScannerTests
                     Now, QuoteSource.Rest, (Now + TimeSpan.FromMinutes(10)).ToUnixTimeMilliseconds())
             ]);
             var scanner = new FlipScanner(store, client, catalog, time);
-            var profile = new CharacterProfile { TierCaps = new Dictionary<string, int> { ["misc"] = 3 } };
+            var profile = new CharacterProfile { TierCaps = new Dictionary<string, int> { ["refining"] = 3 } };
 
             var results = await scanner.ScanAsync("europe", [ItemId], ["Bridgewatch"], ["Black Market"],
                 new AccountSettings(), profile, ExitGesture.FillBuyOrder, TimeSpan.FromHours(1));

@@ -18,6 +18,7 @@ public sealed class TradeMonitorViewModel : INotifyPropertyChanged, IActivatable
     private bool _mineOnly = true;
     private bool _activated;
     private string _status = "Captured sales, purchases and mails.";
+    private bool _statusIsError;
 
     public TradeMonitorViewModel()
     {
@@ -46,7 +47,27 @@ public sealed class TradeMonitorViewModel : INotifyPropertyChanged, IActivatable
 
     public bool MineOnly { get => _mineOnly; set { _mineOnly = value; OnPropertyChanged(); Refresh(); } }
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     private void Refresh() => _ = RefreshAsync();
 
@@ -64,21 +85,36 @@ public sealed class TradeMonitorViewModel : INotifyPropertyChanged, IActivatable
             Ranking.Clear();
             foreach (var group in trades.GroupBy(trade => trade.ItemId, StringComparer.Ordinal)
                          .Select(group => new ItemRanking(group.Key, group.Sum(trade => trade.Quantity),
-                             group.Sum(trade => (trade.PricePerUnit * trade.Quantity - trade.Tax)
-                                                * (trade.Kind == "purchase" ? -1 : 1))))
+                             group.Sum(SignedNetSilver)))
                          .OrderByDescending(row => row.NetSilver))
                 Ranking.Add(group);
 
             ByHour.Clear();
             foreach (var bucket in trades.GroupBy(trade => trade.Timestamp.Hour)
                          .Select(group => new HourBucket(group.Key,
-                             group.Sum(trade => (trade.PricePerUnit * trade.Quantity - trade.Tax) * (trade.Kind == "purchase" ? -1 : 1)), group.Count()))
+                             group.Sum(SignedNetSilver), group.Count()))
                          .OrderBy(row => row.Hour))
                 ByHour.Add(bucket);
 
             var period = MineOnly ? "This session" : "All time";
             Status = $"Trades: {trades.Count} | Items: {Ranking.Count} | Period: {period}";
         });
+    }
+
+    /// <summary>
+    /// Signed silver impact of a trade: a purchase spends silver (negative), a sale
+    /// earns it. Mails ("mail") and any other unknown direction keep their recorded
+    /// amount as-is rather than being silently flipped.
+    /// </summary>
+    private static double SignedNetSilver(TradeEvent trade)
+    {
+        var net = (double)trade.PricePerUnit * trade.Quantity - trade.Tax;
+        return trade.Kind switch
+        {
+            "purchase" => -net,
+            "sale" or "mail" => net,
+            _ => net
+        };
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

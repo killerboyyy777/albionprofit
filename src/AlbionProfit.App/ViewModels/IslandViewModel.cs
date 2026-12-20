@@ -20,6 +20,9 @@ public sealed class IslandViewModel : INotifyPropertyChanged
     private int _focusPool = 30_000;
     private IslandResult? _selectedRow;
     private string _status = "Farm plots and pastures, ranked by daily profit.";
+    private bool _statusIsError;
+    private bool _hasMissingPrices;
+    private string _missingPriceText = "";
 
     public IslandViewModel()
     {
@@ -73,7 +76,41 @@ public sealed class IslandViewModel : INotifyPropertyChanged
         }
     }
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    /// <summary>True when an activity's seed or output price was unavailable on the last scan.</summary>
+    public bool HasMissingPrices
+    {
+        get => _hasMissingPrices;
+        private set => SetProperty(ref _hasMissingPrices, value);
+    }
+
+    /// <summary>Comma-separated ids of the seed/output prices that were unavailable.</summary>
+    public string MissingPriceText
+    {
+        get => _missingPriceText;
+        private set => SetProperty(ref _missingPriceText, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     private async Task CalculateAsync()
     {
@@ -81,6 +118,10 @@ public sealed class IslandViewModel : INotifyPropertyChanged
             .Distinct(StringComparer.Ordinal).ToArray();
         var prices = await SnapshotPrices.LoadAsync(
             AppServices.Market, AppServices.Account.Server, ids, City).ConfigureAwait(true);
+
+        var missing = ids.Where(id => !prices.TryGetValue(id, out var price) || price <= 0).ToArray();
+        HasMissingPrices = missing.Length > 0;
+        MissingPriceText = string.Join(", ", missing);
 
         var results = IslandCatalog.Activities
             .Select(activity => IslandCalculator.Calculate(new IslandInput(
@@ -105,7 +146,13 @@ public sealed class IslandViewModel : INotifyPropertyChanged
         }
         RowsView.Refresh();
         (MarkTakenCommand as RelayCommand)?.RaiseCanExecuteChanged();
-        Status = $"{Rows.Count} activities · {City}" + (hidden > 0 ? $" · {hidden} hidden" : "");
+        var summary = $"{Rows.Count} activities · {City}" + (hidden > 0 ? $" · {hidden} hidden" : "");
+        // A calculator that lacked a price returns a zero/false profit: never present it
+        // as a real result. Surface the missing ids in the error status instead.
+        if (HasMissingPrices)
+            SetStatusError($"{summary} · profit hidden, missing prices: {MissingPriceText}");
+        else
+            Status = summary;
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

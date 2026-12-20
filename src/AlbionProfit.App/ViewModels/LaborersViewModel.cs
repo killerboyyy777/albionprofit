@@ -19,6 +19,7 @@ public sealed class LaborersViewModel : INotifyPropertyChanged
     private int _houses = 2;
     private double _upkeep = 100;
     private string _status = "Ranked laborer profits using journal prices from the snapshot.";
+    private bool _statusIsError;
 
     public LaborersViewModel()
     {
@@ -53,7 +54,27 @@ public sealed class LaborersViewModel : INotifyPropertyChanged
 
     public double Upkeep { get => _upkeep; set => SetProperty(ref _upkeep, value); }
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     private void Calculate()
     {

@@ -23,6 +23,7 @@ public sealed class CraftViewModel : INotifyPropertyChanged
     private CraftResult? _result;
     private string _cheapestCity = "";
     private string _status = "Pick an item and calculate.";
+    private bool _statusIsError;
 
     public CraftViewModel(bool refining)
     {
@@ -148,7 +149,23 @@ public sealed class CraftViewModel : INotifyPropertyChanged
     public string Status
     {
         get => _status;
-        set => SetProperty(ref _status, value);
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
     }
 
     private async Task CalculateAsync()
@@ -189,9 +206,10 @@ public sealed class CraftViewModel : INotifyPropertyChanged
                 : CraftingCalculator.Calculate(input, AppServices.CraftCatalog);
 
             CheapestCity = await FindCheapestCityAsync(materials, spec).ConfigureAwait(true);
-            Status = Result.MissingMaterial is not null
-                ? $"No price for {Result.MissingMaterial}; cost is incomplete."
-                : Result.FeeKnown ? "Cost uses exact station fee." : "Item value missing: station fee excluded.";
+            if (Result.MissingMaterial is not null)
+                SetStatusError($"No price for {Result.MissingMaterial}; cost is incomplete.");
+            else
+                Status = Result.FeeKnown ? "Cost uses exact station fee." : "Item value missing: station fee excluded.";
 
             var candidate = new Opportunity(IsRefining ? "Refining" : "Crafting", "craft", ItemId, "Black Market",
                 Result.MarginBm, 0, Result.MarginBm / Math.Max(AppServices.TimePerFlip.TotalHours, 0.01),
@@ -200,12 +218,12 @@ public sealed class CraftViewModel : INotifyPropertyChanged
             if (!verdict.Allowed)
             {
                 Result = null;
-                Status = "Can't do: " + string.Join(", ", verdict.Reasons);
+                SetStatusError("Can't do: " + string.Join(", ", verdict.Reasons));
             }
         }
         catch (Exception exception)
         {
-            Status = exception.Message;
+            SetStatusError(exception.Message);
         }
     }
 

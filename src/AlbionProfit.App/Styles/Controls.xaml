@@ -286,7 +286,7 @@
                     <Grid>
                         <Track x:Name="PART_Track" IsDirectionReversed="True">
                             <Track.DecreaseRepeatButton>
-                                <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0"
+                                <RepeatButton x:Name="PART_Decrease" Command="ScrollBar.PageUpCommand" Opacity="0"
                                               IsTabStop="False" Focusable="False" />
                             </Track.DecreaseRepeatButton>
                             <Track.Thumb>
@@ -307,11 +307,18 @@
                                 </Thumb>
                             </Track.Thumb>
                             <Track.IncreaseRepeatButton>
-                                <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0"
+                                <RepeatButton x:Name="PART_Increase" Command="ScrollBar.PageDownCommand" Opacity="0"
                                               IsTabStop="False" Focusable="False" />
                             </Track.IncreaseRepeatButton>
                         </Track>
                     </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Orientation" Value="Horizontal">
+                            <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
+                            <Setter TargetName="PART_Decrease" Property="Command" Value="ScrollBar.PageLeftCommand" />
+                            <Setter TargetName="PART_Increase" Property="Command" Value="ScrollBar.PageRightCommand" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -342,6 +349,22 @@
                             BorderThickness="{TemplateBinding BorderThickness}"
                             Padding="{TemplateBinding Padding}">
                         <Grid>
+                            <Thumb x:Name="PART_LeftHeaderGripper" HorizontalAlignment="Left" Width="4"
+                                   Cursor="SizeWE" Panel.ZIndex="2">
+                                <Thumb.Template>
+                                    <ControlTemplate TargetType="{x:Type Thumb}">
+                                        <Border Background="Transparent" />
+                                    </ControlTemplate>
+                                </Thumb.Template>
+                            </Thumb>
+                            <Thumb x:Name="PART_RightHeaderGripper" HorizontalAlignment="Right" Width="4"
+                                   Cursor="SizeWE" Panel.ZIndex="2">
+                                <Thumb.Template>
+                                    <ControlTemplate TargetType="{x:Type Thumb}">
+                                        <Border Background="Transparent" />
+                                    </ControlTemplate>
+                                </Thumb.Template>
+                            </Thumb>
                             <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
                             <Path x:Name="SortArrow" Data="M 0 0 L 4 4 L 8 0" Fill="{StaticResource SolidColorBrush.Accent.Blue.3}"
@@ -395,8 +418,7 @@
         <Setter Property="FontSize" Value="12" />
         <Setter Property="TextWrapping" Value="Wrap" />
         <Style.Triggers>
-            <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource Self}, Converter={StaticResource StatusIsErrorConverter}}"
-                         Value="True">
+            <DataTrigger Binding="{Binding StatusIsError}" Value="True">
                 <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Accent.Red.3}" />
             </DataTrigger>
         </Style.Triggers>

@@ -17,6 +17,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
     private int _generation;
     private string _presetName = "Balanced";
     private string _status = "Recalculate to rank every module.";
+    private bool _statusIsError;
     private bool _showHidden;
 
     public OptimizerViewModel()
@@ -119,7 +120,27 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PresetName)));
     }
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     public async Task RecalculateAsync()
     {
@@ -149,7 +170,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         }
         catch (Exception exception)
         {
-            Status = exception.Message;
+            SetStatusError(exception.Message);
         }
     }
 
@@ -176,7 +197,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         }
         catch (Exception exception)
         {
-            Status = $"Could not load preset {name}: {exception.Message}";
+            SetStatusError($"Could not load preset {name}: {exception.Message}");
         }
         finally
         {
@@ -207,7 +228,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
     {
         if (_loadingPreset)
         {
-            Status = "Wait for the preset to finish loading before saving.";
+            SetStatusError("Wait for the preset to finish loading before saving.");
             return;
         }
         // Presets.Clear() in RefreshPresetsAsync pushes null through the TwoWay
@@ -215,7 +236,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         var name = PresetName;
         if (string.IsNullOrWhiteSpace(name))
         {
-            Status = "Enter a preset name before saving.";
+            SetStatusError("Enter a preset name before saving.");
             return;
         }
         await AppServices.OptimizerStore.SaveAsync(

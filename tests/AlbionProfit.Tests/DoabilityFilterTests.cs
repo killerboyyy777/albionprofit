@@ -17,7 +17,7 @@ public sealed class DoabilityFilterTests
         WalletSilver = 100,
         CarryWeight = 5,
         IslandSize = 0,
-        TierCaps = new Dictionary<string, int> { ["bow"] = 5 }
+        TierCaps = new Dictionary<string, int> { ["weapons"] = 5 }
     };
 
     [Fact]

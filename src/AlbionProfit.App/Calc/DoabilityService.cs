@@ -50,8 +50,9 @@ public sealed class DoabilityService
 
         var reasons = new List<string>();
         var info = (_itemInfo ?? (_ => (0, 0, "misc")))(opportunity.ItemId);
-        var tierBlocked = info.Tier > profile.TierCaps.GetValueOrDefault(info.Category, 8)
-                          || info.Enchantment > profile.EnchantCaps.GetValueOrDefault(info.Category, 3);
+        var category = ProfileCategories.For(info.Category, opportunity.ItemId);
+        var tierBlocked = info.Tier > profile.TierCaps.GetValueOrDefault(category, 8)
+                          || info.Enchantment > profile.EnchantCaps.GetValueOrDefault(category, 3);
         if (filters.CraftMastery && opportunity.Module == "Crafting" && tierBlocked)
             reasons.Add("Craft mastery missing");
         if (filters.RefineMastery && opportunity.Module == "Refining" && tierBlocked)

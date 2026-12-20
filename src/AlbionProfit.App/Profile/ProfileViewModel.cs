@@ -168,7 +168,12 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
         {
             _activeCharacter.TierCaps[setting.Category] = setting.TierCap;
             _activeCharacter.EnchantCaps[setting.Category] = setting.EnchantCap;
-            _activeCharacter.SpecLevels[setting.Category] = setting.SpecLevel;
+            // Zero means "not learned"; writing it as a real level would make the
+            // hot set treat every category as unlearned and skip every item.
+            if (setting.SpecLevel > 0)
+                _activeCharacter.SpecLevels[setting.Category] = setting.SpecLevel;
+            else
+                _activeCharacter.SpecLevels.Remove(setting.Category);
             _activeCharacter.LaborerCounts[setting.Category] = setting.LaborerCount;
         }
 

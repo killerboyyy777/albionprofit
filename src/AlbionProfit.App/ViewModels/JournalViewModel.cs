@@ -61,6 +61,7 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     private JournalPeriod _period = JournalPeriod.All;
     private string _character = "All characters";
     private string _status = "Journal entries across characters and periods.";
+    private bool _statusIsError;
     private string _csvPath = "journal-export.csv";
     private JournalDetail? _selectedRow;
     private JournalSummary _summary = new(0, 0, 0, "", 0);
@@ -77,8 +78,8 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
         AddCommand = new RelayCommand(Add);
         EditCommand = new RelayCommand(Edit, _ => SelectedRow is not null);
         DeleteCommand = new RelayCommand(Delete, _ => SelectedRow is not null);
-        ExportCommand = new RelayCommand(Export, ex => Status = $"Export failed: {ex.Message}");
-        ImportCommand = new RelayCommand(Import, ex => Status = $"Import failed: {ex.Message}");
+        ExportCommand = new RelayCommand(Export, ex => SetStatusError($"Export failed: {ex.Message}"));
+        ImportCommand = new RelayCommand(Import, ex => SetStatusError($"Import failed: {ex.Message}"));
         RowsView = CollectionViewSource.GetDefaultView(Rows);
     }
 
@@ -140,7 +141,27 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
 
     public string CsvPath { get => _csvPath; set => SetProperty(ref _csvPath, value); }
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     public JournalSummary Summary { get => _summary; set => SetProperty(ref _summary, value); }
 

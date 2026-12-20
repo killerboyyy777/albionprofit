@@ -20,6 +20,7 @@ public sealed class GatheringViewModel : INotifyPropertyChanged, IActivatable
     private bool _thisSession = true;
     private int? _tier;
     private string _status = "Gathered resources valued at cleaned AODP prices.";
+    private bool _statusIsError;
 
     public GatheringViewModel()
     {
@@ -62,7 +63,27 @@ public sealed class GatheringViewModel : INotifyPropertyChanged, IActivatable
 
     public int? Tier { get => _tier; set { _tier = value; OnPropertyChanged(); Refresh(); } }
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     private void Refresh() => _ = RefreshAsync();
 

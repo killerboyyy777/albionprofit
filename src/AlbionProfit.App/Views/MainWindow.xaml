@@ -39,13 +39,11 @@
                 <ComboBox Width="170" Margin="16,0,0,0" VerticalAlignment="Center"
                           ItemsSource="{Binding Characters}" DisplayMemberPath="Name"
                           SelectedItem="{Binding ActiveCharacter}"
-                          ToolTip="Active character (manual switch)" />
+                          IsEnabled="{Binding CanSwitchCharacter}"
+                          ToolTip="Active character (manual switch; locked while capture is active)" />
                 <Label Margin="14,0,0,0" VerticalAlignment="Center"
                        Content="{Binding CharacterStatusText, FallbackValue=None}"
                        Style="{StaticResource HeaderStyle.Tracking.Content}" />
-                <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
-                           Foreground="{StaticResource SolidColorBrush.Accent.Yellow.1}"
-                           Text="{Binding WalletText}" />
             </StackPanel>
 
             <Grid Grid.Column="1" Style="{StaticResource MainHeader.StatusContainer}">
@@ -65,6 +63,12 @@
                         <Ellipse Style="{StaticResource MainHeaderStatus.Dot}" />
                         <TextBlock Text="{Binding CharacterStatusText, FallbackValue=NotDetected}"
                                    Style="{StaticResource MainHeaderStatus.Text}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                    </StackPanel>
+                    <StackPanel Style="{StaticResource MainHeaderStatus.Row}">
+                        <TextBlock Text="Wallet" Style="{StaticResource MainHeaderStatus.Title}" Margin="0,0,5,0" />
+                        <TextBlock Text="{Binding WalletText}" VerticalAlignment="Center"
+                                   Foreground="{StaticResource SolidColorBrush.Accent.Yellow.1}"
+                                   FontSize="11" />
                     </StackPanel>
                     <StackPanel Style="{StaticResource MainHeaderStatus.Row}" Tag="{Binding IsLocationDetected}" Visibility="Collapsed">
                         <Ellipse Style="{StaticResource MainHeaderStatus.Dot}" />

@@ -112,7 +112,7 @@ public sealed class IntegrationPassTests
         var profile = new CharacterProfile
         {
             OnlyAffordable = true, WalletSilver = 100,
-            TierCaps = new Dictionary<string, int> { ["bow"] = 5 },
+            TierCaps = new Dictionary<string, int> { ["weapons"] = 5 },
             MaterialsOnHand = new Dictionary<string, long> { ["T4_WOOD"] = 2 }
         };
         var opportunity = new Opportunity("Crafting", "craft", "T8_BOW", "BM", 50, 10, 50, 1, 1, Now, 1, 101);

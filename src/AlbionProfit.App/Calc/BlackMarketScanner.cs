@@ -95,7 +95,7 @@ public sealed class BlackMarketScanner
         foreach (var itemId in itemIds)
         {
             if (!_catalog.Items.TryGetValue(itemId, out var item)) continue;
-            var category = item.Category ?? "misc";
+            var category = ProfileCategories.For(item.Category, item.Id);
             var tierCap = profile.TierCaps.GetValueOrDefault(category, options.DefaultTierCap);
             var enchantCap = profile.EnchantCaps.GetValueOrDefault(category, options.DefaultEnchantCap);
 

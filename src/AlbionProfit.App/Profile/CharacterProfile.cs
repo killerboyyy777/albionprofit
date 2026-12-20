@@ -13,6 +13,51 @@ public sealed class AccountSettings
     public double DefaultTaxRate { get; set; } = 0.08;
 }
 
+/// <summary>
+/// Maps the 39 dataset item categories onto the seven profile groups the user edits.
+/// Items without a dataset category (refined materials, enchanting and island inputs)
+/// are grouped by id so their caps can be applied too.
+/// </summary>
+public static class ProfileCategories
+{
+    private static readonly Dictionary<string, string> DatasetGroups = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["arcanestaff"] = "weapons", ["axe"] = "weapons", ["bow"] = "weapons",
+        ["crossbow"] = "weapons", ["cursestaff"] = "weapons", ["dagger"] = "weapons",
+        ["firestaff"] = "weapons", ["froststaff"] = "weapons", ["hammer"] = "weapons",
+        ["holystaff"] = "weapons", ["knuckles"] = "weapons", ["mace"] = "weapons",
+        ["naturestaff"] = "weapons", ["quarterstaff"] = "weapons",
+        ["shapeshifterstaff"] = "weapons", ["spear"] = "weapons", ["sword"] = "weapons",
+        ["offhand"] = "weapons",
+        ["cloth_armor"] = "armor", ["cloth_helmet"] = "armor", ["cloth_shoes"] = "armor",
+        ["leather_armor"] = "armor", ["leather_helmet"] = "armor", ["leather_shoes"] = "armor",
+        ["plate_armor"] = "armor", ["plate_helmet"] = "armor", ["plate_shoes"] = "armor",
+        ["cape"] = "armor", ["cape_faction"] = "armor", ["bag"] = "armor",
+        ["satchel"] = "armor", ["mount"] = "armor", ["royal"] = "armor",
+        ["gatherer"] = "gathering", ["tool"] = "gathering", ["bait"] = "gathering",
+        ["furniture"] = "island"
+    };
+
+    public static string For(string? category, string id)
+    {
+        if (!string.IsNullOrEmpty(category) && DatasetGroups.TryGetValue(category, out var group))
+            return group;
+
+        var upper = id.ToUpperInvariant();
+        if (upper.Contains("FARM") || upper.Contains("SEED") || upper.Contains("ANIMAL")) return "island";
+        if (upper.Contains("POTION") || upper.Contains("FOOD") || upper.Contains("MEAL")
+            || upper.Contains("DISH") || upper.Contains("HEAL") || upper.Contains("SOUP")
+            || upper.Contains("STEW") || upper.Contains("BREAD") || upper.Contains("PIE")) return "consumables";
+        if (upper.Contains("RUNE") || upper.Contains("SOUL") || upper.Contains("RELIC")
+            || upper.Contains("PLANKS") || upper.Contains("STONEBLOCK") || upper.Contains("METALBAR")
+            || upper.Contains("LEATHER") || upper.Contains("CLOTH")) return "refining";
+        if (upper.Contains("ORE") || upper.Contains("WOOD") || upper.Contains("STONE")
+            || upper.Contains("HIDE") || upper.Contains("FIBER") || upper.Contains("FISHING")) return "gathering";
+        if (upper.Contains("JOURNAL")) return "crafting";
+        return "crafting";
+    }
+}
+
 /// <summary>Per-character settings. Account-wide values live in <see cref="AccountSettings"/>.</summary>
 public sealed class CharacterProfile
 {

@@ -85,7 +85,11 @@ public sealed class HistoryStore : IAsyncDisposable
         {
             await using var command = _db.CreateCommand();
             command.CommandText = """
-                SELECT COALESCE(SUM(delta), 0) FROM storage_changes WHERE character = $character AND item_id = $item;
+                -- Use the last recorded balance: summing deltas is wrong once old
+                -- rows have been pruned by retention.
+                SELECT COALESCE((SELECT balance FROM storage_changes
+                                 WHERE character = $character AND item_id = $item
+                                 ORDER BY ts_ms DESC LIMIT 1), 0);
                 """;
             command.Parameters.AddWithValue("$character", character);
             command.Parameters.AddWithValue("$item", itemId);

@@ -16,11 +16,12 @@ public sealed class LootLogViewModel : INotifyPropertyChanged, IActivatable
     private bool _activated;
     private string _tierFilter = "";
     private string _status = "Loot events are deduplicated for 120 seconds.";
+    private bool _statusIsError;
 
     public LootLogViewModel()
     {
         RefreshCommand = new RelayCommand(Refresh);
-        ExportCommand = new RelayCommand(Export, ex => Status = "Export failed: " + ex.Message);
+        ExportCommand = new RelayCommand(Export, ex => SetStatusError("Export failed: " + ex.Message));
         RowsView = CollectionViewSource.GetDefaultView(Rows);
     }
 
@@ -47,7 +48,27 @@ public sealed class LootLogViewModel : INotifyPropertyChanged, IActivatable
 
     public string CsvPath { get; set; } = "loot-export.csv";
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     private void Refresh() => _ = RefreshAsync();
 

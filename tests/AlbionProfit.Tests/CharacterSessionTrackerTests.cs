@@ -53,13 +53,13 @@ public sealed class CharacterSessionTrackerTests
             await profiles.SaveAccountAsync(new AccountSettings());
             await profiles.SaveCharacterAsync(new CharacterProfile
             {
-                Name = "Alice", TierCaps = new Dictionary<string, int> { ["bow"] = 4 },
-                SpecLevels = new Dictionary<string, int> { ["bow"] = 50 }
+                Name = "Alice", TierCaps = new Dictionary<string, int> { ["weapons"] = 4 },
+                SpecLevels = new Dictionary<string, int> { ["weapons"] = 50 }
             });
             await profiles.SaveCharacterAsync(new CharacterProfile
             {
-                Name = "Bob", TierCaps = new Dictionary<string, int> { ["bow"] = 5 },
-                SpecLevels = new Dictionary<string, int> { ["bow"] = 80 }
+                Name = "Bob", TierCaps = new Dictionary<string, int> { ["weapons"] = 5 },
+                SpecLevels = new Dictionary<string, int> { ["weapons"] = 80 }
             });
             await profiles.SetActiveAsync("Alice");
             var state = await profiles.LoadStateAsync();

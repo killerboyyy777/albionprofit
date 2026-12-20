@@ -18,10 +18,11 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
     private string _maxBuy = "0";
     private string _minMargin = "0";
     private string _status = "Watchlist rules are per character.";
+    private bool _statusIsError;
 
     public WatchlistViewModel()
     {
-        AddCommand = new RelayCommand(AddAsync, ex => Status = $"Could not add rule: {ex.Message}");
+        AddCommand = new RelayCommand(AddAsync, ex => SetStatusError($"Could not add rule: {ex.Message}"));
         RemoveCommand = new RelayCommand(RemoveAsync, _ => Selected is not null);
         AppServices.Sessions.CharacterSwitched += (_, _) => UiDispatch.BeginInvoke(() => _ = RefreshAsync());
         _ = RefreshAsync();
@@ -51,7 +52,27 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
 
     public string MinMargin { get => _minMargin; set => SetProperty(ref _minMargin, value); }
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     private async Task RefreshAsync()
     {
@@ -71,19 +92,19 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
         var item = ItemId?.Trim() ?? "";
         if (item.Length == 0)
         {
-            Status = "Enter an item id to add a rule.";
+            SetStatusError("Enter an item id to add a rule.");
             return;
         }
 
         if (!TryParseMaxBuy(MaxBuy, out var maxBuy) || maxBuy < 0)
         {
-            Status = "Max buy must be a whole number.";
+            SetStatusError("Max buy must be a whole number.");
             return;
         }
 
         if (!TryParseMinMargin(MinMargin, out var minMargin) || minMargin < 0)
         {
-            Status = "Min margin % must be a number.";
+            SetStatusError("Min margin % must be a number.");
             return;
         }
 
@@ -113,14 +134,16 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
     {
         value = 0;
         if (string.IsNullOrWhiteSpace(text)) return true; // blank means no limit
-        return long.TryParse(text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out value);
+        // Integer (not Number) has no AllowThousands, so "1,5" is rejected instead of becoming 15.
+        return long.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
     }
 
     private static bool TryParseMinMargin(string? text, out double value)
     {
         value = 0;
         if (string.IsNullOrWhiteSpace(text)) return true; // blank means no limit
-        return double.TryParse(text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out value);
+        // Float (not Number) has no AllowThousands, so a comma is not a grouping separator.
+        return double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
 
     private void SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

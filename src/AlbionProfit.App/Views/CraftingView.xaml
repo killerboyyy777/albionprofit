@@ -19,9 +19,11 @@
                         Command="{Binding CalculateCommand}" />
                 <Button Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource SecondaryButtonStyle}"
                         ToolTip="Calculate a result first - marking needs a result."
+                        ToolTipService.ShowOnDisabled="True"
                         Command="{Binding MarkTakenCommand}" />
                 <Button Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource SecondaryButtonStyle}"
                         ToolTip="Calculate a result first - marking needs a result."
+                        ToolTipService.ShowOnDisabled="True"
                         Command="{Binding MarkPlacedCommand}" />
             </WrapPanel>
             <WrapPanel Margin="0,8,0,0">

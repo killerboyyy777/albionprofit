@@ -11,7 +11,7 @@ namespace AlbionProfit.App.Capture;
 public static class TradeEventParser
 {
     public static TradeEvent? ParseMailBody(string body, string character, string session,
-        DateTimeOffset timestamp, string mailId)
+        DateTimeOffset timestamp, string mailId, string kind = "mail")
     {
         var parts = body.Split('|');
         if (parts.Length < 2) return null;
@@ -23,7 +23,17 @@ public static class TradeEventParser
         var unit = parts.Length > 3 && long.TryParse(parts[3], NumberStyles.Any, CultureInfo.InvariantCulture,
             out var parsedUnit) ? parsedUnit : total / quantity;
 
-        return new TradeEvent(character, session, timestamp, "mail", itemId, quantity, unit, 0, mailId);
+        return new TradeEvent(character, session, timestamp, kind, itemId, quantity, unit, 0, mailId);
+    }
+
+    /// <summary>Mail-infos type strings decide the trade direction; unknown stays neutral.</summary>
+    public static string MailKind(string? mailType)
+    {
+        if (string.IsNullOrWhiteSpace(mailType)) return "mail";
+        var type = mailType.ToLowerInvariant();
+        if (type.Contains("purchase") || type.Contains("buy")) return "purchase";
+        if (type.Contains("sale") || type.Contains("sell")) return "sale";
+        return "mail";
     }
 
     public static IReadOnlyList<(long MailId, string Subject, string Type, DateTimeOffset Timestamp)> ParseMailInfos(

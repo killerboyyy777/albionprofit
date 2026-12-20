@@ -14,9 +14,11 @@
                     Command="{Binding CalculateCommand}" />
             <Button Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource SecondaryButtonStyle}"
                     ToolTip="Select a row first - marking needs a selected route."
+                    ToolTipService.ShowOnDisabled="True"
                     Command="{Binding MarkTakenCommand}" />
             <Button Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource SecondaryButtonStyle}"
                     ToolTip="Select a row first - marking needs a selected route."
+                    ToolTipService.ShowOnDisabled="True"
                     Command="{Binding MarkPlacedCommand}" />
             <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
                        Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />

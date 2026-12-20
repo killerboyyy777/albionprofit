@@ -130,6 +130,10 @@ public static class CraftingCalculator
         if (baseId.EndsWith("_AVALON", StringComparison.Ordinal)
             || baseId.EndsWith("_HELL", StringComparison.Ordinal)
             || baseId.EndsWith("_KEEPER", StringComparison.Ordinal)
+            || baseId.EndsWith("_MORGANA", StringComparison.Ordinal)
+            || baseId.EndsWith("_UNDEAD", StringComparison.Ordinal)
+            || baseId.EndsWith("_FEY", StringComparison.Ordinal)
+            || baseId.EndsWith("_DRAGON", StringComparison.Ordinal)
             || baseId.Contains("_ARTEFACT_", StringComparison.Ordinal)) return 265d;
         return 280d;
     }

@@ -21,6 +21,19 @@ public sealed class ItemCatalog
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
 
+    private static readonly int[] EnchantmentTiers = [4, 5, 6, 7, 8];
+
+    /// <summary>@1..@3 ids are enchantment levels even when the journal item has no metadata.</summary>
+    private static int InferEnchantment(string id)
+    {
+        var at = id.LastIndexOf('@');
+        return at >= 0 && at < id.Length - 1
+            && int.TryParse(id.AsSpan(at + 1), out var enchantment)
+            && enchantment is >= 1 and <= 3
+                ? enchantment
+                : 0;
+    }
+
     private readonly IReadOnlyDictionary<string, Dictionary<string, string>> _names;
 
     private ItemCatalog(
@@ -105,6 +118,15 @@ public sealed class ItemCatalog
 
         foreach (var id in journal.Artefacts ?? []) candidates.Add(id);
         foreach (var id in journal.RawIds ?? []) candidates.Add(id);
+        foreach (var id in journal.FarmIds ?? []) candidates.Add(id);
+        // Enchanting and the island calculators need these prices even though the
+        // journal dataset does not list them as craft candidates.
+        foreach (var tier in EnchantmentTiers)
+        {
+            candidates.Add($"T{tier}_RUNE");
+            candidates.Add($"T{tier}_SOUL");
+            candidates.Add($"T{tier}_RELIC");
+        }
         foreach (var id in values.Keys) candidates.Add(id);
         foreach (var materials in recipes.Values)
             foreach (var id in materials.Materials.Keys) candidates.Add(id);
@@ -126,7 +148,7 @@ public sealed class ItemCatalog
                     : item?.En ?? id,
                 item?.Category,
                 item?.Tier ?? InferTier(id),
-                item?.Enchantment ?? 0,
+                item?.Enchantment ?? InferEnchantment(id),
                 values.GetValueOrDefault(id));
         }
 
@@ -199,6 +221,8 @@ public sealed class ItemCatalog
         [JsonPropertyName("cons")] public List<JsonElement>? Consumables { get; set; }
 
         [JsonPropertyName("extraMatIds")] public List<string>? ExtraMatIds { get; set; }
+
+        [JsonPropertyName("farmIds")] public List<string>? FarmIds { get; set; }
     }
 
     private sealed class JournalItem

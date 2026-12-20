@@ -13,6 +13,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 {
     private CaptureProviderKind _provider = CaptureProviderKind.Npcap;
     private string _status = "Live capture is optional. AlbionProfit works with market data from the official Albion API; start capture for live in-game updates.";
+    private bool _statusIsError;
 
     public SettingsViewModel()
     {
@@ -36,7 +37,23 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public string Status
     {
         get => _status;
-        set => SetProperty(ref _status, value);
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
     }
 
     /// <summary>Backend availability without requesting elevation.</summary>
@@ -62,7 +79,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
         catch (Exception exception)
         {
-            Status = $"Could not save alert settings: {exception.Message}";
+            SetStatusError($"Could not save alert settings: {exception.Message}");
         }
     }
 
@@ -115,7 +132,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
         catch (Exception exception)
         {
-            Status = $"Could not save lifecycle settings: {exception.Message}";
+            SetStatusError($"Could not save lifecycle settings: {exception.Message}");
         }
     }
 
@@ -140,7 +157,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
         catch (Exception exception)
         {
-            Status = $"Could not save capture setting: {exception.Message}";
+            SetStatusError($"Could not save capture setting: {exception.Message}");
         }
     }
 
@@ -176,7 +193,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
         catch (Exception exception)
         {
-            Status = $"Could not save retention settings: {exception.Message}";
+            SetStatusError($"Could not save retention settings: {exception.Message}");
         }
     }
 

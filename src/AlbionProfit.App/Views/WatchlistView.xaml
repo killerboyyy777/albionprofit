@@ -41,7 +41,7 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
-            <StackPanel Grid.Row="1" Margin="0,12,0,0" Orientation="Horizontal">
+            <WrapPanel Grid.Row="1" Margin="0,12,0,0">
                 <Label Content="Item" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="170" Style="{StaticResource FormTextBoxStyle}" Text="{Binding ItemId}" />
                 <Label Content="Quality" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
@@ -56,7 +56,7 @@
                 <TextBox Width="80" Style="{StaticResource FormTextBoxStyle}" Text="{Binding MinMargin}" />
                 <Button Margin="10,0,0,0" Content="Add" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding AddCommand}" />
                 <Button Margin="8,0,0,0" Content="Remove" Style="{StaticResource DangerButtonStyle}" Command="{Binding RemoveCommand}" />
-            </StackPanel>
+            </WrapPanel>
         </Grid>
     </DockPanel>
 </UserControl>

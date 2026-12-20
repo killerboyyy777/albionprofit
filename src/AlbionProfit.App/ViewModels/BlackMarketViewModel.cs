@@ -15,6 +15,7 @@ public sealed class BlackMarketViewModel : INotifyPropertyChanged
     private readonly SelectionDebouncer _selection;
     private FlipResult? _selectedRow;
     private string _status = "Caerleon buy orders to Black Market buy orders.";
+    private bool _statusIsError;
 
     public BlackMarketViewModel()
     {
@@ -55,7 +56,23 @@ public sealed class BlackMarketViewModel : INotifyPropertyChanged
     public string Status
     {
         get => _status;
-        set => SetProperty(ref _status, value);
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
     }
 
     public async Task ScanAsync()
@@ -63,7 +80,7 @@ public sealed class BlackMarketViewModel : INotifyPropertyChanged
         var ids = AppServices.CurrentHotSet.Take(150).ToArray();
         if (ids.Length == 0)
         {
-            Status = "No hot-set items yet. Save a profile or add a watchlist item first.";
+            SetStatusError("No hot-set items yet. Save a profile or add a watchlist item first.");
             return;
         }
 
@@ -83,7 +100,7 @@ public sealed class BlackMarketViewModel : INotifyPropertyChanged
         }
         catch (Exception exception)
         {
-            Status = exception.Message;
+            SetStatusError(exception.Message);
         }
     }
 

@@ -13,7 +13,8 @@ public static class ProfileHotSet
         ArgumentNullException.ThrowIfNull(profile);
         if (limit <= 0) return [];
 
-        var hasSpecs = profile.SpecLevels.Count > 0;
+        // A saved zero spec is "not learned", not a learned level-zero specialization.
+        var hasSpecs = profile.SpecLevels.Values.Any(level => level > 0);
         // Best-first ordering; keeping only `limit` entries avoids sorting the whole catalog.
         var comparer = Comparer<Candidate>.Create((left, right) =>
         {
@@ -25,7 +26,7 @@ public static class ProfileHotSet
 
         foreach (var item in catalog.Items.Values)
         {
-            var category = item.Category ?? "misc";
+            var category = ProfileCategories.For(item.Category, item.Id);
             var tierCap = profile.TierCaps.GetValueOrDefault(category, 8);
             var enchantCap = profile.EnchantCaps.GetValueOrDefault(category, 3);
             if (item.Tier < 4 || item.Tier > tierCap || item.Enchantment > enchantCap) continue;

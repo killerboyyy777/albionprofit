@@ -14,11 +14,13 @@ public interface IEventBus
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The queue is bounded. When it is full, or after the bus is disposed,
-    /// <c>TryWrite</c> fails: that event is dropped and the returned task completes
-    /// successfully without running any handler for it. Callers must not treat a
-    /// successful task as proof of delivery. <see cref="EventBus.DroppedCount"/>
-    /// counts refused events; <see cref="EventBus.PublishedCount"/> counts accepted ones.
+    /// The queue is bounded. When it is full, or after the bus is disposed, a handler
+    /// delivery is refused: no handler runs for that delivery and the returned task
+    /// still completes successfully once every accepted delivery has run and every
+    /// refused delivery has been accounted for. Callers must not treat a successful
+    /// task as proof that every handler ran. <see cref="EventBus.DroppedCount"/> counts
+    /// events with at least one refused delivery; <see cref="EventBus.PublishedCount"/>
+    /// counts events with at least one accepted delivery.
     /// </para>
     /// <para>
     /// Backpressure is applied to the publisher only by cancellation: the bus never
@@ -91,14 +93,15 @@ public sealed class EventBus : IEventBus, IDisposable, IAsyncDisposable
             snapshot = _handlers.TryGetValue(typeof(T), out var list) ? list.ToArray() : [];
         }
         if (snapshot.Length == 0) return Task.CompletedTask;
-        Interlocked.Increment(ref _published);
 
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var remaining = snapshot.Length;
+        var accepted = 0;
+        var refused = 0;
         foreach (var handler in snapshot)
         {
             var queued = handler;
-            if (!_queue.Writer.TryWrite(async () =>
+            if (_queue.Writer.TryWrite(async () =>
                 {
                     try
                     {
@@ -114,12 +117,21 @@ public sealed class EventBus : IEventBus, IDisposable, IAsyncDisposable
                     }
                 }))
             {
-                // Queue full or bus disposed: drop this event and release the caller
-                // instead of blocking the capture thread or growing memory without bound.
-                Interlocked.Increment(ref _dropped);
-                completion.TrySetResult();
+                accepted++;
+                continue;
             }
+
+            // Queue full or bus disposed: refuse this delivery, count it towards the
+            // event's remaining work and release the caller instead of blocking the
+            // capture thread or growing memory without bound.
+            refused++;
+            if (Interlocked.Decrement(ref remaining) == 0) completion.TrySetResult();
         }
+
+        // Counters are per event, not per handler delivery, so they describe what
+        // callers published and what they lost.
+        if (accepted > 0) Interlocked.Increment(ref _published);
+        if (refused > 0) Interlocked.Increment(ref _dropped);
         return completion.Task;
     }
 

@@ -22,6 +22,7 @@ public sealed class TransportViewModel : INotifyPropertyChanged
     private double _riskWeight = 1;
     private TransportResult? _selectedRow;
     private string _status = "Hauls ranked by net profit per trip.";
+    private bool _statusIsError;
 
     public TransportViewModel()
     {
@@ -96,7 +97,27 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         }
     }
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     private async Task CalculateAsync()
     {

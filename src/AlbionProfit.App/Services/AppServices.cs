@@ -164,7 +164,8 @@ public static class AppServices
     public static DoabilityService Doability => _doability ??= new DoabilityService(id =>
     {
         var item = Catalog.Items.GetValueOrDefault(id);
-        return (item?.Tier ?? 0, item?.Enchantment ?? 0, item?.Category ?? "misc");
+        return (item?.Tier ?? 0, item?.Enchantment ?? 0,
+            ProfileCategories.For(item?.Category, id));
     });
 
     /// <summary>Profile tier/enchant caps applied to every optimizer opportunity.</summary>
@@ -173,7 +174,7 @@ public static class AppServices
         var item = Catalog.Items.GetValueOrDefault(id);
         var profile = ActiveCharacter;
         if (item is null || profile is null) return true;
-        var category = item.Category ?? "misc";
+        var category = ProfileCategories.For(item.Category, item.Id);
         return item.Tier <= profile.TierCaps.GetValueOrDefault(category, 8)
                && item.Enchantment <= profile.EnchantCaps.GetValueOrDefault(category, 3);
     };

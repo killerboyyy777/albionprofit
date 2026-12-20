@@ -22,7 +22,9 @@ public sealed class RedteamOptimizationTests
         await Task.WhenAll(publishes);
 
         Assert.True(bus.DroppedCount > 0);
-        Assert.Equal(6, bus.PublishedCount);
+        // Counters are per event, not per handler delivery: every publish is counted
+        // exactly once, as accepted or as dropped.
+        Assert.Equal(6, bus.PublishedCount + bus.DroppedCount);
     }
 
     [Fact]

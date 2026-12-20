@@ -15,6 +15,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     private string _snapshotAge = "No baseline yet";
     private string _captureState = "Capture offline";
     private string _status = "Refresh to rank opportunities.";
+    private bool _statusIsError;
 
     public DashboardViewModel()
     {
@@ -71,7 +72,27 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
 
     public string CaptureState { get => _captureState; set => SetProperty(ref _captureState, value); }
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     public async Task RefreshAsync()
     {

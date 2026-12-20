@@ -13,6 +13,7 @@ namespace AlbionProfit.App.ViewModels;
 public sealed class SniperViewModel : INotifyPropertyChanged
 {
     private string _status = "Live orders appear here when the capture is running.";
+    private bool _statusIsError;
 
     public SniperViewModel()
     {
@@ -31,7 +32,23 @@ public sealed class SniperViewModel : INotifyPropertyChanged
     public string Status
     {
         get => _status;
-        set => SetProperty(ref _status, value);
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
     }
 
     public async Task ScanAsync()
@@ -39,7 +56,7 @@ public sealed class SniperViewModel : INotifyPropertyChanged
         var ids = AppServices.CurrentHotSet.Take(150).ToArray();
         if (ids.Length == 0)
         {
-            Status = "No hot-set items yet.";
+            SetStatusError("No hot-set items yet.");
             return;
         }
 
@@ -60,7 +77,9 @@ public sealed class SniperViewModel : INotifyPropertyChanged
         {
             bmByKey.TryGetValue(MarketQuote.KeyFor(quote.ItemId, city, quote.Quality), out var bm);
             history.TryGetValue(MarketQuote.KeyFor(quote.ItemId, quote.Location, quote.Quality), out var stats);
-            var baseline = bm?.BuyPriceMax > 0 ? bm.BuyPriceMax : stats?.Median ?? 0;
+            // The historical median is the buy-side baseline; the Black Market price
+            // is the exit target, so it must not dilute the gap percentage.
+            var baseline = stats?.Median ?? 0;
             var order = new LiveOrder(quote.ItemId, quote.Location, quote.Quality, quote.SellPriceMin, 1,
                 stats?.Volume ?? 0, quote.ObservedUtc, quote.CharacterName);
 

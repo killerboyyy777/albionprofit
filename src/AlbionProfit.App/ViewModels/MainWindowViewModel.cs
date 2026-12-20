@@ -37,6 +37,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private CharacterProfile? _activeCharacter;
     private bool _syncingCharacter;
     private string _walletText = "0 silver";
+    private bool _isCaptureActive;
 
     public MainWindowViewModel()
     {
@@ -55,6 +56,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public void ApplyCaptureStatus(CaptureStatusEvent status)
     {
         IsCaptureDetected = status.GameDataDetected;
+        IsCaptureActive = status.IsRunning || AppServices.Sessions.IsCaptureActive;
         CaptureStatusText = status.IsRunning
             ? status.GameDataDetected ? "Capture live" : "Capture listening"
             : "Capture offline";
@@ -114,9 +116,45 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         set
         {
             if (_syncingCharacter || ReferenceEquals(_activeCharacter, value)) return;
-            _activeCharacter = value;
+            if (value is null)
+            {
+                _activeCharacter = null;
+                OnPropertyChanged(nameof(ActiveCharacter));
+                return;
+            }
+            // Do not publish the ComboBox selection before the tracker accepts it:
+            // a refused manual switch (capture driving identity) would leave a stale
+            // selection in the header.
+            _ = ApplyManualCharacterSwitchAsync(value);
+        }
+    }
+
+    private async Task ApplyManualCharacterSwitchAsync(CharacterProfile requested)
+    {
+        try
+        {
+            await AppServices.Sessions.ManualSwitchAsync(requested.Name).ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            CaptureLog.WriteError(typeof(MainWindowViewModel), exception);
+        }
+
+        // The tracker is the source of truth. Only display a selection it actually
+        // accepted; otherwise re-raise the binding so the ComboBox reverts.
+        var accepted = string.Equals(AppServices.Sessions.CurrentCharacter, requested.Name,
+            StringComparison.Ordinal);
+        if (accepted)
+        {
+            if (!ReferenceEquals(_activeCharacter, requested))
+            {
+                _activeCharacter = requested;
+                OnPropertyChanged(nameof(ActiveCharacter));
+            }
+        }
+        else
+        {
             OnPropertyChanged(nameof(ActiveCharacter));
-            if (value is not null) _ = AppServices.Sessions.ManualSwitchAsync(value.Name);
         }
     }
 
@@ -128,6 +166,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private void ApplyCharacterSwitch(string name)
     {
         _syncingCharacter = true;
+        IsCaptureActive = AppServices.Capture.IsRunning || AppServices.Sessions.IsCaptureActive;
         _activeCharacter = Characters.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal))
                            ?? _activeCharacter; // unknown characters keep the previous selection
         OnPropertyChanged(nameof(ActiveCharacter));
@@ -210,6 +249,20 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         get => _isCharacterDetected;
         set => SetProperty(ref _isCharacterDetected, value);
     }
+
+    /// <summary>True while capture is driving identity; the manual selector is locked then.</summary>
+    public bool IsCaptureActive
+    {
+        get => _isCaptureActive;
+        private set
+        {
+            if (SetProperty(ref _isCaptureActive, value))
+                OnPropertyChanged(nameof(CanSwitchCharacter));
+        }
+    }
+
+    /// <summary>Header character selector is enabled only when a manual switch can succeed.</summary>
+    public bool CanSwitchCharacter => !_isCaptureActive;
 
     public bool IsCaptureDetected
     {

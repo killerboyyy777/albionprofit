@@ -66,6 +66,7 @@ public sealed class CaptureReceiver : PhotonParser, ICharacterChangeSource
     private readonly MarketOrderEventDecoder _orders = new();
     private readonly Func<string> _activeCharacter;
     private readonly Func<string> _server;
+    private readonly Dictionary<string, string> _mailTypes = new(StringComparer.Ordinal);
 
     public CaptureReceiver(
         IEventBus bus,
@@ -99,11 +100,21 @@ public sealed class CaptureReceiver : PhotonParser, ICharacterChangeSource
         if (_orders.TryDecode(operationCode, parameters, now, _activeCharacter(), out var order))
             _ = _bus.PublishAsync(order);
 
+        if (MailInfosOperationCode.HasValue && operationCode == MailInfosOperationCode.Value)
+        {
+            // The mail-infos response carries the type of each mail; remember it so a
+            // later mail body can be stamped as a purchase or a sale instead of "mail".
+            foreach (var info in TradeEventParser.ParseMailInfos(parameters))
+                _mailTypes[info.MailId.ToString(CultureInfo.InvariantCulture)] = info.Type;
+        }
+
         if (MailReadOperationCode.HasValue && operationCode == MailReadOperationCode.Value
             && parameters.TryGetValue(1, out var body) && body is not null)
         {
+            var mailId = parameters.TryGetValue(0, out var id) ? ValueText.Decode(id) : "";
+            var mailType = _mailTypes.GetValueOrDefault(mailId);
             var trade = TradeEventParser.ParseMailBody(ValueText.Decode(body), _activeCharacter(), "", now,
-                parameters.TryGetValue(0, out var id) ? ValueText.Decode(id) : "");
+                mailId, TradeEventParser.MailKind(mailType));
             if (trade is not null) _ = _bus.PublishAsync(trade);
         }
 

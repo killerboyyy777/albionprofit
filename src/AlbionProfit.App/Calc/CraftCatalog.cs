@@ -243,6 +243,13 @@ public sealed class CraftCatalog
                 stack.Remove(id);
                 return;
             }
+            // An empty recipe is not a leaf equal to itself: storing [] means the
+            // item has no known inputs, so it must not be priced or marked refundable.
+            if (Recipes.TryGetValue(id, out var emptyMaterials) && emptyMaterials.Count == 0)
+            {
+                stack.Remove(id);
+                return;
+            }
             if (Recipes.TryGetValue(id, out var materials) && materials.Count > 0)
                 foreach (var material in materials)
                 {

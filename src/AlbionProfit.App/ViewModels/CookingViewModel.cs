@@ -21,6 +21,7 @@ public sealed class CookingViewModel : INotifyPropertyChanged
     private CookingResult? _result;
     private string _cheapestCity = "";
     private string _status = "Pick a meal or potion and calculate.";
+    private bool _statusIsError;
 
     public CookingViewModel()
     {
@@ -70,7 +71,27 @@ public sealed class CookingViewModel : INotifyPropertyChanged
         ? ""
         : $"Cheapest city: {CheapestCity}";
 
-    public string Status { get => _status; set => SetProperty(ref _status, value); }
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            SetProperty(ref _status, value);
+            StatusIsError = false;
+        }
+    }
+
+    public bool StatusIsError
+    {
+        get => _statusIsError;
+        private set => SetProperty(ref _statusIsError, value);
+    }
+
+    public void SetStatusError(string message)
+    {
+        Status = message;
+        StatusIsError = true;
+    }
 
     private async Task CalculateAsync()
     {
@@ -98,7 +119,10 @@ public sealed class CookingViewModel : INotifyPropertyChanged
             BmBuyPrice = bm
         }, AppServices.CraftCatalog);
         CheapestCity = bestCity;
-        Status = Result.MissingMaterial is not null ? $"No price for {Result.MissingMaterial}." : $"Batch of {Result.Batch}.";
+        if (Result.MissingMaterial is not null)
+            SetStatusError($"No price for {Result.MissingMaterial}.");
+        else
+            Status = $"Batch of {Result.Batch}.";
     }
 
     private CraftInput Input(string id, IReadOnlyDictionary<string, long> prices, int spec, string city) => new()
