@@ -167,8 +167,13 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
                 .ConfigureAwait(false);
             if (finished == operation)
                 await operation.ConfigureAwait(false);
+            else if (AppServices.JournalService.PendingRollback is { } rollback)
+                await rollback.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) { }
+        catch (Exception)
+        {
+            // Shutdown must continue past a cancelled or faulted import.
+        }
     }
 
     public JournalDraft Draft { get; } = new();

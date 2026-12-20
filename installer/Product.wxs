@@ -26,6 +26,16 @@
                       Key="Software\AlbionProfit\Setup" Name="RunAtLogin" Type="raw" />
     </Property>
 
+    <!-- A raw search of a REG_DWORD marker returns "#1", not "1", so the component
+         conditions below (...=1) would never match on upgrade and the desktop
+         shortcut / HKCU Run entry would be lost. Normalize right after AppSearch:
+         turn the "#1" marker (and an explicit "1") into the literal "1" that the
+         components test, while leaving the fresh-install default of "0" alone. -->
+    <SetProperty Id="INSTALLDESKTOP_SHORTCUT" Value="1" After="AppSearch"
+                 Condition="INSTALLDESKTOP_SHORTCUT=&quot;#1&quot; OR INSTALLDESKTOP_SHORTCUT=&quot;1&quot;" />
+    <SetProperty Id="RUNATLOGIN" Value="1" After="AppSearch"
+                 Condition="RUNATLOGIN=&quot;#1&quot; OR RUNATLOGIN=&quot;1&quot;" />
+
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="AlbionProfit">

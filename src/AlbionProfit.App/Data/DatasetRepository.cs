@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
 namespace AlbionProfit.App.Data;
 
@@ -24,8 +26,17 @@ public sealed class DatasetOptions
     /// <summary>Hard cap for a single dataset download (the items dump is ~23 MB).</summary>
     public long MaxDownloadBytes { get; set; } = 64L * 1024 * 1024;
 
-    /// <summary>SHA-256 of the bundled datasets. Ships in the repo; a mismatch rejects the file.</summary>
-    public static readonly IReadOnlyDictionary<string, string> ExpectedHashes =
+    /// <summary>Per-attempt timeout for one dataset download, including its body stream.</summary>
+    public TimeSpan DownloadTimeout { get; set; } = TimeSpan.FromMinutes(2);
+
+    internal const string HashManifestName = "datasets.sha256";
+
+    internal static readonly string AppDataDirectory = ResolveDataDirectory();
+
+    // Baked-in copy of the shipped manifest, used only when datasets.sha256 cannot be
+    // read (for example a test that injects its own files). A regression test keeps it
+    // identical to the manifest so there is still a single authoritative list of hashes.
+    internal static readonly IReadOnlyDictionary<string, string> BakedInHashes =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [DatasetNames.Items] = "06f2b8845f2a72683feb5c7c7229a2c7a6a57eefa71ba7af80d3a4d9b320fdcb",
@@ -35,6 +46,40 @@ public sealed class DatasetOptions
             [DatasetNames.CraftMeta] = "f57f0401d43f53ece0cf0d72c0453260d02f3f784c88e7c57046f71d7902b6ff",
             [DatasetNames.Journals] = "b67b5e5e935ed7161aa992ce02813a8d6892d09c4941b9655db7d2f5ae04241a"
         };
+
+    private static IReadOnlyDictionary<string, string>? _expectedHashes;
+
+    /// <summary>
+    /// Expected hashes read from the shipped datasets.sha256 manifest (the single source
+    /// of truth), falling back to <see cref="BakedInHashes"/> only if it is unreadable.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> ExpectedHashes =>
+        _expectedHashes ??= LoadManifestHashes(AppDataDirectory) ?? BakedInHashes;
+
+    /// <summary>Parses a sha256sum-style "hash  filename" manifest; null when unusable.</summary>
+    internal static IReadOnlyDictionary<string, string>? LoadManifestHashes(string dataDirectory)
+    {
+        var manifest = Path.Combine(dataDirectory, HashManifestName);
+        if (!File.Exists(manifest)) return null;
+        try
+        {
+            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var line in File.ReadLines(manifest))
+            {
+                var trimmed = line.Trim();
+                if (trimmed.Length == 0 || trimmed[0] == '#') continue;
+                var parts = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2) continue;
+                var hash = parts[0];
+                var name = parts[^1];
+                if (hash.Length != 64 || !hash.All(Uri.IsHexDigit)) continue;
+                result[name] = hash.ToLowerInvariant();
+            }
+            return result.Count == 0 ? null : result;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
 
     public IReadOnlyDictionary<string, string> Sources { get; set; } = new Dictionary<string, string>
     {
@@ -49,8 +94,6 @@ public sealed class DatasetOptions
         [DatasetNames.CraftMeta] = "https://albionsnipe.com/feed/craftmeta.json",
         [DatasetNames.Journals] = "https://albionsnipe.com/feed/journals.json"
     };
-
-    internal static readonly string AppDataDirectory = ResolveDataDirectory();
 
     /// <summary>Only application-owned locations are trusted; the working directory is not.</summary>
     private static string ResolveDataDirectory()
@@ -90,27 +133,21 @@ public sealed class DatasetRepository
         var path = Path.Combine(_options.DataDirectory, fileName);
         // Hashes protect the app-owned dataset folder; explicit override directories are
         // test/stub locations and are intentionally not hash-gated.
+        var manifestHash = DatasetOptions.ExpectedHashes.TryGetValue(fileName, out var hash) ? hash : null;
         var verify = _options.VerifyHashes
-                     && DatasetOptions.ExpectedHashes.ContainsKey(fileName)
+                     && manifestHash is not null
                      && string.Equals(Path.GetFullPath(_options.DataDirectory),
                          Path.GetFullPath(DatasetOptions.AppDataDirectory), StringComparison.OrdinalIgnoreCase);
-        if (IsUsable(path, verify ? DatasetOptions.ExpectedHashes[fileName] : null)) return path;
+        var expectedHash = verify ? manifestHash : null;
+        if (IsUsable(path, expectedHash)) return path;
 
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (IsUsable(path, verify ? DatasetOptions.ExpectedHashes[fileName] : null)) return path;
+            if (IsUsable(path, expectedHash)) return path;
 
-            var bytes = await DownloadAsync(source, cancellationToken).ConfigureAwait(false);
-            if (verify)
-            {
-                var actual = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-                if (!string.Equals(actual, DatasetOptions.ExpectedHashes[fileName], StringComparison.Ordinal))
-                    throw new InvalidDataException($"Dataset '{fileName}' failed SHA-256 verification.");
-            }
-
-            var json = System.Text.Encoding.UTF8.GetString(bytes);
-            using (System.Text.Json.JsonDocument.Parse(json)) { } // reject HTML error pages and corrupt JSON
+            var bytes = await DownloadVerifiedAsync(source, expectedHash, fileName, cancellationToken)
+                .ConfigureAwait(false);
 
             Directory.CreateDirectory(_options.DataDirectory);
             var temporary = path + ".tmp";
@@ -132,20 +169,63 @@ public sealed class DatasetRepository
         }
     }
 
+    /// <summary>
+    /// Downloads with a hard per-attempt timeout and retries once, within this call, for
+    /// transient failures including a hash mismatch or a corrupt/HTML body.
+    /// </summary>
+    internal async Task<byte[]> DownloadVerifiedAsync(string source, string? expectedHash,
+        string fileName, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                var bytes = await DownloadAsync(source, cancellationToken).ConfigureAwait(false);
+                if (expectedHash is not null)
+                {
+                    var actual = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+                    if (!string.Equals(actual, expectedHash, StringComparison.Ordinal))
+                        throw new InvalidDataException($"Dataset '{fileName}' failed SHA-256 verification.");
+                }
+                using (JsonDocument.Parse(Encoding.UTF8.GetString(bytes))) { } // reject HTML error pages / corrupt JSON
+                return bytes;
+            }
+            catch (Exception exception) when (attempt == 0
+                                              && !cancellationToken.IsCancellationRequested
+                                              && IsTransient(exception))
+            {
+                // One automatic retry inside this same call, before throwing.
+            }
+        }
+    }
+
+    private static bool IsTransient(Exception exception) =>
+        exception is HttpRequestException
+            or InvalidDataException
+            or JsonException
+            or TimeoutException
+            or OperationCanceledException;
+
     private async Task<byte[]> DownloadAsync(string source, CancellationToken cancellationToken)
     {
-        using var response = await _http.GetAsync(source, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+        // HttpClient.Timeout stops applying after ResponseHeadersRead, so a linked CTS
+        // bounds both the headers and the (possibly stalled) body stream.
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        linked.CancelAfter(_options.DownloadTimeout);
+        var deadline = linked.Token;
+
+        using var response = await _http.GetAsync(source, HttpCompletionOption.ResponseHeadersRead, deadline)
             .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength is { } length && length > _options.MaxDownloadBytes)
             throw new InvalidDataException($"Dataset response of {length} bytes exceeds the download cap.");
 
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(deadline).ConfigureAwait(false);
         await using var buffer = new MemoryStream();
         var chunk = new byte[81920];
         long total = 0;
         int read;
-        while ((read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+        while ((read = await stream.ReadAsync(chunk, deadline).ConfigureAwait(false)) > 0)
         {
             total += read;
             if (total > _options.MaxDownloadBytes)

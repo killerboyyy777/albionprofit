@@ -29,8 +29,10 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        // A silent upgrade can close this instance; ask Windows to bring it back.
-        RegisterApplicationRestart(null, 0);
+        // A silent upgrade can close this instance; ask Windows to bring it back,
+        // but not after crashes/hangs/patches/reboots (those would bypass the
+        // opt-in start-at-login setting). RESTART_NO_CRASH|NO_HANG|NO_PATCH|NO_REBOOT.
+        RegisterApplicationRestart(null, 1 | 2 | 4 | 8);
 
         _singleInstanceMutex = new Mutex(true, @"Global\" + InstanceName, out var createdNew);
         if (!createdNew)
@@ -46,6 +48,9 @@ public partial class App : Application
             return;
         }
 
+        // Create the signal before the slow dataset load: an early second launch
+        // sets it and AutoReset keeps it pending until the listener starts.
+        _restoreSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\Restore_" + InstanceName);
         ShowStartupProgress();
         try
         {
@@ -56,7 +61,6 @@ public partial class App : Application
 
             // Only start listening once a window exists, so an early restore signal
             // is not consumed and lost while startup is still loading datasets.
-            _restoreSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\Restore_" + InstanceName);
             _restoreListener = Task.Run(() =>
             {
                 while (!_restoreStop.IsCancellationRequested)

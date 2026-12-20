@@ -113,6 +113,9 @@ public sealed class JournalService
         return entries.Count;
     }
 
+    /// <summary>Rollback task from the most recent failed import, for shutdown to await.</summary>
+    public Task? PendingRollback { get; private set; }
+
     public Task<int> ImportCsvAsync(string path, CancellationToken cancellationToken = default) =>
         ImportCsvAsync(path, null, cancellationToken);
 
@@ -206,8 +209,14 @@ public sealed class JournalService
             // HasGroupAsync skips a group as soon as any leg exists. Rolling every group
             // touched by this import back lets a retry start each one from scratch —
             // for cancellation and for any other failure while writing the file.
-            foreach (var group in pendingGroups)
-                await DeleteAsync(group, CancellationToken.None).ConfigureAwait(false);
+            // Publish the task so a shutdown that stops waiting can still await it.
+            var rollback = Task.Run(async () =>
+            {
+                foreach (var group in pendingGroups)
+                    await DeleteAsync(group, CancellationToken.None).ConfigureAwait(false);
+            });
+            PendingRollback = rollback;
+            await rollback.ConfigureAwait(false);
             throw;
         }
     }

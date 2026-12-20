@@ -164,6 +164,9 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
             command.Parameters.AddWithValue("$fetched", Format(fetchedAtUtc));
             command.Parameters.AddWithValue("$expires", Format(fetchedAtUtc + ttl));
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            // Cache-only sessions never reach UpsertQuotesAsync, so expire market_cache
+            // rows here too. Same hourly gate as the quote writers, under the same gate.
+            await PruneIfDueAsync(_time.UtcNow.ToUnixTimeMilliseconds(), cancellationToken).ConfigureAwait(false);
         }
         finally
         {

@@ -17,6 +17,11 @@ public sealed class AodpClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
+    // HttpClient.Timeout stops applying once ResponseHeadersRead has returned the headers,
+    // so the body stream needs its own deadline. Fall back to this only when the client has
+    // no finite timeout of its own (Timeout.InfiniteTimeSpan / zero).
+    private static readonly TimeSpan FallbackBodyReadTimeout = TimeSpan.FromSeconds(30);
+
     private readonly HttpClient _http;
     private readonly IMarketCache _cache;
     private readonly AodpRateLimiter _limiter;
@@ -329,15 +334,31 @@ public sealed class AodpClient
         }
     }
 
+    private TimeSpan BodyReadTimeout()
+    {
+        var timeout = _http.Timeout;
+        return timeout > TimeSpan.Zero ? timeout : FallbackBodyReadTimeout;
+    }
+
     private async Task<string> ReadCappedAsync(HttpContent content, CancellationToken cancellationToken)
     {
-        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        // A linked token keeps caller cancellation intact but adds a deadline that HttpClient
+        // no longer enforces after ResponseHeadersRead. The deadline is reset before every
+        // read so a slow-but-progressing stream is fine, while a stalled one fails instead of
+        // hanging forever. Size capping, decompression and error behaviour stay unchanged.
+        var timeout = BodyReadTimeout();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (timeout > TimeSpan.Zero) linked.CancelAfter(timeout);
+        await using var stream = await content.ReadAsStreamAsync(linked.Token).ConfigureAwait(false);
         using var buffer = new MemoryStream();
         var chunk = new byte[81920];
         long total = 0;
         int read;
-        while ((read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+        while (true)
         {
+            if (timeout > TimeSpan.Zero) linked.CancelAfter(timeout); // per-read deadline
+            read = await stream.ReadAsync(chunk, linked.Token).ConfigureAwait(false);
+            if (read == 0) break;
             total += read;
             if (total > _options.MaxResponseBytes)
                 throw new InvalidDataException($"AODP response exceeds the {_options.MaxResponseBytes} byte cap.");

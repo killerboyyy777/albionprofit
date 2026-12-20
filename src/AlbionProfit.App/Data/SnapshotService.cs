@@ -22,6 +22,13 @@ public sealed class SnapshotOptions
     public TimeSpan LiveFreshnessTtl { get; set; } = TimeSpan.FromMinutes(5);
 
     public TimeSpan RestFreshnessTtl { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Upper bound for a coalesced on-demand load. The shared work ignores any single
+    /// caller's token, so a timeout is what guarantees it always settles and its
+    /// coalescing entry is removed even when the server stalls after sending headers.
+    /// </summary>
+    public TimeSpan OnDemandLoadTimeout { get; set; } = TimeSpan.FromSeconds(30);
 }
 
 /// <summary>
@@ -126,14 +133,26 @@ public sealed class SnapshotService
         // The server is part of the coalescing signature: an in-flight read for the old
         // server must not be handed to a caller after a rebind.
         var key = CoalescingKey(itemIds, resolvedQuery, server);
-        var lazy = _inFlight.GetOrAdd(key, _ => new Lazy<Task<IReadOnlyList<MarketQuote>>>(
-            // Shared work must not be cancelled by the first caller's token.
-            () => LoadQuotesAsync(itemIds, resolvedQuery, CancellationToken.None, server),
+        var lazy = _inFlight.GetOrAdd(key, unused => new Lazy<Task<IReadOnlyList<MarketQuote>>>(
+            () =>
+            {
+                // Shared work must not be cancelled by the first caller's token, but a
+                // stalled server must not pin this key forever either: the timeout token
+                // always settles the load, so the continuation below removes the entry.
+                var timeout = new CancellationTokenSource(_options.OnDemandLoadTimeout);
+                var load = LoadQuotesAsync(itemIds, resolvedQuery, timeout.Token, server);
+                _ = load.ContinueWith(_ => timeout.Dispose(), CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                return load;
+            },
             LazyThreadSafetyMode.ExecutionAndPublication));
 
         var task = lazy.Value;
-        _ = task.ContinueWith(completed => _inFlight.TryRemove(key, out _), CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        // Remove only the entry still pointing at this lazy: a newer call may have
+        // replaced it after an earlier task settled, and must keep its own coalescing.
+        _ = task.ContinueWith(_ => _inFlight.TryRemove(
+                new KeyValuePair<string, Lazy<Task<IReadOnlyList<MarketQuote>>>>(key, lazy)),
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         return task;
     }
 

@@ -22,7 +22,10 @@ public sealed partial class CountdownWindow : Window
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += Timer_Tick;
         Closed += CountdownWindow_Closed;
-        Owner = Application.Current?.MainWindow;
+        // In --minimized/tray mode the main window was never shown, and WPF cannot
+        // own a window that has not been loaded.
+        var owner = Application.Current?.MainWindow;
+        if (owner is { IsLoaded: true }) Owner = owner;
         Topmost = true;
         _timer.Start();
     }
