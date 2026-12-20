@@ -236,23 +236,15 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
         try
         {
             using var transaction = _connection.BeginTransaction();
-            await using var guard = _connection.CreateCommand();
-            guard.Transaction = transaction;
-            guard.CommandText = """
-                SELECT source, fresh_until_ms FROM market_freshness
-                WHERE server = $server AND item_id = $item AND location = $location AND quality = $quality;
-                """;
+            // One read for the batch instead of one SELECT per quote.
+            var liveFresh = await LoadLiveFreshKeysAsync(transaction, values[0].Server, nowMs, cancellationToken)
+                .ConfigureAwait(false);
+            await using var quoteCommand = CreateQuoteCommand(transaction);
+            await using var freshCommand = CreateFreshCommand(transaction);
             foreach (var quote in values)
             {
-                AddKeyParameters(guard, quote);
-                await using var reader = await guard.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                var liveFresh = false;
-                if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                    liveFresh = reader.GetString(0) == "Live" && reader.GetInt64(1) > nowMs;
-                await reader.DisposeAsync().ConfigureAwait(false);
-                guard.Parameters.Clear();
-                if (liveFresh) continue; // a live observation arrived during the fetch: never downgrade it
-                await UpsertCoreAsync(transaction, quote, cancellationToken).ConfigureAwait(false);
+                if (liveFresh.Contains(quote.Key)) continue; // live observation wins over REST
+                await UpsertCoreAsync(quoteCommand, freshCommand, quote, cancellationToken).ConfigureAwait(false);
             }
             transaction.Commit();
             await PruneIfDueAsync(nowMs, cancellationToken).ConfigureAwait(false);
@@ -272,8 +264,10 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
         try
         {
             using var transaction = _connection.BeginTransaction();
+            await using var quoteCommand = CreateQuoteCommand(transaction);
+            await using var freshCommand = CreateFreshCommand(transaction);
             foreach (var quote in values)
-                await UpsertCoreAsync(transaction, quote, cancellationToken).ConfigureAwait(false);
+                await UpsertCoreAsync(quoteCommand, freshCommand, quote, cancellationToken).ConfigureAwait(false);
             transaction.Commit();
             await PruneIfDueAsync(_time.UtcNow.ToUnixTimeMilliseconds(), cancellationToken).ConfigureAwait(false);
         }
@@ -291,11 +285,27 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
         command.Parameters.AddWithValue("$quality", quote.Quality);
     }
 
-    private async Task UpsertCoreAsync(SqliteTransaction transaction, MarketQuote quote,
-        CancellationToken cancellationToken)
+    private async Task<HashSet<string>> LoadLiveFreshKeysAsync(SqliteTransaction transaction, string server,
+        long nowMs, CancellationToken cancellationToken)
     {
-        var source = quote.Source.ToString();
+        var keys = new HashSet<string>(StringComparer.Ordinal);
         await using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT item_id, location, quality FROM market_freshness
+            WHERE server = $server AND source = 'Live' AND fresh_until_ms > $now;
+            """;
+        command.Parameters.AddWithValue("$server", server);
+        command.Parameters.AddWithValue("$now", nowMs);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            keys.Add(MarketQuote.KeyFor(reader.GetString(0), reader.GetString(1), reader.GetInt32(2)));
+        return keys;
+    }
+
+    private SqliteCommand CreateQuoteCommand(SqliteTransaction transaction)
+    {
+        var command = _connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO market_quotes
@@ -311,6 +321,27 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 fresh_until_ms = excluded.fresh_until_ms,
                 character_name = excluded.character_name;
             """;
+        return command;
+    }
+
+    private SqliteCommand CreateFreshCommand(SqliteTransaction transaction)
+    {
+        var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO market_freshness(server, item_id, location, quality, fresh_until_ms, source)
+            VALUES ($server, $item, $location, $quality, $fresh, $source)
+            ON CONFLICT(server, item_id, location, quality) DO UPDATE SET
+                fresh_until_ms = excluded.fresh_until_ms, source = excluded.source;
+            """;
+        return command;
+    }
+
+    private static async Task UpsertCoreAsync(SqliteCommand command, SqliteCommand freshCommand,
+        MarketQuote quote, CancellationToken cancellationToken)
+    {
+        var source = quote.Source.ToString();
+        command.Parameters.Clear();
         AddKeyParameters(command, quote);
         command.Parameters.AddWithValue("$sell", quote.SellPriceMin);
         command.Parameters.AddWithValue("$sellAt", Optional(quote.SellPriceMinAt));
@@ -322,14 +353,7 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
         command.Parameters.AddWithValue("$character", quote.CharacterName ?? "");
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
-        await using var freshCommand = _connection.CreateCommand();
-        freshCommand.Transaction = transaction;
-        freshCommand.CommandText = """
-            INSERT INTO market_freshness(server, item_id, location, quality, fresh_until_ms, source)
-            VALUES ($server, $item, $location, $quality, $fresh, $source)
-            ON CONFLICT(server, item_id, location, quality) DO UPDATE SET
-                fresh_until_ms = excluded.fresh_until_ms, source = excluded.source;
-            """;
+        freshCommand.Parameters.Clear();
         AddKeyParameters(freshCommand, quote);
         freshCommand.Parameters.AddWithValue("$fresh", quote.FreshUntilMs);
         freshCommand.Parameters.AddWithValue("$source", source);
@@ -392,16 +416,9 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
             for (var index = 0; index < wantedQualities.Length; index++)
                 command.Parameters.AddWithValue($"$q{index}", wantedQualities[index]);
 
-            var normals = new Dictionary<string, long>(StringComparer.Ordinal);
-            await using (var normalCommand = _connection.CreateCommand())
-            {
-                normalCommand.CommandText = "SELECT item_id, quality, normal FROM market_normals WHERE server = $server";
-                normalCommand.Parameters.AddWithValue("$server", server);
-                await using var normalReader = await normalCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                while (await normalReader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                    normals[MarketQuote.KeyFor(normalReader.GetString(0), "", normalReader.GetInt32(1))] =
-                        normalReader.GetInt64(2);
-            }
+            // Reuse the in-memory, invalidated-on-write normals cache instead of
+            // re-reading the whole table for every quote query.
+            var normals = await GetNormalsCoreAsync(server, cancellationToken).ConfigureAwait(false);
 
             var cleaner = new PriceCleaner();
             var now = _time.UtcNow;
@@ -412,13 +429,12 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 var item = reader.GetString(0);
                 var location = reader.GetString(1);
                 var quality = reader.GetInt32(2);
-                if (!wantedItems.Contains(item) || !wantedLocations.Contains(location) || !wantedQualities.Contains(quality))
-                    continue;
 
-                var normal = normals.GetValueOrDefault(MarketQuote.KeyFor(item, "", quality));
+                var normal = normals.GetValueOrDefault(MarketQuote.KeyFor(item, "", quality))?.Normal ?? 0;
                 var artifact = item.Contains("ARTEFACT", StringComparison.Ordinal)
                                || item.Contains("AVALON", StringComparison.Ordinal);
-                var sell = cleaner.CleanAsk(reader.GetInt64(3), normal, ParseOptional(reader, 4), now,
+                var sellAt = ParseOptional(reader, 4);
+                var sell = cleaner.CleanAsk(reader.GetInt64(3), normal, sellAt, now,
                     PriceKind.CityAsk, artifact).Value;
                 var rawBuy = reader.GetInt64(5);
                 var buyAt = ParseOptional(reader, 6);
@@ -428,8 +444,8 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
 
                 quotes.Add(new MarketQuote(
                     server, item, location, quality,
-                    sell, ParseOptional(reader, 4),
-                    buy, ParseOptional(reader, 6),
+                    sell, sellAt,
+                    buy, buyAt,
                     DateTimeOffset.Parse(reader.GetString(7), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
                     Enum.Parse<QuoteSource>(reader.GetString(8)),
                     reader.GetInt64(9),
@@ -476,7 +492,20 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_normalCache.TryGetValue(server, out cached)) return cached;
+            return await GetNormalsCoreAsync(server, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Caller must hold _gate; used by both the public getter and quote reads.</summary>
+    private async Task<IReadOnlyDictionary<string, MarketNormal>> GetNormalsCoreAsync(
+        string server, CancellationToken cancellationToken)
+    {
+        if (_normalCache.TryGetValue(server, out var cached)) return cached;
+        {
             await using var command = _connection.CreateCommand();
             command.CommandText = "SELECT server, item_id, quality, normal, volume_7d, computed_utc FROM market_normals WHERE server = $server";
             command.Parameters.AddWithValue("$server", server);
@@ -491,10 +520,6 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
             }
             _normalCache[server] = result;
             return result;
-        }
-        finally
-        {
-            _gate.Release();
         }
     }
 

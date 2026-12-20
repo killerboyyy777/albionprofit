@@ -31,7 +31,15 @@
                   IsChecked="{Binding StartAtLogin}"
                   Foreground="{StaticResource SolidColorBrush.Text.1}" />
 
-        <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                   Text="Retention (on by default)" />
+        <StackPanel Orientation="Horizontal">
+            <Label Content="Keep days" Style="{StaticResource FormLabelStyle}" />
+            <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding RetentionDays}" />
+            <CheckBox Margin="14,0,0,0" Content="Keep forever" IsChecked="{Binding KeepForever}"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+        </StackPanel>
+<TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
                    Text="Deal scanner (per account)" />
         <StackPanel Orientation="Horizontal">
             <Label Content="Interval s" Style="{StaticResource FormLabelStyle}" />

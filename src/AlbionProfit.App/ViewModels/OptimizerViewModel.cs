@@ -10,19 +10,19 @@ using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.ViewModels;
 
-public sealed class OptimizerViewModel : INotifyPropertyChanged
+public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
 {
+    private bool _activated;
     private string _presetName = "Balanced";
     private string _status = "Recalculate to rank every module.";
     private bool _showHidden;
 
     public OptimizerViewModel()
     {
-        Weights = AppServices.OptimizerStore.LoadAsync(
-            AppServices.Account.Server, AppServices.ActiveCharacter?.Name ?? "").GetAwaiter().GetResult();
+        Weights = new OptimizerWeights();
         AppServices.Sessions.CharacterSwitched += (_, _) => UiDispatch.BeginInvoke(() =>
         {
-            ReloadWeights();
+            _ = ReloadWeightsAsync();
             _ = RecalculateAsync();
         });
         RecalculateCommand = new RelayCommand(RecalculateAsync);
@@ -31,11 +31,25 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
         RowsView = CollectionViewSource.GetDefaultView(Rows);
     }
 
+    public void Activate()
+    {
+        if (_activated) return;
+        _activated = true;
+        _ = InitializeAsync();
+    }
+
+    private async Task InitializeAsync()
+    {
+        await ReloadWeightsAsync().ConfigureAwait(true);
+        await RefreshPresetsAsync().ConfigureAwait(true);
+        await RecalculateAsync().ConfigureAwait(true);
+    }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public OptimizerWeights Weights { get; }
 
-    public ObservableCollection<RankedOpportunity> Rows { get; } = [];
+    public ResettableCollection<RankedOpportunity> Rows { get; } = [];
 
     public ICollectionView RowsView { get; }
 
@@ -95,9 +109,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
                 })
                 .ToArray();
             var hidden = AllRanked.Count(entry => entry.DoabilityReason.Length > 0);
-            Rows.Clear();
-            foreach (var row in AllRanked.Where(entry => ShowHidden || entry.DoabilityReason.Length == 0))
-                Rows.Add(row);
+            Rows.ResetWith(AllRanked.Where(entry => ShowHidden || entry.DoabilityReason.Length == 0));
             RowsView.Refresh();
             Status = $"{opportunities.Count} opportunities · {Rows.Count} ranked"
                      + (hidden > 0 ? $" · {hidden} hidden by filter (Show hidden to undo)" : "");
@@ -142,10 +154,10 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged
         }
     }
 
-    private void ReloadWeights()
+    private async Task ReloadWeightsAsync()
     {
-        var weights = AppServices.OptimizerStore.LoadAsync(
-            AppServices.Account.Server, AppServices.ActiveCharacter?.Name ?? "").GetAwaiter().GetResult();
+        var weights = await AppServices.OptimizerStore.LoadAsync(
+            AppServices.Account.Server, AppServices.ActiveCharacter?.Name ?? "").ConfigureAwait(true);
         CopyWeights(weights, Weights);
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Weights)));
     }

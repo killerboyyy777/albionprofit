@@ -11,8 +11,9 @@ namespace AlbionProfit.App.ViewModels;
 
 public sealed record ResourceTotal(string Resource, long Quantity, double Value);
 
-public sealed class GatheringViewModel : INotifyPropertyChanged
+public sealed class GatheringViewModel : INotifyPropertyChanged, IActivatable
 {
+    private bool _activated;
     private bool _thisSession = true;
     private int? _tier;
     private string _status = "Gathered resources valued at cleaned AODP prices.";
@@ -21,12 +22,18 @@ public sealed class GatheringViewModel : INotifyPropertyChanged
     {
         RefreshCommand = new RelayCommand(Refresh);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
+    }
+
+    public void Activate()
+    {
+        if (_activated) return;
+        _activated = true;
         Refresh();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<GatheringRecord> Rows { get; } = [];
+    public ResettableCollection<GatheringRecord> Rows { get; } = [];
 
     public ObservableCollection<ResourceTotal> Resources { get; } = [];
 
@@ -40,13 +47,17 @@ public sealed class GatheringViewModel : INotifyPropertyChanged
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
 
-    private void Refresh()
+    private void Refresh() => _ = RefreshAsync();
+
+    private async Task RefreshAsync()
     {
-        var rows = AppServices.History.QueryGatheringAsync(
+        var rows = await AppServices.History.QueryGatheringAsync(
             AppServices.Sessions.CurrentCharacter,
             ThisSession ? AppServices.Sessions.CurrentSessionId : null,
-            Tier).GetAwaiter().GetResult();
-        Rows.Clear();
+            Tier).ConfigureAwait(true);
+        UiDispatch.Invoke(() =>
+        {
+        Rows.ResetWith(rows);
         foreach (var row in rows) Rows.Add(row);
         RowsView.Refresh();
 
@@ -57,6 +68,7 @@ public sealed class GatheringViewModel : INotifyPropertyChanged
                      .OrderByDescending(total => total.Value))
             Resources.Add(total);
         Status = $"{Rows.Count} gathers · {rows.Sum(row => row.Quantity)} units · {rows.Sum(row => row.Value):N0} silver";
+        });
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

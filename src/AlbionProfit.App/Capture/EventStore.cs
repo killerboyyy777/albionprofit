@@ -262,7 +262,7 @@ public sealed class EventStore : IAsyncDisposable
             await writer.WriteLineAsync(string.Join(",", new[]
             {
                 loot.Timestamp.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
-                loot.Character, loot.SessionId, loot.ItemId,
+                CsvOut.Quote(loot.Character), CsvOut.Quote(loot.SessionId), CsvOut.Quote(loot.ItemId),
                 loot.Quantity.ToString(CultureInfo.InvariantCulture),
                 CsvOut.Quote(loot.LooterName), CsvOut.Quote(loot.LooterGuild), CsvOut.Quote(loot.LooterAlliance),
                 CsvOut.Quote(loot.VictimName), CsvOut.Quote(loot.VictimGuild), CsvOut.Quote(loot.VictimAlliance),
@@ -272,6 +272,26 @@ public sealed class EventStore : IAsyncDisposable
     }
 
     
+
+    /// <summary>Deletes captured events older than the cutoff. Call under retention policy.</summary>
+    public async Task<int> PruneAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = """
+                DELETE FROM trade_events WHERE ts_ms < $cutoff;
+                DELETE FROM loot_events WHERE ts_ms < $cutoff;
+                """;
+            command.Parameters.AddWithValue("$cutoff", cutoff.ToUnixTimeMilliseconds());
+            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
 
     public ValueTask DisposeAsync()
     {

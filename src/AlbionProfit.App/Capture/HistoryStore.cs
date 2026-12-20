@@ -229,6 +229,26 @@ public sealed class HistoryStore : IAsyncDisposable
             }));
     }
 
+    /// <summary>Deletes storage/gathering history older than the cutoff.</summary>
+    public async Task<int> PruneAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = """
+                DELETE FROM storage_changes WHERE ts_ms < $cutoff;
+                DELETE FROM gathering_records WHERE ts_ms < $cutoff;
+                """;
+            command.Parameters.AddWithValue("$cutoff", cutoff.ToUnixTimeMilliseconds());
+            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public ValueTask DisposeAsync()
     {
         _connection.Dispose();

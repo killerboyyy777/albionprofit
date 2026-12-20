@@ -64,6 +64,7 @@ public sealed class JournalStore : IAsyncDisposable
             CREATE INDEX IF NOT EXISTS ix_journal_character_session ON journal_entries(character_name, session_id);
             CREATE INDEX IF NOT EXISTS ix_journal_month_basis ON journal_entries(year, month, basis);
             CREATE INDEX IF NOT EXISTS ix_journal_basis_ts ON journal_entries(basis, ts_ms);
+            CREATE INDEX IF NOT EXISTS ix_journal_group ON journal_entries(group_id);
 
             CREATE TABLE IF NOT EXISTS journal_sessions (
                 character_name TEXT NOT NULL,
@@ -76,13 +77,31 @@ public sealed class JournalStore : IAsyncDisposable
         create.ExecuteNonQuery();
 
         MigrateSchema();
-        using (var legacyGroups = _connection.CreateCommand())
+        // Buckets are maintained incrementally on every write. Rebuild only once,
+        // after a schema migration or on the first open of an older database.
+        using (var meta = _connection.CreateCommand())
         {
-            legacyGroups.CommandText =
-                "UPDATE journal_entries SET group_id = lower(hex(randomblob(16))) WHERE group_id = ''";
-            legacyGroups.ExecuteNonQuery();
+            meta.CommandText = """
+                CREATE TABLE IF NOT EXISTS journal_meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+                INSERT OR IGNORE INTO journal_meta(name, value) VALUES ('buckets_built', '0');
+                """;
+            meta.ExecuteNonQuery();
         }
-        RebuildBuckets();
+        using (var marker = _connection.CreateCommand())
+        {
+            marker.CommandText = "SELECT value FROM journal_meta WHERE name = 'buckets_built'";
+            if (!string.Equals(marker.ExecuteScalar() as string, "1", StringComparison.Ordinal))
+            {
+                using var legacyGroups = _connection.CreateCommand();
+                legacyGroups.CommandText =
+                    "UPDATE journal_entries SET group_id = lower(hex(randomblob(16))) WHERE group_id = ''";
+                legacyGroups.ExecuteNonQuery();
+                RebuildBuckets();
+                using var done = _connection.CreateCommand();
+                done.CommandText = "UPDATE journal_meta SET value = '1' WHERE name = 'buckets_built'";
+                done.ExecuteNonQuery();
+            }
+        }
     }
 
     public async Task<long> AddAsync(
@@ -301,6 +320,15 @@ public sealed class JournalStore : IAsyncDisposable
                 command.Parameters.AddWithValue("$character", characterName);
                 command.Parameters.AddWithValue("$session", sessionId);
                 command.Parameters.AddWithValue("$closed", Format(closedUtc));
+            }, cancellationToken);
+
+    /// <summary>Deletes only closed sessions older than the cutoff; open sessions are never touched.</summary>
+    public Task PruneClosedSessionsAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default) =>
+        ExecuteAsync("""
+            DELETE FROM journal_sessions WHERE closed_utc IS NOT NULL AND closed_utc < $cutoff;
+            """, command =>
+            {
+                command.Parameters.AddWithValue("$cutoff", Format(cutoff));
             }, cancellationToken);
 
     public async Task<string?> GetOpenSessionAsync(string characterName, CancellationToken cancellationToken = default)
@@ -539,6 +567,7 @@ public sealed class JournalStore : IAsyncDisposable
         int? year = null,
         int? month = null,
         string? kind = null,
+        int limit = 0,
         CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -559,7 +588,9 @@ public sealed class JournalStore : IAsyncDisposable
             command.CommandText = "SELECT id, group_id, ts_ms, session_id, character_name, module, item_id, "
                 + "quantity, realized_silver, projected_silver, note FROM journal_entries"
                 + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "")
-                + " ORDER BY ts_ms DESC";
+                + " ORDER BY ts_ms DESC"
+                + (limit > 0 ? " LIMIT $limit" : "");
+            if (limit > 0) command.Parameters.AddWithValue("$limit", limit);
             var result = new List<JournalDetail>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))

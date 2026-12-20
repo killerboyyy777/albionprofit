@@ -47,6 +47,28 @@ public static class SnapshotPrices
                 StringComparer.Ordinal);
     }
 
+    /// <summary>One quote query for all cities; results keyed by (item, city, quality).</summary>
+    public static async Task<IReadOnlyDictionary<string, long>> LoadByCityAsync(
+        MarketStore store, string server, IReadOnlyList<string> itemIds, IReadOnlyList<string> cities,
+        CancellationToken cancellationToken = default)
+    {
+        if (itemIds.Count == 0 || cities.Count == 0) return new Dictionary<string, long>(StringComparer.Ordinal);
+        var quotes = await store.GetQuotesAsync(server, itemIds, cities, [1], cancellationToken).ConfigureAwait(false);
+        var normals = await store.GetNormalsAsync(server, cancellationToken).ConfigureAwait(false);
+        var now = DateTimeOffset.UtcNow;
+        return quotes.Where(quote => quote.SellPriceMin > 0)
+            .Select(quote => new
+            {
+                Key = MarketQuote.KeyFor(quote.ItemId, quote.Location, quote.Quality),
+                Price = Cleaner.CleanAsk(quote.SellPriceMin,
+                    Normal(normals, quote.ItemId, quote.Quality), quote.SellPriceMinAt, now,
+                    PriceKind.CityAsk, artifact: IsArtifact(quote.ItemId)).Value
+            })
+            .Where(entry => entry.Price > 0)
+            .GroupBy(entry => entry.Key, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Min(entry => entry.Price), StringComparer.Ordinal);
+    }
+
     public static async Task<long> BuyOrderAsync(
         MarketStore store, string server, string itemId, string city, CancellationToken cancellationToken = default)
     {

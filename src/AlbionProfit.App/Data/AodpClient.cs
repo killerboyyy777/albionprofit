@@ -214,11 +214,17 @@ public sealed class AodpClient
             if (!response.Headers.TryGetValues(name, out var values)) continue;
             foreach (var raw in values)
             {
-                if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+                if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+                    && double.IsFinite(seconds))
                 {
                     if (seconds > 1_000_000_000d)
-                        return UntilNow(DateTimeOffset.FromUnixTimeSeconds((long)seconds));
-                    return TimeSpan.FromSeconds(Math.Max(0d, seconds));
+                    {
+                        // (long)1e19 overflows to long.MinValue and FromUnixTimeSeconds throws.
+                        // Clamp to the Unix range; ClampPause later bounds the actual wait.
+                        var unix = Math.Min(seconds, DateTimeOffset.MaxValue.ToUnixTimeSeconds());
+                        return UntilNow(DateTimeOffset.FromUnixTimeSeconds((long) unix));
+                    }
+                    return TimeSpan.FromSeconds(Math.Clamp(seconds, 0d, _options.MaxRetryPause.TotalSeconds));
                 }
                 if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
                     return UntilNow(date);

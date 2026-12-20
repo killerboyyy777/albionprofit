@@ -9,8 +9,9 @@ using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.ViewModels;
 
-public sealed class StorageHistoryViewModel : INotifyPropertyChanged
+public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatable
 {
+    private bool _activated;
     private string _container = "";
     private string _city = "";
     private string _item = "";
@@ -21,12 +22,18 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged
         RefreshCommand = new RelayCommand(Refresh);
         ExportCommand = new RelayCommand(Export);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
+    }
+
+    public void Activate()
+    {
+        if (_activated) return;
+        _activated = true;
         Refresh();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<StorageChange> Rows { get; } = [];
+    public ResettableCollection<StorageChange> Rows { get; } = [];
 
     public ICollectionView RowsView { get; }
 
@@ -44,17 +51,21 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
 
-    private void Refresh()
+    private void Refresh() => _ = RefreshAsync();
+
+    private async Task RefreshAsync()
     {
-        var rows = AppServices.History.QueryStorageAsync(
+        var rows = await AppServices.History.QueryStorageAsync(
             AppServices.Sessions.CurrentCharacter,
             string.IsNullOrWhiteSpace(Container) ? null : Container.Trim(),
             string.IsNullOrWhiteSpace(City) ? null : City.Trim(),
-            string.IsNullOrWhiteSpace(Item) ? null : Item.Trim()).GetAwaiter().GetResult();
-        Rows.Clear();
-        foreach (var row in rows) Rows.Add(row);
-        RowsView.Refresh();
-        Status = $"{Rows.Count} changes · balance {Rows.FirstOrDefault()?.Balance ?? 0}";
+            string.IsNullOrWhiteSpace(Item) ? null : Item.Trim()).ConfigureAwait(true);
+        UiDispatch.Invoke(() =>
+        {
+            Rows.ResetWith(rows);
+            RowsView.Refresh();
+            Status = $"{Rows.Count} changes · balance {Rows.FirstOrDefault()?.Balance ?? 0}";
+        });
     }
 
     private void Export()

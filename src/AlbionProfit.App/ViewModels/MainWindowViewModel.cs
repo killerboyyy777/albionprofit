@@ -158,7 +158,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public ModuleItem? SelectedModule
     {
         get => _selectedModule;
-        set => SetProperty(ref _selectedModule, value);
+        set
+        {
+            if (!SetProperty(ref _selectedModule, value)) return;
+            (value?.View as IActivatable)?.Activate();
+        }
     }
 
     public string ServerStatusText

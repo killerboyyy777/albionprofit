@@ -13,21 +13,28 @@ public sealed record ItemRanking(string ItemId, long Quantity, double NetSilver)
 
 public sealed record HourBucket(int Hour, double NetSilver, int Trades);
 
-public sealed class TradeMonitorViewModel : INotifyPropertyChanged
+public sealed class TradeMonitorViewModel : INotifyPropertyChanged, IActivatable
 {
     private bool _mineOnly = true;
+    private bool _activated;
     private string _status = "Captured sales, purchases and mails.";
 
     public TradeMonitorViewModel()
     {
         RefreshCommand = new RelayCommand(Refresh);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
+    }
+
+    public void Activate()
+    {
+        if (_activated) return;
+        _activated = true;
         Refresh();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<TradeEvent> Rows { get; } = [];
+    public ResettableCollection<TradeEvent> Rows { get; } = [];
 
     public ObservableCollection<ItemRanking> Ranking { get; } = [];
 
@@ -41,14 +48,17 @@ public sealed class TradeMonitorViewModel : INotifyPropertyChanged
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
 
-    private void Refresh()
-    {
-        var trades = AppServices.Events.QueryTradesAsync(
-            MineOnly ? AppServices.Sessions.CurrentCharacter : null,
-            MineOnly ? AppServices.Sessions.CurrentSessionId : null).GetAwaiter().GetResult();
+    private void Refresh() => _ = RefreshAsync();
 
-        Rows.Clear();
-        foreach (var trade in trades) Rows.Add(trade);
+    private async Task RefreshAsync()
+    {
+        var trades = await AppServices.Events.QueryTradesAsync(
+            MineOnly ? AppServices.Sessions.CurrentCharacter : null,
+            MineOnly ? AppServices.Sessions.CurrentSessionId : null).ConfigureAwait(true);
+
+        UiDispatch.Invoke(() =>
+        {
+        Rows.ResetWith(trades);
         RowsView.Refresh();
 
         Ranking.Clear();
@@ -67,6 +77,7 @@ public sealed class TradeMonitorViewModel : INotifyPropertyChanged
             ByHour.Add(bucket);
 
         Status = $"{trades.Count} trades · {Ranking.Count} items";
+        });
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

@@ -601,8 +601,10 @@ public static class Protocol18Deserializer
         }
     }
 
-    private static Type DeserializeDictionaryType(ref Protocol18Reader input, out Protocol18Type keyTypeCode, out Protocol18Type valueTypeCode)
+    private static Type DeserializeDictionaryType(ref Protocol18Reader input, out Protocol18Type keyTypeCode,
+        out Protocol18Type valueTypeCode, int descriptorDepth = 0)
     {
+        CheckDescriptorDepth(descriptorDepth);
         keyTypeCode = (Protocol18Type) ReadByte(ref input);
         valueTypeCode = (Protocol18Type) ReadByte(ref input);
 
@@ -613,8 +615,8 @@ public static class Protocol18Deserializer
         Type valueType = valueTypeCode switch
         {
             Protocol18Type.Unknown => typeof(object),
-            Protocol18Type.Dictionary => DeserializeDictionaryType(ref input),
-            Protocol18Type.Array => GetDictionaryArrayType(ref input),
+            Protocol18Type.Dictionary => DeserializeDictionaryType(ref input, descriptorDepth: descriptorDepth + 1),
+            Protocol18Type.Array => GetDictionaryArrayType(ref input, descriptorDepth + 1),
             Protocol18Type.ObjectArray => typeof(object[]),
             Protocol18Type.HashtableArray => typeof(Hashtable[]),
             _ => GetClrArrayType(valueTypeCode),
@@ -628,8 +630,9 @@ public static class Protocol18Deserializer
         return typeof(Dictionary<,>).MakeGenericType(keyType, valueType);
     }
 
-    private static Type DeserializeDictionaryType(ref Protocol18Reader input)
+    private static Type DeserializeDictionaryType(ref Protocol18Reader input, int descriptorDepth = 0)
     {
+        CheckDescriptorDepth(descriptorDepth);
         Protocol18Type keyTypeCode = (Protocol18Type) ReadByte(ref input);
         Protocol18Type valueTypeCode = (Protocol18Type) ReadByte(ref input);
 
@@ -640,22 +643,24 @@ public static class Protocol18Deserializer
         Type valueType = valueTypeCode switch
         {
             Protocol18Type.Unknown => typeof(object),
-            Protocol18Type.Dictionary => DeserializeDictionaryType(ref input),
-            Protocol18Type.Array => GetDictionaryArrayType(ref input),
+            Protocol18Type.Dictionary => DeserializeDictionaryType(ref input, descriptorDepth: descriptorDepth + 1),
+            Protocol18Type.Array => GetDictionaryArrayType(ref input, descriptorDepth + 1),
             _ => GetClrArrayType(valueTypeCode),
         };
 
         return typeof(Dictionary<,>).MakeGenericType(keyType, valueType);
     }
 
-    private static Type GetDictionaryArrayType(ref Protocol18Reader input)
+    private static Type GetDictionaryArrayType(ref Protocol18Reader input, int descriptorDepth = 0)
     {
+        CheckDescriptorDepth(descriptorDepth);
         Protocol18Type typeCode = (Protocol18Type) ReadByte(ref input);
         int nestedArrayDepth = 0;
 
         while (typeCode == Protocol18Type.Array)
         {
             nestedArrayDepth++;
+            CheckDescriptorDepth(descriptorDepth + nestedArrayDepth);
             typeCode = (Protocol18Type) ReadByte(ref input);
         }
 
@@ -666,6 +671,12 @@ public static class Protocol18Deserializer
         }
 
         return arrayType;
+    }
+
+    private static void CheckDescriptorDepth(int depth)
+    {
+        if (depth > MaxDepth)
+            throw new InvalidDataException($"Protocol18 type descriptor exceeds {MaxDepth} levels.");
     }
 
     private static Type GetAllowedDictionaryKeyType(Protocol18Type typeCode)

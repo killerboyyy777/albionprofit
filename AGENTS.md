@@ -73,6 +73,10 @@ Native WPF on `net8.0-windows` with `UseWPF`; the web project is gone. The shell
 
 Account settings are shared; character settings are per name. `CharacterSessionTracker` owns the active character: a detected in-game change always wins over a manual pin, closes the previous character's session, starts a new one, updates the header, refreshes the hot set and stamps later events. Journal rows and period buckets carry the character and session; combined views sum across characters but never mix sessions. Capture integrations implement `ICharacterChangeSource` and call `ObserveLiveOrderAsync(..., characterName)`.
 
+## Retention invariant
+
+Captured events, storage/gathering history and closed journal sessions older than the configured age are pruned on startup and daily; default retention is 365 days with a Keep-forever toggle. Open sessions and market data are never deleted. Period buckets are maintained incrementally and rebuilt only on schema migration or first open of an older database, not on every start.
+
 ## Journal invariant
 
 All journal writes go through `JournalService`, which stamps kind, character, session, UTC timestamp and both realized and projected silver. Period totals for session/month/year/all-time are maintained per character in `journal_period_totals` and rebuilt on edit/delete; combined totals sum across characters. Manual edits use a group id so both legs of a logical entry can be changed or removed together. CSV export/import must round-trip the filtered set. A new module records entries through `JournalStore`, never by writing SQLite directly. Any change to this schema must preserve the ability to aggregate by period without a migration.

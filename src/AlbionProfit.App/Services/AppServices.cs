@@ -130,6 +130,12 @@ public static class AppServices
 
     public static CaptureSettingsStore CaptureSettingsStore { get; private set; } = null!;
 
+    public static RetentionSettingsStore RetentionSettingsStore { get; private set; } = null!;
+
+    public static RetentionSettings RetentionSettings { get; private set; } = new();
+
+    public static RetentionService? Retention { get; private set; }
+
     /// <summary>Capture-at-launch preference; defaults to ON.</summary>
     public static CaptureSettings CaptureSettings { get; private set; } = new();
 
@@ -152,7 +158,10 @@ public static class AppServices
 
     public static string OfflineMessage { get; private set; } = "";
 
-    public static DoabilityService Doability => new(id =>
+    private static DoabilityService? _doability;
+
+    /// <summary>One shared evaluator; previously a new one was allocated per grid row.</summary>
+    public static DoabilityService Doability => _doability ??= new DoabilityService(id =>
     {
         var item = Catalog.Items.GetValueOrDefault(id);
         return (item?.Tier ?? 0, item?.Enchantment ?? 0, item?.Category ?? "misc");
@@ -298,6 +307,7 @@ public static class AppServices
         GatheringEvents = new GatheringEventHandler(History, JournalService, Sessions, itemId =>
             SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
                 (double) task.Result.GetValueOrDefault(itemId), TaskScheduler.Default));
+        Retention = new RetentionService(Events, History, Journal, () => RetentionSettings);
 
         CaptureBus = new EventBus();
         CaptureReceiver = new CaptureReceiver(CaptureBus,
@@ -356,12 +366,13 @@ public static class AppServices
         JournalViewModel = new JournalViewModel();
         OptimizerViewModel = new OptimizerViewModel();
         DashboardViewModel = new DashboardViewModel();
-        await OptimizerViewModel.RefreshPresetsAsync().ConfigureAwait(true);
 
         LifecycleStore = new LifecycleSettingsStore(Path.Combine(StoreDirectory, "lifecycle.db"));
         Lifecycle = await LifecycleStore.LoadAsync(cancellationToken).ConfigureAwait(true);
         CaptureSettingsStore = new CaptureSettingsStore(Path.Combine(StoreDirectory, "capture.db"));
         CaptureSettings = await CaptureSettingsStore.LoadAsync(cancellationToken).ConfigureAwait(true);
+        RetentionSettingsStore = new RetentionSettingsStore(Path.Combine(StoreDirectory, "retention.db"));
+        RetentionSettings = await RetentionSettingsStore.LoadAsync(cancellationToken).ConfigureAwait(true);
         LoginStartup = new RegistryLoginStartup();
         GameWatcher = new GameLifecycleWatcher(
             GameLifecycleWatcher.DetectGameProcess, () => Lifecycle, OnGameStarted, OnGameStoppedAsync);
@@ -383,6 +394,14 @@ public static class AppServices
     {
         await CaptureSettingsStore.SaveAsync(settings, cancellationToken).ConfigureAwait(true);
         CaptureSettings = settings;
+    }
+
+    /// <summary>Persists retention days / keep-forever (ON by default, keep-forever off).</summary>
+    public static async Task SaveRetentionSettingsAsync(RetentionSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        await RetentionSettingsStore.SaveAsync(settings, cancellationToken).ConfigureAwait(true);
+        RetentionSettings = settings;
     }
 
     public static void ManualStartCapture() => _captureAutoStart?.ManualStart();
@@ -414,6 +433,7 @@ public static class AppServices
 
     public static void StartBackgroundServices()
     {
+        Retention?.Start();
         // Capture starts by default. A missing backend is reported, not thrown, and
         // the rest of the toolkit continues from REST/market data.
         _captureAutoStart?.TryStart(CaptureSettings.StartCapture);
@@ -425,6 +445,7 @@ public static class AppServices
 
     public static async Task StopBackgroundServicesAsync()
     {
+        Retention?.Stop();
         GameWatcher.Dispose();
         Scanner.StopMonitoring();
         _snapshotCts?.Cancel();
@@ -446,7 +467,7 @@ public static class AppServices
             foreach (var file in new[]
                      {
                          "market.db", "journal.db", "profile.db", "watchlist.db", "optimizer.db",
-                         "lifecycle.db", "capture.db", "alerts.db", "events.db", "history.db"
+                         "lifecycle.db", "capture.db", "retention.db", "alerts.db", "events.db", "history.db"
                      })
             {
                 var path = file.EndsWith("market.db", StringComparison.Ordinal)

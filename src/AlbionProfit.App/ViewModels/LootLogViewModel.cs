@@ -11,8 +11,9 @@ namespace AlbionProfit.App.ViewModels;
 
 public sealed record PlayerTotal(string Player, int Items, double Value);
 
-public sealed class LootLogViewModel : INotifyPropertyChanged
+public sealed class LootLogViewModel : INotifyPropertyChanged, IActivatable
 {
+    private bool _activated;
     private string _tierFilter = "";
     private string _status = "Loot events are deduplicated for 120 seconds.";
 
@@ -21,12 +22,18 @@ public sealed class LootLogViewModel : INotifyPropertyChanged
         RefreshCommand = new RelayCommand(Refresh);
         ExportCommand = new RelayCommand(Export);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
+    }
+
+    public void Activate()
+    {
+        if (_activated) return;
+        _activated = true;
         Refresh();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<LootEvent> Rows { get; } = [];
+    public ResettableCollection<LootEvent> Rows { get; } = [];
 
     public ObservableCollection<PlayerTotal> Players { get; } = [];
 
@@ -42,12 +49,17 @@ public sealed class LootLogViewModel : INotifyPropertyChanged
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
 
-    private void Refresh()
+    private void Refresh() => _ = RefreshAsync();
+
+    private async Task RefreshAsync()
     {
         var prefix = string.IsNullOrWhiteSpace(TierFilter) ? null : TierFilter.Trim().ToUpperInvariant() + "_";
-        var loots = AppServices.Events.QueryLootsAsync(AppServices.Sessions.CurrentCharacter, null, prefix)
-            .GetAwaiter().GetResult();
-        Rows.Clear();
+        var loots = await AppServices.Events.QueryLootsAsync(AppServices.Sessions.CurrentCharacter, null, prefix)
+            .ConfigureAwait(true);
+        UiDispatch.Invoke(() =>
+        {
+        Rows.ResetWith(loots);
+        RowsView.Refresh();
         foreach (var loot in loots) Rows.Add(loot);
         RowsView.Refresh();
 
@@ -57,6 +69,7 @@ public sealed class LootLogViewModel : INotifyPropertyChanged
                      .OrderByDescending(total => total.Value))
             Players.Add(player);
         Status = $"{loots.Count} loot events · {Players.Count} players";
+        });
     }
 
     private void Export()

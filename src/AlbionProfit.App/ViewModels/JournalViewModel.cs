@@ -52,8 +52,9 @@ public sealed class JournalDraft : INotifyPropertyChanged
     }
 }
 
-public sealed class JournalViewModel : INotifyPropertyChanged
+public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
 {
+    private bool _activated;
     private JournalPeriod _period = JournalPeriod.All;
     private string _character = "All characters";
     private string _status = "Journal entries across characters and periods.";
@@ -75,6 +76,12 @@ public sealed class JournalViewModel : INotifyPropertyChanged
         ExportCommand = new RelayCommand(Export);
         ImportCommand = new RelayCommand(Import);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
+    }
+
+    public void Activate()
+    {
+        if (_activated) return;
+        _activated = true;
         Refresh();
     }
 
@@ -84,7 +91,7 @@ public sealed class JournalViewModel : INotifyPropertyChanged
 
     public ObservableCollection<string> Characters { get; } = [];
 
-    public ObservableCollection<JournalDetail> Rows { get; } = [];
+    public ResettableCollection<JournalDetail> Rows { get; } = [];
 
     public ICollectionView RowsView { get; }
 
@@ -158,8 +165,7 @@ public sealed class JournalViewModel : INotifyPropertyChanged
         var best = rows.OrderByDescending(entry => entry.RealizedSilver + entry.ProjectedSilver).FirstOrDefault();
         UiDispatch.Invoke(() =>
         {
-            Rows.Clear();
-            foreach (var row in rows) Rows.Add(row);
+            Rows.ResetWith(rows);
             RowsView.Refresh();
             // Summary comes from the rows already fetched; no second query needed.
             Summary = new JournalSummary(

@@ -140,6 +140,42 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
     }
 
+    public int RetentionDays
+    {
+        get => AppServices.RetentionSettings.Days;
+        set
+        {
+            if (value < 1 || AppServices.RetentionSettings.Days == value) return;
+            AppServices.RetentionSettings.Days = value;
+            OnPropertyChanged();
+            _ = SaveRetentionSafeAsync();
+        }
+    }
+
+    public bool KeepForever
+    {
+        get => AppServices.RetentionSettings.KeepForever;
+        set
+        {
+            if (AppServices.RetentionSettings.KeepForever == value) return;
+            AppServices.RetentionSettings.KeepForever = value;
+            OnPropertyChanged();
+            _ = SaveRetentionSafeAsync();
+        }
+    }
+
+    private async Task SaveRetentionSafeAsync()
+    {
+        try
+        {
+            await AppServices.SaveRetentionSettingsAsync(AppServices.RetentionSettings).ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            Status = $"Could not save retention settings: {exception.Message}";
+        }
+    }
+
     private void Start()
     {
         AppServices.Capture.SelectedProvider = Provider;

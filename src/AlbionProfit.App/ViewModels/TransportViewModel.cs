@@ -86,16 +86,19 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         var targets = Cities.Where(city => city != FromCity && city != "Black Market").ToList();
         if (!string.Equals(FromCity, "Black Market", StringComparison.Ordinal))
             targets.Add("Black Market");
-        var prices = await SnapshotPrices.LoadAsync(
-            AppServices.Market, AppServices.Account.Server, [ItemId], FromCity).ConfigureAwait(true);
-        var buyPrice = prices.GetValueOrDefault(ItemId);
+        // One quote query for the origin and every destination, sliced in memory.
+        var cities = targets.Concat([FromCity]).Distinct(StringComparer.Ordinal).ToArray();
+        var pricesByCity = await SnapshotPrices.LoadByCityAsync(
+            AppServices.Market, AppServices.Account.Server, [ItemId], cities).ConfigureAwait(true);
+        var buyPrice = pricesByCity.GetValueOrDefault(MarketQuote.KeyFor(ItemId, FromCity, 1));
+        var bmBuy = await SnapshotPrices.BuyOrderAsync(
+            AppServices.Market, AppServices.Account.Server, ItemId, "Black Market").ConfigureAwait(true);
         var results = new List<TransportResult>();
         foreach (var target in targets)
         {
             var sellPrice = target == "Black Market"
-                ? await SnapshotPrices.BuyOrderAsync(AppServices.Market, AppServices.Account.Server, ItemId, target).ConfigureAwait(true)
-                : (await SnapshotPrices.LoadAsync(
-                    AppServices.Market, AppServices.Account.Server, [ItemId], target).ConfigureAwait(true)).GetValueOrDefault(ItemId);
+                ? bmBuy
+                : pricesByCity.GetValueOrDefault(MarketQuote.KeyFor(ItemId, target, 1));
             var route = new TransportRoute(
                 FromCity, target, ItemId, buyPrice, sellPrice, 1, CarryWeight, Budget,
                 AppServices.Premium, target != "Black Market" && PostSellOrder,

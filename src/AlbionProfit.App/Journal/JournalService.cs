@@ -30,7 +30,7 @@ public sealed class JournalService
         _store.DeleteGroupAsync(groupId, cancellationToken);
 
     public async Task<IReadOnlyList<JournalDetail>> QueryAsync(
-        JournalFilter filter, CancellationToken cancellationToken = default)
+        JournalFilter filter, CancellationToken cancellationToken = default, int limit = 500)
     {
         int? year = null;
         int? month = null;
@@ -56,8 +56,8 @@ public sealed class JournalService
                 break;
         }
 
-        return await _store.QueryDetailedAsync(filter.Character, session, year, month, filter.Kind, cancellationToken)
-            .ConfigureAwait(false);
+        return await _store.QueryDetailedAsync(filter.Character, session, year, month, filter.Kind,
+            limit, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<JournalSummary> SummaryAsync(

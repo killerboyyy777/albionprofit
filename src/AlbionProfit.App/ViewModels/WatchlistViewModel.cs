@@ -27,7 +27,7 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<WatchRule> Rules { get; } = [];
+    public ResettableCollection<WatchRule> Rules { get; } = [];
 
     public ICommand AddCommand { get; }
 
@@ -53,8 +53,7 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
         var rules = await AppServices.Watchlist.ListRulesAsync(character).ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
-            Rules.Clear();
-            foreach (var rule in rules) Rules.Add(rule);
+            Rules.ResetWith(rules);
             Status = $"{Rules.Count} rules for {character}";
         });
     }
