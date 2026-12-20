@@ -7,31 +7,47 @@
             <CheckBox Margin="18,0,0,0" Content="This session only" IsChecked="{Binding ThisSession}"
                       VerticalAlignment="Center" Foreground="{StaticResource SolidColorBrush.Text.1}" />
             <Label Content="Tier" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Tier}" />
+            <ComboBox Width="80" Style="{StaticResource FormComboBoxStyle}"
+                      ItemsSource="{Binding Tiers}" DisplayMemberPath="Label"
+                      SelectedValuePath="Value" SelectedValue="{Binding Tier}" />
             <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
-                       Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
         </StackPanel>
         <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="2*" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <DataGrid Grid.Column="0" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
-                      IsReadOnly="True" CanUserSortColumns="True"
-                      Background="{StaticResource SolidColorBrush.Background.7}"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}"
-                      RowBackground="{StaticResource SolidColorBrush.Background.2}"
-                      GridLinesVisibility="Horizontal"
-                      HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}">
-                <DataGrid.Columns>
-                    <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="150" />
-                    <DataGridTextColumn Header="Resource" Binding="{Binding ResourceId}" Width="180" />
-                    <DataGridTextColumn Header="Tier" Binding="{Binding Tier}" Width="60" />
-                    <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="70" />
-                    <DataGridTextColumn Header="Zone" Binding="{Binding Zone}" Width="140" />
-                    <DataGridTextColumn Header="Value" Binding="{Binding Value, StringFormat=N0}" Width="100" />
-                </DataGrid.Columns>
-            </DataGrid>
+            <Grid Grid.Column="0">
+                <DataGrid x:Name="GatheringGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
+                          IsReadOnly="True" CanUserSortColumns="True"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}"
+                          GridLinesVisibility="Horizontal"
+                          HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="150" />
+                        <DataGridTextColumn Header="Resource" Binding="{Binding ResourceId}" Width="180" />
+                        <DataGridTextColumn Header="Tier" Binding="{Binding Tier}" Width="60" />
+                        <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="70" />
+                        <DataGridTextColumn Header="Zone" Binding="{Binding Zone}" Width="140" />
+                        <DataGridTextColumn Header="Value" Binding="{Binding Value, StringFormat=N0}" Width="100" />
+                    </DataGrid.Columns>
+                </DataGrid>
+                <TextBlock Text="No gathering activity yet. Gather a resource, or change the tier to see entries."
+                           Foreground="{StaticResource SolidColorBrush.Text.4}" TextWrapping="Wrap"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Items.Count, ElementName=GatheringGrid}" Value="0">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
             <StackPanel Grid.Column="1" Margin="14,0,0,0">
                 <TextBlock Foreground="{StaticResource SolidColorBrush.Accent.Blue.2}" Text="By resource" />
                 <ItemsControl ItemsSource="{Binding Resources}">
@@ -39,7 +55,7 @@
                         <DataTemplate>
                             <TextBlock Foreground="{StaticResource SolidColorBrush.Text.2}">
                                 <TextBlock.Text>
-                                    <MultiBinding StringFormat="{}{0} · {1} · {2:N0}">
+                                    <MultiBinding StringFormat="Resource: {0} | Qty: {1} | Value: {2:N0}">
                                         <Binding Path="Resource" />
                                         <Binding Path="Quantity" />
                                         <Binding Path="Value" />

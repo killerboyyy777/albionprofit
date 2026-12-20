@@ -44,7 +44,28 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
 
     public string OfflineText => AppServices.IsOffline ? AppServices.OfflineMessage : "";
 
-    public string FilterModule { get => _filterModule; set => SetProperty(ref _filterModule, value); }
+    public string FilterModule
+    {
+        get => _filterModule;
+        set
+        {
+            if (!SetProperty(ref _filterModule, value)) return;
+            ApplyModuleFilter();
+            OnPropertyChanged(nameof(RowsView));
+        }
+    }
+
+    /// <summary>Rebuild the visible rows for the selected module without waiting for Refresh.</summary>
+    private void ApplyModuleFilter()
+    {
+        var ranked = AppServices.OptimizerViewModel.AllRanked;
+        var shown = string.Equals(FilterModule, "All", StringComparison.Ordinal)
+            ? ranked
+            : ranked.Where(entry => string.Equals(entry.Opportunity.Module, FilterModule, StringComparison.Ordinal)).ToArray();
+        Rows.Clear();
+        foreach (var row in shown.Take(20)) Rows.Add(row);
+        RowsView.Refresh();
+    }
 
     public string SnapshotAge { get => _snapshotAge; set => SetProperty(ref _snapshotAge, value); }
 
@@ -59,13 +80,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         foreach (var module in ranked.Select(entry => entry.Opportunity.Module).Distinct(StringComparer.Ordinal))
             if (!Modules.Contains(module)) Modules.Add(module);
 
-        var shown = string.Equals(FilterModule, "All", StringComparison.Ordinal)
-            ? ranked
-            : ranked.Where(entry => string.Equals(entry.Opportunity.Module, FilterModule, StringComparison.Ordinal)).ToArray();
-
-        Rows.Clear();
-        foreach (var row in shown.Take(20)) Rows.Add(row);
-        RowsView.Refresh();
+        ApplyModuleFilter();
 
         var last = await AppServices.Market.GetLastRefreshAsync(
             AppServices.Account.Server, "baseline").ConfigureAwait(true);

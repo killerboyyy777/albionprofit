@@ -7,12 +7,25 @@
             <Label Content="Module" Margin="18,0,0,0" Style="{StaticResource FormLabelStyle}" />
             <ComboBox Width="150" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Modules}" SelectedItem="{Binding FilterModule}" />
-            <Button Margin="14,0,0,0" Content="Refresh" Style="{StaticResource PrimaryButtonStyle}"
+            <Button Margin="14,0,0,0" Content="Refresh" Style="{StaticResource GhostButtonStyle}"
                     Command="{Binding RefreshCommand}" />
-            <Button Margin="8,0,0,0" Content="Dismiss note" Style="{StaticResource PrimaryButtonStyle}"
-                    Command="{Binding DismissFirstRunCommand}" />
+            <Button Margin="8,0,0,0" Content="Dismiss note" Command="{Binding DismissFirstRunCommand}">
+                <Button.Style>
+                    <Style TargetType="{x:Type Button}" BasedOn="{StaticResource GhostButtonStyle}">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding FirstRunNote}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding FirstRunNote}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
             <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
-                       Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
         </StackPanel>
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
             <TextBlock Foreground="{StaticResource SolidColorBrush.Accent.Yellow.1}"
@@ -26,25 +39,42 @@
                        Text="{Binding CaptureState}" />
         </StackPanel>
 
-        <DataGrid ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
-                  CanUserSortColumns="True" Background="{StaticResource SolidColorBrush.Background.7}"
-                  Foreground="{StaticResource SolidColorBrush.Text.1}"
-                  RowBackground="{StaticResource SolidColorBrush.Background.2}"
-                  GridLinesVisibility="Horizontal"
-                  HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
-                  BorderBrush="{StaticResource SolidColorBrush.Text.7}">
-            <DataGrid.Columns>
-                <DataGridTextColumn Header="Module" Binding="{Binding Opportunity.Module}" Width="120" />
-                <DataGridTextColumn Header="Kind" Binding="{Binding Opportunity.Kind}" Width="120" />
-                <DataGridTextColumn Header="Item" Binding="{Binding Opportunity.ItemId}" Width="180" />
-                <DataGridTextColumn Header="Target" Binding="{Binding Opportunity.Target}" Width="150" />
-                <DataGridTextColumn Header="Profit" Binding="{Binding Opportunity.ExpectedProfit, StringFormat=N0}" Width="110" />
-                <DataGridTextColumn Header="ROI %" Binding="{Binding Opportunity.RoiPercent, StringFormat=F1}" Width="80" />
-                <DataGridTextColumn Header="Silver/h" Binding="{Binding Opportunity.SilverPerHour, StringFormat=N0}" Width="100" />
-                <DataGridTextColumn Header="Score" Binding="{Binding Score, StringFormat=F3}" Width="80" />
-                <DataGridTextColumn Header="Why" Binding="{Binding Reason}" Width="180" />
-                <DataGridTextColumn Header="Why not" Binding="{Binding DoabilityReason}" Width="*" />
-            </DataGrid.Columns>
-        </DataGrid>
+        <Grid>
+            <DataGrid x:Name="DashboardGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
+                      CanUserSortColumns="True"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}"
+                      GridLinesVisibility="Horizontal"
+                      HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
+                      BorderBrush="{StaticResource SolidColorBrush.Text.7}">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Module" Binding="{Binding Opportunity.Module}" Width="120" />
+                    <DataGridTextColumn Header="Kind" Binding="{Binding Opportunity.Kind}" Width="120" />
+                    <DataGridTextColumn Header="Item" Binding="{Binding Opportunity.ItemId}" Width="180" />
+                    <DataGridTextColumn Header="Target" Binding="{Binding Opportunity.Target}" Width="150" />
+                    <DataGridTextColumn Header="Profit" Binding="{Binding Opportunity.ExpectedProfit, StringFormat=N0}" Width="110" />
+                    <DataGridTextColumn Header="ROI %" Binding="{Binding Opportunity.RoiPercent, StringFormat=F1}" Width="80" />
+                    <DataGridTextColumn Header="Silver/h" Binding="{Binding Opportunity.SilverPerHour, StringFormat=N0}" Width="100" />
+                    <DataGridTextColumn Header="Score" Binding="{Binding Score, StringFormat=F3}" Width="80" />
+                    <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="180" />
+                    <DataGridTextColumn Header="Blocked by" Binding="{Binding DoabilityReason}" Width="*" />
+                </DataGrid.Columns>
+            </DataGrid>
+            <TextBlock Text="Nothing to show yet - run a scan." IsHitTestVisible="False">
+                <TextBlock.Style>
+                    <Style TargetType="{x:Type TextBlock}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Setter Property="HorizontalAlignment" Value="Center" />
+                        <Setter Property="VerticalAlignment" Value="Center" />
+                        <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.3}" />
+                        <Setter Property="FontSize" Value="14" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Items.Count, ElementName=DashboardGrid}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </Grid>
     </DockPanel>
 </UserControl>

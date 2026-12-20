@@ -6,10 +6,10 @@
             <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Trade Monitor" />
             <CheckBox Margin="18,0,0,0" Content="This session only" IsChecked="{Binding MineOnly}"
                       VerticalAlignment="Center" Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <Button Margin="14,0,0,0" Content="Refresh" Style="{StaticResource PrimaryButtonStyle}"
+            <Button Margin="14,0,0,0" Content="Refresh" Style="{StaticResource GhostButtonStyle}"
                     Command="{Binding RefreshCommand}" />
             <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
-                       Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
         </StackPanel>
         <Grid>
             <Grid.ColumnDefinitions>
@@ -20,22 +20,36 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <DataGrid Grid.Column="0" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
-                      IsReadOnly="True" CanUserSortColumns="True"
-                      Background="{StaticResource SolidColorBrush.Background.7}"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}"
-                      RowBackground="{StaticResource SolidColorBrush.Background.2}"
-                      GridLinesVisibility="Horizontal"
-                      HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}">
-                <DataGrid.Columns>
-                    <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="160" />
-                    <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="90" />
-                    <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="180" />
-                    <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="70" />
-                    <DataGridTextColumn Header="Unit" Binding="{Binding PricePerUnit, StringFormat=N0}" Width="100" />
-                    <DataGridTextColumn Header="Tax" Binding="{Binding Tax, StringFormat=N0}" Width="100" />
-                </DataGrid.Columns>
-            </DataGrid>
+            <Grid Grid.Column="0">
+                <DataGrid x:Name="TradeGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
+                          IsReadOnly="True" CanUserSortColumns="True"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}"
+                          GridLinesVisibility="Horizontal"
+                          HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="160" />
+                        <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="90" />
+                        <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="180" />
+                        <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="70" />
+                        <DataGridTextColumn Header="Unit" Binding="{Binding PricePerUnit, StringFormat=N0}" Width="100" />
+                        <DataGridTextColumn Header="Tax" Binding="{Binding Tax, StringFormat=N0}" Width="100" />
+                    </DataGrid.Columns>
+                </DataGrid>
+                <TextBlock Text="No trades yet. Capture a sale or purchase, or widen the session filter to see entries."
+                           Foreground="{StaticResource SolidColorBrush.Text.4}" TextWrapping="Wrap"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Items.Count, ElementName=TradeGrid}" Value="0">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
             <StackPanel Grid.Column="1" Margin="14,0,0,0">
                 <TextBlock Foreground="{StaticResource SolidColorBrush.Accent.Blue.2}" Text="By item" />
                 <ItemsControl ItemsSource="{Binding Ranking}">
@@ -43,7 +57,7 @@
                         <DataTemplate>
                             <TextBlock Foreground="{StaticResource SolidColorBrush.Text.2}">
                                 <TextBlock.Text>
-                                    <MultiBinding StringFormat="{}{0} · {1} · {2:N0}">
+                                    <MultiBinding StringFormat="Item: {0} | Qty: {1} | Net: {2:N0}">
                                         <Binding Path="ItemId" />
                                         <Binding Path="Quantity" />
                                         <Binding Path="NetSilver" />
@@ -60,7 +74,7 @@
                         <DataTemplate>
                             <TextBlock Foreground="{StaticResource SolidColorBrush.Text.2}">
                                 <TextBlock.Text>
-                                    <MultiBinding StringFormat="{}{0}:00 · {1:N0} ({2})">
+                                    <MultiBinding StringFormat="Hour: {0}:00 | Net: {1:N0} | Trades: {2}">
                                         <Binding Path="Hour" />
                                         <Binding Path="NetSilver" />
                                         <Binding Path="Trades" />

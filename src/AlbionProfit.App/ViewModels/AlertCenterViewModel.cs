@@ -61,7 +61,9 @@ public sealed class AlertCenterViewModel : INotifyPropertyChanged
         {
             Rows.Clear();
             foreach (var alert in visible) Rows.Add(alert);
-            Status = $"{visible.Count} active alerts · age and route shown per row";
+            Status = visible.Count == 0
+                ? "No alerts right now"
+                : $"{visible.Count} active alerts · route and snooze state shown per row";
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Rows)));
         });
     }

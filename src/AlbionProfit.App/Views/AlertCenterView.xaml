@@ -4,21 +4,19 @@
     <DockPanel Margin="20">
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
             <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Alert center" />
-            <Button Margin="18,0,0,0" Content="Refresh" Style="{StaticResource PrimaryButtonStyle}"
+            <Button Margin="18,0,0,0" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}"
                     Command="{Binding RefreshCommand}" />
             <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
-                       Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
         </StackPanel>
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <DataGrid ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}"
+            <DataGrid x:Name="AlertsGrid" Grid.Row="0" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}"
                       AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="True"
-                      Background="{StaticResource SolidColorBrush.Background.7}"
                       Foreground="{StaticResource SolidColorBrush.Text.1}"
-                      RowBackground="{StaticResource SolidColorBrush.Background.2}"
                       GridLinesVisibility="Horizontal"
                       HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
                       BorderBrush="{StaticResource SolidColorBrush.Text.7}">
@@ -29,14 +27,29 @@
                     <DataGridTextColumn Header="Profit" Binding="{Binding Profit, StringFormat=N0}" Width="110" />
                     <DataGridTextColumn Header="ROI %" Binding="{Binding Roi, StringFormat=F1}" Width="80" />
                     <DataGridTextColumn Header="Raised" Binding="{Binding RaisedAt}" Width="170" />
-                    <DataGridTextColumn Header="Age" Binding="{Binding SnoozedUntil}" Width="170" />
+                    <DataGridTextColumn Header="Snoozed until" Binding="{Binding SnoozedUntil, StringFormat={}{0:g}}" Width="170" />
                 </DataGrid.Columns>
             </DataGrid>
+            <TextBlock Grid.Row="0" Text="No alerts right now"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{StaticResource SolidColorBrush.Text.3}"
+                       FontSize="14" IsHitTestVisible="False">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Items.Count, ElementName=AlertsGrid}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
             <StackPanel Grid.Row="1" Margin="0,12,0,0" Orientation="Horizontal">
-                <Button Content="Dismiss" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding DismissCommand}" />
-                <Button Margin="8,0,0,0" Content="Snooze 10 min" Style="{StaticResource PrimaryButtonStyle}"
+                <Button Content="Dismiss" Style="{StaticResource GhostButtonStyle}" Command="{Binding DismissCommand}" />
+                <Button Margin="8,0,0,0" Content="Snooze 10 min" Style="{StaticResource GhostButtonStyle}"
                         Command="{Binding SnoozeCommand}" />
-                <Button Margin="8,0,0,0" Content="Jump to item" Style="{StaticResource PrimaryButtonStyle}"
+                <Button Margin="8,0,0,0" Content="Jump to item" Style="{StaticResource SecondaryButtonStyle}"
                         Command="{Binding JumpCommand}" />
             </StackPanel>
         </Grid>

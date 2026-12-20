@@ -76,7 +76,20 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
     public bool ShowHidden
     {
         get => _showHidden;
-        set => SetProperty(ref _showHidden, value);
+        set
+        {
+            if (!SetProperty(ref _showHidden, value)) return;
+            ApplyRowFilter();
+            // The grid binds RowsView directly, so let the binding know the view changed.
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RowsView)));
+        }
+    }
+
+    /// <summary>Rebuild the visible rows from the last ranked set using the current hidden-row switch.</summary>
+    private void ApplyRowFilter()
+    {
+        Rows.ResetWith(AllRanked.Where(entry => ShowHidden || entry.DoabilityReason.Length == 0));
+        RowsView.Refresh();
     }
 
     private bool _loadingPreset;
@@ -130,8 +143,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
                 })
                 .ToArray();
             var hidden = AllRanked.Count(entry => entry.DoabilityReason.Length > 0);
-            Rows.ResetWith(AllRanked.Where(entry => ShowHidden || entry.DoabilityReason.Length == 0));
-            RowsView.Refresh();
+            ApplyRowFilter();
             Status = $"{opportunities.Count} opportunities · {Rows.Count} ranked"
                      + (hidden > 0 ? $" · {hidden} hidden by filter (Show hidden to undo)" : "");
         }

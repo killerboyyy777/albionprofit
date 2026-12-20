@@ -168,7 +168,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public string ServerStatusText
     {
         get => _serverStatusText;
-        set => SetProperty(ref _serverStatusText, value);
+        set
+        {
+            var display = string.IsNullOrWhiteSpace(value)
+                ? value
+                : char.ToUpperInvariant(value[0]) + value[1..];
+            SetProperty(ref _serverStatusText, display);
+        }
     }
 
     public string CharacterStatusText

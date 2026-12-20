@@ -33,6 +33,25 @@
         </Style.Triggers>
     </Style>
 
+    <Style x:Key="MaximizeButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource WindowButtonStyle}">
+        <Setter Property="Content" Value="1" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                         Value="Maximized">
+                <Setter Property="Content" Value="2" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="CloseButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource WindowButtonStyle}">
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{StaticResource SolidColorBrush.Accent.Red.4}" />
+                <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Button.Text.Normal}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
     <Style x:Key="FooterStyle" TargetType="{x:Type Border}">
         <Setter Property="Height" Value="40" />
         <Setter Property="Background" Value="{StaticResource SolidColorBrush.Background.2}" />
@@ -66,7 +85,7 @@
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
-    <Style x:Key="FormTextBoxStyle" TargetType="{x:Type TextBox}">
+    <Style x:Key="FormTextBoxStyle" TargetType="{x:Type TextBox}" BasedOn="{StaticResource {x:Type TextBox}}">
         <Setter Property="Height" Value="24" />
         <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.1}" />
         <Setter Property="Background" Value="{StaticResource SolidColorBrush.Background.7}" />
@@ -75,21 +94,12 @@
         <Setter Property="Padding" Value="4,0" />
     </Style>
 
-    <Style x:Key="FormComboBoxStyle" TargetType="{x:Type ComboBox}">
+    <Style x:Key="FormComboBoxStyle" TargetType="{x:Type ComboBox}" BasedOn="{StaticResource {x:Type ComboBox}}">
         <Setter Property="Height" Value="24" />
         <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.1}" />
         <Setter Property="Background" Value="{StaticResource SolidColorBrush.Background.7}" />
         <Setter Property="BorderBrush" Value="{StaticResource SolidColorBrush.Text.5}" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
-    </Style>
-
-    <Style x:Key="PrimaryButtonStyle" TargetType="{x:Type Button}">
-        <Setter Property="Height" Value="28" />
-        <Setter Property="Padding" Value="14,0" />
-        <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.1}" />
-        <Setter Property="Background" Value="{StaticResource SolidColorBrush.Accent.Blue.Transparent.5}" />
-        <Setter Property="BorderBrush" Value="{StaticResource SolidColorBrush.Accent.Blue.4}" />
-        <Setter Property="Cursor" Value="Hand" />
     </Style>
 
 </ResourceDictionary>

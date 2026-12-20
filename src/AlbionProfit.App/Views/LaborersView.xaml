@@ -13,7 +13,7 @@
             <Button Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding CalculateCommand}" />
             <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
-                       Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
         </StackPanel>
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
             <Label Content="Resources/day" Style="{StaticResource FormLabelStyle}" />
@@ -26,23 +26,38 @@
             <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Upkeep}" />
         </StackPanel>
 
-        <DataGrid ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
-                  CanUserSortColumns="True" Background="{StaticResource SolidColorBrush.Background.7}"
-                  Foreground="{StaticResource SolidColorBrush.Text.1}"
-                  RowBackground="{StaticResource SolidColorBrush.Background.2}"
-                  GridLinesVisibility="Horizontal"
-                  HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
-                  BorderBrush="{StaticResource SolidColorBrush.Text.7}">
-            <DataGrid.Columns>
-                <DataGridTextColumn Header="Laborer" Binding="{Binding BranchId}" Width="*" />
-                <DataGridTextColumn Header="Fame/day" Binding="{Binding DailyFame, StringFormat=N0}" Width="110" />
-                <DataGridTextColumn Header="Books/day" Binding="{Binding BooksPerDay}" Width="90" />
-                <DataGridTextColumn Header="Empty" Binding="{Binding EmptyPrice, StringFormat=N0}" Width="100" />
-                <DataGridTextColumn Header="Full" Binding="{Binding FullPrice, StringFormat=N0}" Width="100" />
-                <DataGridTextColumn Header="Per laborer" Binding="{Binding ProfitPerLaborer, StringFormat=N0}" Width="110" />
-                <DataGridTextColumn Header="Per house" Binding="{Binding ProfitPerHouse, StringFormat=N0}" Width="110" />
-                <DataGridTextColumn Header="Total" Binding="{Binding TotalProfit, StringFormat=N0}" Width="110" />
-            </DataGrid.Columns>
-        </DataGrid>
+        <Grid>
+            <DataGrid x:Name="RowsGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
+                      CanUserSortColumns="True"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}"
+                      GridLinesVisibility="Horizontal"
+                      HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
+                      BorderBrush="{StaticResource SolidColorBrush.Text.7}">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Laborer" Binding="{Binding BranchId}" Width="*" />
+                    <DataGridTextColumn Header="Fame/day" Binding="{Binding DailyFame, StringFormat=N0}" Width="110" />
+                    <DataGridTextColumn Header="Books/day" Binding="{Binding BooksPerDay}" Width="90" />
+                    <DataGridTextColumn Header="Empty" Binding="{Binding EmptyPrice, StringFormat=N0}" Width="100" />
+                    <DataGridTextColumn Header="Full" Binding="{Binding FullPrice, StringFormat=N0}" Width="100" />
+                    <DataGridTextColumn Header="Per laborer" Binding="{Binding ProfitPerLaborer, StringFormat=N0}" Width="110" />
+                    <DataGridTextColumn Header="Per house" Binding="{Binding ProfitPerHouse, StringFormat=N0}" Width="110" />
+                    <DataGridTextColumn Header="Total" Binding="{Binding TotalProfit, StringFormat=N0}" Width="110" />
+                </DataGrid.Columns>
+            </DataGrid>
+            <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{StaticResource SolidColorBrush.Text.3}" IsHitTestVisible="False"
+                       Text="Choose a tier to see the laborer breakdown">
+                <TextBlock.Style>
+                    <Style TargetType="{x:Type TextBlock}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Items.Count, ElementName=RowsGrid}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </Grid>
     </DockPanel>
 </UserControl>

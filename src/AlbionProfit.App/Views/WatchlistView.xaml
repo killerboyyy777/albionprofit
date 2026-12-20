@@ -5,18 +5,16 @@
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
             <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Watchlist" />
             <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
-                       Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
         </StackPanel>
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <DataGrid ItemsSource="{Binding Rules}" SelectedItem="{Binding Selected}"
+            <DataGrid x:Name="RulesGrid" Grid.Row="0" ItemsSource="{Binding Rules}" SelectedItem="{Binding Selected}"
                       AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="True"
-                      Background="{StaticResource SolidColorBrush.Background.7}"
                       Foreground="{StaticResource SolidColorBrush.Text.1}"
-                      RowBackground="{StaticResource SolidColorBrush.Background.2}"
                       GridLinesVisibility="Horizontal"
                       HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
                       BorderBrush="{StaticResource SolidColorBrush.Text.7}">
@@ -28,19 +26,36 @@
                     <DataGridTextColumn Header="Min margin %" Binding="{Binding MinMarginPercent, StringFormat=F1}" Width="120" />
                 </DataGrid.Columns>
             </DataGrid>
+            <TextBlock Grid.Row="0" Text="No rules yet - add an item to watch"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{StaticResource SolidColorBrush.Text.3}"
+                       FontSize="14" IsHitTestVisible="False">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Items.Count, ElementName=RulesGrid}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
             <StackPanel Grid.Row="1" Margin="0,12,0,0" Orientation="Horizontal">
                 <Label Content="Item" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="170" Style="{StaticResource FormTextBoxStyle}" Text="{Binding ItemId}" />
                 <Label Content="Quality" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Quality}" />
+                <ComboBox Width="60" Style="{StaticResource FormComboBoxStyle}"
+                          ItemsSource="{Binding Qualities}" SelectedItem="{Binding Quality}" />
                 <Label Content="City" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="130" Style="{StaticResource FormTextBoxStyle}" Text="{Binding City}" />
+                <ComboBox Width="130" Style="{StaticResource FormComboBoxStyle}"
+                          ItemsSource="{Binding Cities}" SelectedItem="{Binding City}" />
                 <Label Content="Max buy" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="100" Style="{StaticResource FormTextBoxStyle}" Text="{Binding MaxBuy}" />
-                <Label Content="Min margin" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+                <Label Content="Min margin %" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="80" Style="{StaticResource FormTextBoxStyle}" Text="{Binding MinMargin}" />
                 <Button Margin="10,0,0,0" Content="Add" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding AddCommand}" />
-                <Button Margin="8,0,0,0" Content="Remove" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding RemoveCommand}" />
+                <Button Margin="8,0,0,0" Content="Remove" Style="{StaticResource DangerButtonStyle}" Command="{Binding RemoveCommand}" />
             </StackPanel>
         </Grid>
     </DockPanel>

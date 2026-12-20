@@ -7,21 +7,34 @@ public sealed class RelayCommand : ICommand
 {
     private readonly Func<object?, Task> _execute;
     private readonly Func<object?, bool>? _canExecute;
+    private readonly Action<Exception>? _onError;
     private int _running;
 
     public RelayCommand(Action<object?> execute, Func<object?, bool>? canExecute = null)
-        : this(_ => { execute(_); return Task.CompletedTask; }, canExecute) { }
+        : this(_ => { execute(_); return Task.CompletedTask; }, canExecute, null) { }
 
     public RelayCommand(Action execute, Func<object?, bool>? canExecute = null)
-        : this(_ => { execute(); return Task.CompletedTask; }, canExecute) { }
+        : this(_ => { execute(); return Task.CompletedTask; }, canExecute, null) { }
 
     public RelayCommand(Func<Task> execute, Func<object?, bool>? canExecute = null)
-        : this(_ => execute(), canExecute) { }
+        : this(_ => execute(), canExecute, null) { }
 
     public RelayCommand(Func<object?, Task> execute, Func<object?, bool>? canExecute = null)
+        : this(execute, canExecute, null) { }
+
+    /// <summary>Command that reports faults to its owner instead of swallowing them.</summary>
+    public RelayCommand(Action execute, Action<Exception> onError)
+        : this(_ => { execute(); return Task.CompletedTask; }, null, onError) { }
+
+    /// <summary>Command that reports faults to its owner instead of swallowing them.</summary>
+    public RelayCommand(Func<Task> execute, Action<Exception> onError)
+        : this(_ => execute(), null, onError) { }
+
+    private RelayCommand(Func<object?, Task> execute, Func<object?, bool>? canExecute, Action<Exception>? onError)
     {
         _execute = execute ?? throw new ArgumentNullException(nameof(execute));
         _canExecute = canExecute;
+        _onError = onError;
     }
 
     public event EventHandler? CanExecuteChanged
@@ -43,8 +56,10 @@ public sealed class RelayCommand : ICommand
         }
         catch (Exception exception)
         {
-            // A command fault must never take down the dispatcher.
-            System.Diagnostics.Debug.WriteLine($"Command failed: {exception}");
+            if (_onError is not null)
+                _onError(exception);
+            else
+                System.Diagnostics.Debug.WriteLine($"Command failed: {exception}");
         }
         finally
         {

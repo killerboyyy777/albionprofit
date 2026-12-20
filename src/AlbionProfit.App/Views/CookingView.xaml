@@ -20,12 +20,12 @@
         <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
             <Label Content="Daily %" Style="{StaticResource FormLabelStyle}" />
             <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding DailyBonus}" />
-            <Label Content="Fee/100" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+            <Label Content="Fee per 100 nutrition" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
             <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Fee}" />
-            <Label Content="Spec" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+            <Label Content="Spec level" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
             <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding SpecLevel}" />
         </StackPanel>
-        <TextBlock Margin="0,8,0,0" Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+        <TextBlock Margin="0,8,0,0" Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
 
         <StackPanel Margin="0,18,0,0">
             <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
@@ -41,7 +41,7 @@
             <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
                        Text="{Binding Result.MarginCity, StringFormat='Margin @ city: {0:N0}'}" />
             <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
-                       Text="{Binding Result.MarginBm, StringFormat='Margin @ BM: {0:N0}'}" />
+                       Text="{Binding Result.MarginBm, StringFormat='Margin @ Black Market: {0:N0}'}" />
             <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
                        Text="{Binding CheapestCityLabel}" />
         </StackPanel>

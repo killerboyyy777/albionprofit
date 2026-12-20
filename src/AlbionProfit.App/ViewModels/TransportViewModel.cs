@@ -28,14 +28,24 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
         foreach (var id in AppServices.Catalog.Items.Keys.OrderBy(id => id, StringComparer.Ordinal).Take(300)) Items.Add(id);
         CalculateCommand = new RelayCommand(CalculateAsync);
-        MarkTakenCommand = new RelayCommand(() =>
-        {
-            if (SelectedRow is not null) _ = AppServices.MarkTakenAsync("trade", SelectedRow.ItemId, SelectedRow.NetProfit);
-        });
-        MarkPlacedCommand = new RelayCommand(() =>
-        {
-            if (SelectedRow is not null) _ = AppServices.MarkPlacedAsync("trade", SelectedRow.ItemId, SelectedRow.NetProfit);
-        });
+        MarkTakenCommand = new RelayCommand(
+            async () =>
+            {
+                var row = SelectedRow;
+                if (row is null) return;
+                await AppServices.MarkTakenAsync("trade", row.ItemId, row.NetProfit).ConfigureAwait(true);
+                Status = $"Marked {row.ItemId} taken.";
+            },
+            _ => SelectedRow is not null);
+        MarkPlacedCommand = new RelayCommand(
+            async () =>
+            {
+                var row = SelectedRow;
+                if (row is null) return;
+                await AppServices.MarkPlacedAsync("trade", row.ItemId, row.NetProfit).ConfigureAwait(true);
+                Status = $"Marked {row.ItemId} placed.";
+            },
+            _ => SelectedRow is not null);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
         var profile = AppServices.ActiveCharacter;
         if (profile is not null)
@@ -75,7 +85,16 @@ public sealed class TransportViewModel : INotifyPropertyChanged
 
     public double RiskWeight { get => _riskWeight; set => SetProperty(ref _riskWeight, value); }
 
-    public TransportResult? SelectedRow { get => _selectedRow; set => SetProperty(ref _selectedRow, value); }
+    public TransportResult? SelectedRow
+    {
+        get => _selectedRow;
+        set
+        {
+            if (!SetProperty(ref _selectedRow, value)) return;
+            (MarkTakenCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            (MarkPlacedCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        }
+    }
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
 
@@ -124,6 +143,8 @@ public sealed class TransportViewModel : INotifyPropertyChanged
             Rows.Add(result);
         }
         RowsView.Refresh();
+        (MarkTakenCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        (MarkPlacedCommand as RelayCommand)?.RaiseCanExecuteChanged();
         Status = $"{Rows.Count} routes · {ItemId}" + (hidden > 0 ? $" · {hidden} hidden" : "");
     }
 

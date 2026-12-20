@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Windows;
 using System.Windows.Data;
 using System.Windows.Input;
 using AlbionProfit.App.Common;
@@ -76,8 +77,8 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
         AddCommand = new RelayCommand(Add);
         EditCommand = new RelayCommand(Edit, _ => SelectedRow is not null);
         DeleteCommand = new RelayCommand(Delete, _ => SelectedRow is not null);
-        ExportCommand = new RelayCommand(Export);
-        ImportCommand = new RelayCommand(Import);
+        ExportCommand = new RelayCommand(Export, ex => Status = $"Export failed: {ex.Message}");
+        ImportCommand = new RelayCommand(Import, ex => Status = $"Import failed: {ex.Message}");
         RowsView = CollectionViewSource.GetDefaultView(Rows);
     }
 
@@ -223,18 +224,40 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     private void Delete()
     {
         if (SelectedRow is null) return;
+        var answer = MessageBox.Show(
+            "Delete this entry and every row in its group? This cannot be undone.",
+            "Delete journal entry", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes) return;
         AppServices.JournalService.DeleteAsync(SelectedRow.GroupId).GetAwaiter().GetResult();
         Refresh();
     }
 
     private void Export()
     {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = string.IsNullOrWhiteSpace(CsvPath) ? "journal-export.csv" : CsvPath,
+            DefaultExt = ".csv",
+            AddExtension = true,
+            Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*"
+        };
+        if (dialog.ShowDialog() != true) return;
+        CsvPath = dialog.FileName;
         var exported = AppServices.JournalService.ExportCsvAsync(CsvPath, Filter()).GetAwaiter().GetResult();
         Status = $"Exported {exported} entries to {CsvPath}";
     }
 
     private void Import()
     {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            FileName = string.IsNullOrWhiteSpace(CsvPath) ? "" : CsvPath,
+            DefaultExt = ".csv",
+            CheckFileExists = true,
+            Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*"
+        };
+        if (dialog.ShowDialog() != true) return;
+        CsvPath = dialog.FileName;
         var count = AppServices.JournalService.ImportCsvAsync(CsvPath).GetAwaiter().GetResult();
         Refresh();
         Status = $"Imported {count} entries from {CsvPath}";

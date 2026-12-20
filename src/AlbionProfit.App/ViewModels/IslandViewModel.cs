@@ -25,10 +25,15 @@ public sealed class IslandViewModel : INotifyPropertyChanged
     {
         foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
         CalculateCommand = new RelayCommand(CalculateAsync);
-        MarkTakenCommand = new RelayCommand(() =>
-        {
-            if (SelectedRow is not null) _ = AppServices.MarkTakenAsync("island", SelectedRow.ActivityId, SelectedRow.ProfitPerDay);
-        });
+        MarkTakenCommand = new RelayCommand(
+            async () =>
+            {
+                var row = SelectedRow;
+                if (row is null) return;
+                await AppServices.MarkTakenAsync("island", row.ActivityId, row.ProfitPerDay).ConfigureAwait(true);
+                Status = $"Marked {row.ActivityId} taken.";
+            },
+            _ => SelectedRow is not null);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
         var profile = AppServices.ActiveCharacter;
         _plots = profile?.IslandSize ?? 1;
@@ -58,7 +63,15 @@ public sealed class IslandViewModel : INotifyPropertyChanged
 
     public int FocusPool { get => _focusPool; set => SetProperty(ref _focusPool, value); }
 
-    public IslandResult? SelectedRow { get => _selectedRow; set => SetProperty(ref _selectedRow, value); }
+    public IslandResult? SelectedRow
+    {
+        get => _selectedRow;
+        set
+        {
+            if (!SetProperty(ref _selectedRow, value)) return;
+            (MarkTakenCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        }
+    }
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
 
@@ -91,6 +104,7 @@ public sealed class IslandViewModel : INotifyPropertyChanged
             Rows.Add(result);
         }
         RowsView.Refresh();
+        (MarkTakenCommand as RelayCommand)?.RaiseCanExecuteChanged();
         Status = $"{Rows.Count} activities · {City}" + (hidden > 0 ? $" · {hidden} hidden" : "");
     }
 

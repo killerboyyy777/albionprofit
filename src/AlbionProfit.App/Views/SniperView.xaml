@@ -4,38 +4,50 @@
     <DockPanel Margin="20">
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
             <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Sniper" />
-            <Button Margin="18,0,0,0" Content="Refresh" Style="{StaticResource PrimaryButtonStyle}"
+            <Button Margin="18,0,0,0" Content="Refresh" Style="{StaticResource GhostButtonStyle}"
                     Command="{Binding ScanCommand}" />
             <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
-                       Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
         </StackPanel>
 
-        <DataGrid ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" CanUserSortColumns="True"
-                  IsReadOnly="True" Background="{StaticResource SolidColorBrush.Background.7}"
-                  Foreground="{StaticResource SolidColorBrush.Text.1}"
-                  RowBackground="{StaticResource SolidColorBrush.Background.2}"
-                  AlternatingRowBackground="{StaticResource SolidColorBrush.Background.3}"
-                  GridLinesVisibility="Horizontal"
-                  HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
-                  BorderBrush="{StaticResource SolidColorBrush.Text.7}">
-            <DataGrid.ColumnHeaderStyle>
-                <Style TargetType="DataGridColumnHeader">
-                    <Setter Property="Background" Value="{StaticResource SolidColorBrush.Background.5}" />
-                    <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.2}" />
-                    <Setter Property="Padding" Value="6,4" />
-                </Style>
-            </DataGrid.ColumnHeaderStyle>
-            <DataGrid.Columns>
-                <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="180" />
-                <DataGridTextColumn Header="City" Binding="{Binding City}" Width="130" />
-                <DataGridTextColumn Header="Live price" Binding="{Binding Price, StringFormat=N0}" Width="100" />
-                <DataGridTextColumn Header="Avg" Binding="{Binding BaselineAverage, StringFormat=N0}" Width="100" />
-                <DataGridTextColumn Header="vs avg %" Binding="{Binding GapPercent, StringFormat=F1}" Width="90" />
-                <DataGridTextColumn Header="BM buy" Binding="{Binding BmBuy, StringFormat=N0}" Width="100" />
-                <DataGridTextColumn Header="Margin" Binding="{Binding Margin, StringFormat=N0}" Width="100" />
-                <DataGridTextColumn Header="Volume 7d" Binding="{Binding Volume7d, StringFormat=N0}" Width="100" />
-                <DataGridCheckBoxColumn Header="Deal" Binding="{Binding IsDeal}" Width="70" />
-            </DataGrid.Columns>
-        </DataGrid>
+        <Grid>
+            <DataGrid x:Name="SniperGrid" ItemsSource="{Binding RowsView}"
+                      AutoGenerateColumns="False" CanUserSortColumns="True" IsReadOnly="True">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="180" />
+                    <DataGridTextColumn Header="City" Binding="{Binding City}" Width="130" />
+                    <DataGridTextColumn Header="Live price" Binding="{Binding Price, StringFormat=N0}" Width="100" />
+                    <DataGridTextColumn Width="100" Binding="{Binding BaselineAverage, StringFormat=N0}">
+                        <DataGridTextColumn.Header>
+                            <TextBlock Text="Avg" ToolTip="Average recent price" />
+                        </DataGridTextColumn.Header>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Width="90" Binding="{Binding GapPercent, StringFormat=F1}">
+                        <DataGridTextColumn.Header>
+                            <TextBlock Text="vs avg %" ToolTip="Percent versus average" />
+                        </DataGridTextColumn.Header>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Black Market buy" Binding="{Binding BmBuy, StringFormat=N0}" Width="100" />
+                    <DataGridTextColumn Header="Margin" Binding="{Binding Margin, StringFormat=N0}" Width="100" />
+                    <DataGridTextColumn Header="Volume 7d" Binding="{Binding Volume7d, StringFormat=N0}" Width="100" />
+                    <DataGridCheckBoxColumn Header="Deal" Binding="{Binding IsDeal}" Width="70" />
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <TextBlock Text="No price matches yet" HorizontalAlignment="Center"
+                       VerticalAlignment="Center" FontSize="14"
+                       Foreground="{StaticResource SolidColorBrush.Text.5}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Items.Count, ElementName=SniperGrid}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </Grid>
     </DockPanel>
 </UserControl>

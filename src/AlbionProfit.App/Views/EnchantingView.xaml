@@ -10,7 +10,7 @@
             <Button Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding CalculateCommand}" />
             <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
-                       Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
         </StackPanel>
 
         <Grid>
@@ -18,10 +18,9 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <DataGrid ItemsSource="{Binding Result.Steps}" AutoGenerateColumns="False" IsReadOnly="True"
-                      CanUserSortColumns="True" Background="{StaticResource SolidColorBrush.Background.7}"
+            <DataGrid x:Name="StepsGrid" ItemsSource="{Binding Result.Steps}" AutoGenerateColumns="False" IsReadOnly="True"
+                      CanUserSortColumns="True"
                       Foreground="{StaticResource SolidColorBrush.Text.1}"
-                      RowBackground="{StaticResource SolidColorBrush.Background.2}"
                       GridLinesVisibility="Horizontal"
                       HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
                       BorderBrush="{StaticResource SolidColorBrush.Text.7}">
@@ -35,6 +34,20 @@
                     <DataGridTextColumn Header="Profit" Binding="{Binding Profit, StringFormat=N0}" Width="100" />
                 </DataGrid.Columns>
             </DataGrid>
+            <TextBlock Grid.Row="0" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{StaticResource SolidColorBrush.Text.3}" IsHitTestVisible="False"
+                       Text="Choose an item to see the breakdown">
+                <TextBlock.Style>
+                    <Style TargetType="{x:Type TextBlock}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Items.Count, ElementName=StepsGrid}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
             <StackPanel Grid.Row="1" Margin="0,12,0,0">
                 <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
                            Text="{Binding Result.TotalCost, StringFormat='Full chain cost: {0:N0}'}" />

@@ -18,7 +18,7 @@ public sealed class LaborersViewModel : INotifyPropertyChanged
     private int _laborersPerHouse = 4;
     private int _houses = 2;
     private double _upkeep = 100;
-    private string _status = "Ranked labourer profits using journal prices from the snapshot.";
+    private string _status = "Ranked laborer profits using journal prices from the snapshot.";
 
     public LaborersViewModel()
     {
@@ -66,7 +66,7 @@ public sealed class LaborersViewModel : INotifyPropertyChanged
         Rows.Clear();
         foreach (var result in results) Rows.Add(result);
         RowsView.Refresh();
-        Status = $"{results.Length} labourer types · T{Tier} · {City}";
+        Status = $"{results.Length} laborer types · T{Tier} · {City}";
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

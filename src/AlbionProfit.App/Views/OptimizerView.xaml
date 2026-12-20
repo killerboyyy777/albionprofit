@@ -4,7 +4,7 @@
     <DockPanel Margin="20">
         <StackPanel DockPanel.Dock="Top">
             <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Optimizer" />
-            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <WrapPanel Orientation="Horizontal" Margin="0,12,0,0">
                 <Label Content="Silver/h" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.SilverPerHour}" />
                 <Label Content="ROI" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
@@ -17,42 +17,60 @@
                 <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.Effort}" />
                 <Label Content="Top N" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.TopN}" />
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <Label Content="Preset" Style="{StaticResource FormLabelStyle}" />
+            </WrapPanel>
+            <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Label Content="Load preset" Style="{StaticResource FormLabelStyle}" />
                 <ComboBox Width="150" Style="{StaticResource FormComboBoxStyle}"
                           ItemsSource="{Binding Presets}" SelectedItem="{Binding PresetName}" />
-                <TextBox Width="150" Margin="10,0,0,0" Style="{StaticResource FormTextBoxStyle}"
+                <Label Content="Preset name" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="150" Margin="6,0,0,0" Style="{StaticResource FormTextBoxStyle}"
                          Text="{Binding PresetName}" />
                 <Button Margin="10,0,0,0" Content="Recalculate" Style="{StaticResource PrimaryButtonStyle}"
                         Command="{Binding RecalculateCommand}" />
-                <Button Margin="8,0,0,0" Content="Save preset" Style="{StaticResource PrimaryButtonStyle}"
+                <Button Margin="8,0,0,0" Content="Save preset" Style="{StaticResource SecondaryButtonStyle}"
                         Command="{Binding SaveCommand}" />
-                <Button Margin="8,0,0,0" Content="Show hidden" Style="{StaticResource PrimaryButtonStyle}"
-                        Command="{Binding ToggleHiddenCommand}" />
+                <ToggleButton Margin="8,0,0,0" Content="Show hidden" Style="{StaticResource ToggleButtonBaseStyle}"
+                              IsChecked="{Binding ShowHidden, Mode=TwoWay}" />
                 <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
-                           Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
-            </StackPanel>
+                           Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
+            </WrapPanel>
         </StackPanel>
 
-        <DataGrid ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
-                  CanUserSortColumns="True" Background="{StaticResource SolidColorBrush.Background.7}"
-                  Foreground="{StaticResource SolidColorBrush.Text.1}"
-                  RowBackground="{StaticResource SolidColorBrush.Background.2}"
-                  GridLinesVisibility="Horizontal"
-                  HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
-                  BorderBrush="{StaticResource SolidColorBrush.Text.7}">
-            <DataGrid.Columns>
-                <DataGridTextColumn Header="Module" Binding="{Binding Opportunity.Module}" Width="120" />
-                <DataGridTextColumn Header="Item" Binding="{Binding Opportunity.ItemId}" Width="180" />
-                <DataGridTextColumn Header="Target" Binding="{Binding Opportunity.Target}" Width="150" />
-                <DataGridTextColumn Header="Profit" Binding="{Binding Opportunity.ExpectedProfit, StringFormat=N0}" Width="110" />
-                <DataGridTextColumn Header="ROI %" Binding="{Binding Opportunity.RoiPercent, StringFormat=F1}" Width="80" />
-                <DataGridTextColumn Header="Silver/h" Binding="{Binding Opportunity.SilverPerHour, StringFormat=N0}" Width="100" />
-                <DataGridTextColumn Header="Score" Binding="{Binding Score, StringFormat=F3}" Width="80" />
-                <DataGridTextColumn Header="Why" Binding="{Binding Reason}" Width="180" />
-                <DataGridTextColumn Header="Why not" Binding="{Binding DoabilityReason}" Width="*" />
-            </DataGrid.Columns>
-        </DataGrid>
+        <Grid>
+            <DataGrid x:Name="OptimizerGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
+                      CanUserSortColumns="True"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}"
+                      GridLinesVisibility="Horizontal"
+                      HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
+                      BorderBrush="{StaticResource SolidColorBrush.Text.7}">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Module" Binding="{Binding Opportunity.Module}" Width="120" />
+                    <DataGridTextColumn Header="Item" Binding="{Binding Opportunity.ItemId}" Width="180" />
+                    <DataGridTextColumn Header="Target" Binding="{Binding Opportunity.Target}" Width="150" />
+                    <DataGridTextColumn Header="Profit" Binding="{Binding Opportunity.ExpectedProfit, StringFormat=N0}" Width="110" />
+                    <DataGridTextColumn Header="ROI %" Binding="{Binding Opportunity.RoiPercent, StringFormat=F1}" Width="80" />
+                    <DataGridTextColumn Header="Silver/h" Binding="{Binding Opportunity.SilverPerHour, StringFormat=N0}" Width="100" />
+                    <DataGridTextColumn Header="Score" Binding="{Binding Score, StringFormat=F3}" Width="80" />
+                    <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="180" />
+                    <DataGridTextColumn Header="Blocked by" Binding="{Binding DoabilityReason}" Width="*" />
+                </DataGrid.Columns>
+            </DataGrid>
+            <TextBlock Text="No ranked opportunities - refresh to scan." IsHitTestVisible="False">
+                <TextBlock.Style>
+                    <Style TargetType="{x:Type TextBlock}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Setter Property="HorizontalAlignment" Value="Center" />
+                        <Setter Property="VerticalAlignment" Value="Center" />
+                        <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.3}" />
+                        <Setter Property="FontSize" Value="14" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Items.Count, ElementName=OptimizerGrid}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </Grid>
     </DockPanel>
 </UserControl>

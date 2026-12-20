@@ -12,7 +12,7 @@ namespace AlbionProfit.App.ViewModels;
 public sealed class SettingsViewModel : INotifyPropertyChanged
 {
     private CaptureProviderKind _provider = CaptureProviderKind.Npcap;
-    private string _status = "Capture backends require the ported packet library and a running game.";
+    private string _status = "Live capture is optional. AlbionProfit works with market data from the official Albion API; start capture for live in-game updates.";
 
     public SettingsViewModel()
     {

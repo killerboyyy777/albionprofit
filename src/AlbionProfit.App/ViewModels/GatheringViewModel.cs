@@ -11,6 +11,9 @@ namespace AlbionProfit.App.ViewModels;
 
 public sealed record ResourceTotal(string Resource, long Quantity, double Value);
 
+/// <summary>A selectable tier filter: the label is shown, the value feeds the query.</summary>
+public sealed record TierOption(string Label, int? Value);
+
 public sealed class GatheringViewModel : INotifyPropertyChanged, IActivatable
 {
     private bool _activated;
@@ -39,6 +42,20 @@ public sealed class GatheringViewModel : INotifyPropertyChanged, IActivatable
 
     public ICollectionView RowsView { get; }
 
+    /// <summary>"All" means no tier filter; only whole tiers T1-T8 are offered.</summary>
+    public IReadOnlyList<TierOption> Tiers { get; } =
+    [
+        new TierOption("All", null),
+        new TierOption("T1", 1),
+        new TierOption("T2", 2),
+        new TierOption("T3", 3),
+        new TierOption("T4", 4),
+        new TierOption("T5", 5),
+        new TierOption("T6", 6),
+        new TierOption("T7", 7),
+        new TierOption("T8", 8)
+    ];
+
     public ICommand RefreshCommand { get; }
 
     public bool ThisSession { get => _thisSession; set { _thisSession = value; OnPropertyChanged(); Refresh(); } }
@@ -57,16 +74,17 @@ public sealed class GatheringViewModel : INotifyPropertyChanged, IActivatable
             Tier).ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
-        Rows.ResetWith(rows);
-        RowsView.Refresh();
+            Rows.ResetWith(rows);
+            RowsView.Refresh();
 
-        Resources.Clear();
-        foreach (var total in rows.GroupBy(row => row.ResourceId, StringComparer.Ordinal)
-                     .Select(group => new ResourceTotal(group.Key, group.Sum(row => row.Quantity),
-                         group.Sum(row => row.Value)))
-                     .OrderByDescending(total => total.Value))
-            Resources.Add(total);
-        Status = $"{Rows.Count} gathers · {rows.Sum(row => row.Quantity)} units · {rows.Sum(row => row.Value):N0} silver";
+            Resources.Clear();
+            foreach (var total in rows.GroupBy(row => row.ResourceId, StringComparer.Ordinal)
+                         .Select(group => new ResourceTotal(group.Key, group.Sum(row => row.Quantity),
+                             group.Sum(row => row.Value)))
+                         .OrderByDescending(total => total.Value))
+                Resources.Add(total);
+            var period = ThisSession ? "This session" : "All time";
+            Status = $"Gathers: {Rows.Count} | Units: {rows.Sum(row => row.Quantity)} | Silver: {rows.Sum(row => row.Value):N0} | Period: {period}";
         });
     }
 

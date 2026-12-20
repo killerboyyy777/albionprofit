@@ -33,14 +33,26 @@ public sealed class CraftViewModel : INotifyPropertyChanged
         foreach (var id in AppServices.CraftCatalog.Recipes.Keys.OrderBy(id => id, StringComparer.Ordinal)) Items.Add(id);
         ItemId = Items.FirstOrDefault() ?? "";
         CalculateCommand = new RelayCommand(CalculateAsync);
-        MarkTakenCommand = new RelayCommand(() =>
-        {
-            if (Result is not null) _ = AppServices.MarkTakenAsync(IsRefining ? "refine" : "craft", ItemId, Result.MarginBm);
-        });
-        MarkPlacedCommand = new RelayCommand(() =>
-        {
-            if (Result is not null) _ = AppServices.MarkPlacedAsync(IsRefining ? "refine" : "craft", ItemId, Result.MarginBm);
-        });
+        MarkTakenCommand = new RelayCommand(
+            async () =>
+            {
+                var result = Result;
+                if (result is null) return;
+                await AppServices.MarkTakenAsync(IsRefining ? "refine" : "craft", ItemId, result.MarginBm)
+                    .ConfigureAwait(true);
+                Status = $"Marked {ItemId} taken.";
+            },
+            _ => Result is not null);
+        MarkPlacedCommand = new RelayCommand(
+            async () =>
+            {
+                var result = Result;
+                if (result is null) return;
+                await AppServices.MarkPlacedAsync(IsRefining ? "refine" : "craft", ItemId, result.MarginBm)
+                    .ConfigureAwait(true);
+                Status = $"Marked {ItemId} placed.";
+            },
+            _ => Result is not null);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -110,7 +122,12 @@ public sealed class CraftViewModel : INotifyPropertyChanged
     public CraftResult? Result
     {
         get => _result;
-        set => SetProperty(ref _result, value);
+        set
+        {
+            if (!SetProperty(ref _result, value)) return;
+            (MarkTakenCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            (MarkPlacedCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        }
     }
 
     public string CheapestCity

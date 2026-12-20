@@ -2,21 +2,30 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <DockPanel Margin="20">
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
+        <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
             <Label Content="Buy at" Style="{StaticResource FormLabelStyle}" />
             <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Cities}" SelectedItem="{Binding BuyCity}" />
             <Label Content="Sell at" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
             <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Cities}" SelectedItem="{Binding SellCity}" />
-            <Label Content="Exit" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
+            <Label Content="Exit strategy" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}"
+                   ToolTip="How the exit leg is executed: fill a standing buy order or post a sell order." />
             <ComboBox Width="150" Style="{StaticResource FormComboBoxStyle}"
-                      ItemsSource="{Binding Gestures}" SelectedItem="{Binding Gesture}" />
+                      ItemsSource="{Binding ExitStrategies}"
+                      SelectedValuePath="Value" SelectedValue="{Binding Gesture}"
+                      ToolTip="How the exit leg is executed: fill a standing buy order or post a sell order.">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding Display}" />
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
             <Button Margin="14,0,0,0" Content="Scan" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding ScanCommand}" />
-            <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
-                       Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
-        </StackPanel>
+            <TextBlock Margin="16,0,0,0" VerticalAlignment="Center" MaxWidth="1000" TextWrapping="Wrap"
+                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
+        </WrapPanel>
 
         <Grid>
             <Grid.RowDefinitions>
@@ -27,22 +36,7 @@
             <DataGrid x:Name="FlipGrid" Grid.Row="0"
                       ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
                       AutoGenerateColumns="False" CanUserSortColumns="True" IsReadOnly="True"
-                      SelectionMode="Single" SelectionChanged="FlipGrid_SelectionChanged"
-                      Background="{StaticResource SolidColorBrush.Background.7}"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}"
-                      RowBackground="{StaticResource SolidColorBrush.Background.2}"
-                      AlternatingRowBackground="{StaticResource SolidColorBrush.Background.3}"
-                      GridLinesVisibility="Horizontal"
-                      HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
-                      BorderBrush="{StaticResource SolidColorBrush.Text.7}">
-                <DataGrid.ColumnHeaderStyle>
-                    <Style TargetType="DataGridColumnHeader">
-                        <Setter Property="Background" Value="{StaticResource SolidColorBrush.Background.5}" />
-                        <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.2}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource SolidColorBrush.Text.7}" />
-                        <Setter Property="Padding" Value="6,4" />
-                    </Style>
-                </DataGrid.ColumnHeaderStyle>
+                      SelectionMode="Single" SelectionChanged="FlipGrid_SelectionChanged">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="180" />
                     <DataGridTextColumn Header="Route" Binding="{Binding Route}" Width="200" />
@@ -55,16 +49,32 @@
                 </DataGrid.Columns>
             </DataGrid>
 
+            <TextBlock Grid.Row="0" Text="No flips - scan to start" HorizontalAlignment="Center"
+                       VerticalAlignment="Center" FontSize="14"
+                       Foreground="{StaticResource SolidColorBrush.Text.5}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Items.Count, ElementName=FlipGrid}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+
             <Border Grid.Row="1" Margin="0,10,0,0" Padding="10"
-                    Background="{StaticResource SolidColorBrush.Background.2}"
                     BorderBrush="{StaticResource SolidColorBrush.Text.7}" BorderThickness="1">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <Button Content="Add to watchlist" Style="{StaticResource PrimaryButtonStyle}"
+                        <Button Content="Add to watchlist" Style="{StaticResource SecondaryButtonStyle}"
                                 Command="{Binding AddToWatchlistCommand}" />
-                        <Button Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource PrimaryButtonStyle}"
-                                Command="{Binding MarkTakenCommand}" />
-                        <Button Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource PrimaryButtonStyle}"
+                        <Button Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource DangerButtonStyle}"
+                                Command="{Binding MarkTakenCommand}"
+                                ToolTip="Select a flip row to mark it taken"
+                                ToolTipService.ShowOnDisabled="True" />
+                        <Button Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource SecondaryButtonStyle}"
                                 Command="{Binding MarkPlacedCommand}" />
                     </StackPanel>
                     <StackPanel>

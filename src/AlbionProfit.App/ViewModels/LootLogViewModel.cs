@@ -20,7 +20,7 @@ public sealed class LootLogViewModel : INotifyPropertyChanged, IActivatable
     public LootLogViewModel()
     {
         RefreshCommand = new RelayCommand(Refresh);
-        ExportCommand = new RelayCommand(Export);
+        ExportCommand = new RelayCommand(Export, ex => Status = "Export failed: " + ex.Message);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
     }
 
@@ -58,20 +58,29 @@ public sealed class LootLogViewModel : INotifyPropertyChanged, IActivatable
             .ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
-        Rows.ResetWith(loots);
-        RowsView.Refresh();
+            Rows.ResetWith(loots);
+            RowsView.Refresh();
 
-        Players.Clear();
-        foreach (var player in loots.GroupBy(loot => loot.LooterName, StringComparer.Ordinal)
-                     .Select(group => new PlayerTotal(group.Key, group.Count(), group.Sum(loot => loot.Value)))
-                     .OrderByDescending(total => total.Value))
-            Players.Add(player);
-        Status = $"{loots.Count} loot events · {Players.Count} players";
+            Players.Clear();
+            foreach (var player in loots.GroupBy(loot => loot.LooterName, StringComparer.Ordinal)
+                         .Select(group => new PlayerTotal(group.Key, group.Count(), group.Sum(loot => loot.Value)))
+                         .OrderByDescending(total => total.Value))
+                Players.Add(player);
+            Status = $"Loot events: {loots.Count} | Players: {Players.Count} | Period: All time";
         });
     }
 
     private void Export()
     {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = CsvPath,
+            DefaultExt = ".csv",
+            AddExtension = true,
+            Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*"
+        };
+        if (dialog.ShowDialog() != true) return;
+        CsvPath = dialog.FileName;
         var prefix = string.IsNullOrWhiteSpace(TierFilter) ? null : TierFilter.Trim().ToUpperInvariant() + "_";
         var exported = AppServices.Events.ExportLootsCsvAsync(
             CsvPath, AppServices.Sessions.CurrentCharacter, null, prefix).GetAwaiter().GetResult();

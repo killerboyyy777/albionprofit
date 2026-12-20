@@ -1,0 +1,5 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:common="clr-namespace:AlbionProfit.App.Common">
+    <common:StatusIsErrorConverter x:Key="StatusIsErrorConverter" />
+</ResourceDictionary>

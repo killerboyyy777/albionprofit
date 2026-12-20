@@ -3,32 +3,41 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Threading;
 using AlbionProfit.App.Capture;
 using AlbionProfit.App.Common;
+using AlbionProfit.App.Data;
 using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.ViewModels;
 
 public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatable
 {
+    private const string AllCities = "All";
+    private readonly DispatcherTimer _queryTimer;
+
     private bool _activated;
     private string _container = "";
-    private string _city = "";
+    private string _city = AllCities;
     private string _item = "";
     private string _status = "Storage deltas from the capture, with running balance.";
 
     public StorageHistoryViewModel()
     {
-        RefreshCommand = new RelayCommand(Refresh);
-        ExportCommand = new RelayCommand(Export);
+        RefreshCommand = new RelayCommand(RefreshNow);
+        ExportCommand = new RelayCommand(Export, ex => Status = "Export failed: " + ex.Message);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
+        Cities.Add(AllCities);
+        foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
+        _queryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _queryTimer.Tick += (_, _) => { _queryTimer.Stop(); RefreshNow(); };
     }
 
     public void Activate()
     {
         if (_activated) return;
         _activated = true;
-        Refresh();
+        RefreshNow();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -37,43 +46,67 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
 
     public ICollectionView RowsView { get; }
 
+    /// <summary>"All" plus the eight configured Europe cities; bound to the city filter.</summary>
+    public ObservableCollection<string> Cities { get; } = [];
+
     public ICommand RefreshCommand { get; }
 
     public ICommand ExportCommand { get; }
 
-    public string Container { get => _container; set { _container = value; OnPropertyChanged(); Refresh(); } }
+    public string Container { get => _container; set { _container = value; OnPropertyChanged(); ScheduleRefresh(); } }
 
-    public string City { get => _city; set { _city = value; OnPropertyChanged(); Refresh(); } }
+    public string City { get => _city; set { _city = value; OnPropertyChanged(); ScheduleRefresh(); } }
 
-    public string Item { get => _item; set { _item = value; OnPropertyChanged(); Refresh(); } }
+    public string Item { get => _item; set { _item = value; OnPropertyChanged(); ScheduleRefresh(); } }
 
     public string CsvPath { get; set; } = "storage-export.csv";
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
 
-    private void Refresh() => _ = RefreshAsync();
+    /// <summary>"All" is the no-city sentinel; the query logic still receives null for it.</summary>
+    private string? CityFilter =>
+        string.IsNullOrWhiteSpace(City) || string.Equals(City, AllCities, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : City.Trim();
+
+    private void RefreshNow() => _ = RefreshAsync();
+
+    private void ScheduleRefresh()
+    {
+        _queryTimer.Stop();
+        _queryTimer.Start();
+    }
 
     private async Task RefreshAsync()
     {
         var rows = await AppServices.History.QueryStorageAsync(
             AppServices.Sessions.CurrentCharacter,
             string.IsNullOrWhiteSpace(Container) ? null : Container.Trim(),
-            string.IsNullOrWhiteSpace(City) ? null : City.Trim(),
+            CityFilter,
             string.IsNullOrWhiteSpace(Item) ? null : Item.Trim()).ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
             Rows.ResetWith(rows);
             RowsView.Refresh();
-            Status = $"{Rows.Count} changes · balance {Rows.FirstOrDefault()?.Balance ?? 0}";
+            Status = $"Changes: {Rows.Count} | Balance: {(Rows.FirstOrDefault()?.Balance ?? 0):N0} | Period: All time";
         });
     }
 
     private void Export()
     {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = CsvPath,
+            DefaultExt = ".csv",
+            AddExtension = true,
+            Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*"
+        };
+        if (dialog.ShowDialog() != true) return;
+        CsvPath = dialog.FileName;
         var exported = AppServices.History.ExportStorageCsvAsync(CsvPath,
             AppServices.Sessions.CurrentCharacter,
             string.IsNullOrWhiteSpace(Container) ? null : Container.Trim(),
-            string.IsNullOrWhiteSpace(City) ? null : City.Trim(),
+            CityFilter,
             string.IsNullOrWhiteSpace(Item) ? null : Item.Trim()).GetAwaiter().GetResult();
         Status = $"Exported {exported} changes to {CsvPath}";
     }

@@ -1,12 +1,30 @@
 <UserControl x:Class="AlbionProfit.App.Views.JournalView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:journal="clr-namespace:AlbionProfit.App.Journal">
     <DockPanel Margin="20">
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+        <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
             <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Journal" />
             <Label Content="Period" Margin="18,0,0,0" Style="{StaticResource FormLabelStyle}" />
             <ComboBox Width="130" Style="{StaticResource FormComboBoxStyle}"
-                      ItemsSource="{Binding Periods}" SelectedItem="{Binding Period}" />
+                      ItemsSource="{Binding Periods}" SelectedItem="{Binding Period}">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock>
+                            <TextBlock.Style>
+                                <Style TargetType="{x:Type TextBlock}">
+                                    <Setter Property="Text" Value="{Binding}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding}" Value="{x:Static journal:JournalPeriod.All}">
+                                            <Setter Property="Text" Value="All time" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
             <Label Content="Character" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
             <ComboBox Width="160" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Characters}" SelectedItem="{Binding Character}" />
@@ -15,10 +33,10 @@
             <Button Margin="8,0,0,0" Content="Load more" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding LoadMoreCommand}" IsEnabled="{Binding HasMore}" />
             <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
-                       Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
-        </StackPanel>
+                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
+        </WrapPanel>
 
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+        <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
             <TextBlock Foreground="{StaticResource SolidColorBrush.Accent.Green.3}"
                        Text="{Binding Summary.Realized, StringFormat='Realized: {0:N0}'}" />
             <TextBlock Margin="20,0,0,0" Foreground="{StaticResource SolidColorBrush.Accent.Blue.2}"
@@ -27,30 +45,10 @@
                        Text="{Binding Summary.Count, StringFormat='Entries: {0}'}" />
             <TextBlock Margin="20,0,0,0" Foreground="{StaticResource SolidColorBrush.Text.2}"
                        Text="{Binding Summary.BestItem, StringFormat='Best item: {0}'}" />
-        </StackPanel>
-
-        <DataGrid ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
-                  AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="True"
-                  Background="{StaticResource SolidColorBrush.Background.7}"
-                  Foreground="{StaticResource SolidColorBrush.Text.1}"
-                  RowBackground="{StaticResource SolidColorBrush.Background.2}"
-                  GridLinesVisibility="Horizontal"
-                  HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
-                  BorderBrush="{StaticResource SolidColorBrush.Text.7}">
-            <DataGrid.Columns>
-                <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="170" />
-                <DataGridTextColumn Header="Character" Binding="{Binding CharacterId}" Width="130" />
-                <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="100" />
-                <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="170" />
-                <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="70" />
-                <DataGridTextColumn Header="Realized" Binding="{Binding RealizedSilver, StringFormat=N0}" Width="110" />
-                <DataGridTextColumn Header="Projected" Binding="{Binding ProjectedSilver, StringFormat=N0}" Width="110" />
-                <DataGridTextColumn Header="Notes" Binding="{Binding Notes}" Width="*" />
-            </DataGrid.Columns>
-        </DataGrid>
+        </WrapPanel>
 
         <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-            <StackPanel Orientation="Horizontal">
+            <WrapPanel Orientation="Horizontal">
                 <Label Content="Kind" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="90" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Draft.Kind}" />
                 <Label Content="Item" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
@@ -63,15 +61,50 @@
                 <TextBox Width="90" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Draft.Projected}" />
                 <Label Content="Notes" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="160" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Draft.Notes}" />
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+            </WrapPanel>
+            <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
                 <Button Content="Add" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding AddCommand}" />
-                <Button Margin="8,0,0,0" Content="Edit" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding EditCommand}" />
-                <Button Margin="8,0,0,0" Content="Delete" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding DeleteCommand}" />
+                <Button Margin="8,0,0,0" Content="Edit" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding EditCommand}" />
+                <Button Margin="8,0,0,0" Content="Delete" Style="{StaticResource DangerButtonStyle}" Command="{Binding DeleteCommand}" />
                 <TextBox Width="220" Margin="16,0,0,0" Style="{StaticResource FormTextBoxStyle}" Text="{Binding CsvPath}" />
-                <Button Margin="8,0,0,0" Content="Export" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ExportCommand}" />
-                <Button Margin="8,0,0,0" Content="Import" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ImportCommand}" />
-            </StackPanel>
+                <Button Margin="8,0,0,0" Content="Export" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ExportCommand}" />
+                <Button Margin="8,0,0,0" Content="Import" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ImportCommand}" />
+            </WrapPanel>
         </StackPanel>
+
+        <Grid>
+            <DataGrid x:Name="EntriesGrid" ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
+                      AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="True"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}"
+                      GridLinesVisibility="Horizontal"
+                      HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
+                      BorderBrush="{StaticResource SolidColorBrush.Text.7}">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="170" />
+                    <DataGridTextColumn Header="Character" Binding="{Binding CharacterId}" Width="130" />
+                    <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="100" />
+                    <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="170" />
+                    <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="70" />
+                    <DataGridTextColumn Header="Realized" Binding="{Binding RealizedSilver, StringFormat=N0}" Width="110" />
+                    <DataGridTextColumn Header="Projected" Binding="{Binding ProjectedSilver, StringFormat=N0}" Width="110" />
+                    <DataGridTextColumn Header="Notes" Binding="{Binding Notes}" Width="*" />
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <TextBlock IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Margin="16">
+                <TextBlock.Style>
+                    <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource ModuleDescriptionStyle}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Setter Property="Text" Value="No journal entries yet - record a trade or capture one." />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Items.Count, ElementName=EntriesGrid}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </Grid>
     </DockPanel>
 </UserControl>

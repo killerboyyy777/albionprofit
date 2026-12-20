@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Windows;
 using System.Windows.Input;
 using AlbionProfit.App.Common;
 using AlbionProfit.App.Data;
@@ -11,15 +13,15 @@ namespace AlbionProfit.App.ViewModels;
 public sealed class WatchlistViewModel : INotifyPropertyChanged
 {
     private string _itemId = "";
-    private string _city = "";
+    private string _city = "Bridgewatch";
     private int _quality = 1;
-    private long _maxBuy;
-    private double _minMargin;
+    private string _maxBuy = "0";
+    private string _minMargin = "0";
     private string _status = "Watchlist rules are per character.";
 
     public WatchlistViewModel()
     {
-        AddCommand = new RelayCommand(AddAsync);
+        AddCommand = new RelayCommand(AddAsync, ex => Status = $"Could not add rule: {ex.Message}");
         RemoveCommand = new RelayCommand(RemoveAsync, _ => Selected is not null);
         AppServices.Sessions.CharacterSwitched += (_, _) => UiDispatch.BeginInvoke(() => _ = RefreshAsync());
         _ = RefreshAsync();
@@ -28,6 +30,10 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public ResettableCollection<WatchRule> Rules { get; } = [];
+
+    public IReadOnlyList<string> Cities => AodpOptions.DefaultLocations;
+
+    public IReadOnlyList<int> Qualities => new[] { 1, 2, 3, 4, 5 };
 
     public ICommand AddCommand { get; }
 
@@ -41,9 +47,9 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
 
     public int Quality { get => _quality; set => SetProperty(ref _quality, value); }
 
-    public long MaxBuy { get => _maxBuy; set => SetProperty(ref _maxBuy, value); }
+    public string MaxBuy { get => _maxBuy; set => SetProperty(ref _maxBuy, value); }
 
-    public double MinMargin { get => _minMargin; set => SetProperty(ref _minMargin, value); }
+    public string MinMargin { get => _minMargin; set => SetProperty(ref _minMargin, value); }
 
     public string Status { get => _status; set => SetProperty(ref _status, value); }
 
@@ -54,15 +60,36 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
         UiDispatch.Invoke(() =>
         {
             Rules.ResetWith(rules);
-            Status = $"{Rules.Count} rules for {character}";
+            Status = Rules.Count == 0
+                ? string.IsNullOrWhiteSpace(character) ? "No rules yet - select a character" : $"No rules for {character} yet"
+                : $"{Rules.Count} rules for {character}";
         });
     }
 
     private async Task AddAsync()
     {
-        if (string.IsNullOrWhiteSpace(ItemId)) return;
+        var item = ItemId?.Trim() ?? "";
+        if (item.Length == 0)
+        {
+            Status = "Enter an item id to add a rule.";
+            return;
+        }
+
+        if (!TryParseMaxBuy(MaxBuy, out var maxBuy) || maxBuy < 0)
+        {
+            Status = "Max buy must be a whole number.";
+            return;
+        }
+
+        if (!TryParseMinMargin(MinMargin, out var minMargin) || minMargin < 0)
+        {
+            Status = "Min margin % must be a number.";
+            return;
+        }
+
+        var character = AppServices.ActiveCharacter?.Name ?? "";
         await AppServices.Watchlist.AddRuleAsync(new WatchRule(
-            AppServices.ActiveCharacter?.Name ?? "", ItemId.Trim(), Quality, City.Trim(), MaxBuy, MinMargin))
+            character, item, Quality, City?.Trim() ?? "", maxBuy, minMargin))
             .ConfigureAwait(true);
         await AppServices.RefreshWatchlistHotSetAsync().ConfigureAwait(true);
         await RefreshAsync().ConfigureAwait(true);
@@ -71,10 +98,29 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
     private async Task RemoveAsync()
     {
         if (Selected is null) return;
+        var answer = MessageBox.Show(
+            $"Remove the rule for {Selected.ItemId} (quality {Selected.Quality}, {Selected.City})?",
+            "Remove rule", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+
         await AppServices.Watchlist.RemoveRuleAsync(Selected.Character, Selected.ItemId, Selected.Quality, Selected.City)
             .ConfigureAwait(true);
         await AppServices.RefreshWatchlistHotSetAsync().ConfigureAwait(true);
         await RefreshAsync().ConfigureAwait(true);
+    }
+
+    private static bool TryParseMaxBuy(string? text, out long value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(text)) return true; // blank means no limit
+        return long.TryParse(text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out value);
+    }
+
+    private static bool TryParseMinMargin(string? text, out double value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(text)) return true; // blank means no limit
+        return double.TryParse(text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out value);
     }
 
     private void SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

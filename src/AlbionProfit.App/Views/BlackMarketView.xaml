@@ -7,7 +7,7 @@
             <Button Margin="18,0,0,0" Content="Scan" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding ScanCommand}" />
             <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
-                       Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
         </StackPanel>
 
         <Grid>
@@ -16,40 +16,40 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <DataGrid ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
+            <DataGrid x:Name="BlackMarketGrid" Grid.Row="0"
+                      ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
                       SelectionChanged="DataGrid_SelectionChanged"
-                      AutoGenerateColumns="False" CanUserSortColumns="True" IsReadOnly="True"
-                      Background="{StaticResource SolidColorBrush.Background.7}"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}"
-                      RowBackground="{StaticResource SolidColorBrush.Background.2}"
-                      AlternatingRowBackground="{StaticResource SolidColorBrush.Background.3}"
-                      GridLinesVisibility="Horizontal"
-                      HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
-                      BorderBrush="{StaticResource SolidColorBrush.Text.7}">
-                <DataGrid.ColumnHeaderStyle>
-                    <Style TargetType="DataGridColumnHeader">
-                        <Setter Property="Background" Value="{StaticResource SolidColorBrush.Background.5}" />
-                        <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.2}" />
-                        <Setter Property="BorderBrush" Value="{StaticResource SolidColorBrush.Text.7}" />
-                        <Setter Property="Padding" Value="6,4" />
-                    </Style>
-                </DataGrid.ColumnHeaderStyle>
+                      AutoGenerateColumns="False" CanUserSortColumns="True" IsReadOnly="True">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="180" />
                     <DataGridTextColumn Header="Buy (Caerleon)" Binding="{Binding BuyPrice, StringFormat=N0}" Width="120" />
-                    <DataGridTextColumn Header="BM buy order" Binding="{Binding SellPrice, StringFormat=N0}" Width="120" />
+                    <DataGridTextColumn Header="Black Market buy order" Binding="{Binding SellPrice, StringFormat=N0}" Width="120" />
                     <DataGridTextColumn Header="Net" Binding="{Binding NetProfit, StringFormat=N0}" Width="100" />
                     <DataGridTextColumn Header="ROI %" Binding="{Binding RoiPercent, StringFormat=F1}" Width="80" />
                     <DataGridTextColumn Header="Silver/h" Binding="{Binding SilverPerHour, StringFormat=N0}" Width="110" />
                 </DataGrid.Columns>
             </DataGrid>
 
+            <TextBlock Grid.Row="0" Text="No Black Market deals right now" HorizontalAlignment="Center"
+                       VerticalAlignment="Center" FontSize="14"
+                       Foreground="{StaticResource SolidColorBrush.Text.5}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Items.Count, ElementName=BlackMarketGrid}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+
             <Border Grid.Row="1" Margin="0,10,0,0" Padding="10"
-                    Background="{StaticResource SolidColorBrush.Background.2}"
                     BorderBrush="{StaticResource SolidColorBrush.Text.7}" BorderThickness="1">
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="Add to watchlist"
-                            Style="{StaticResource PrimaryButtonStyle}"
+                            Style="{StaticResource SecondaryButtonStyle}"
                             Command="{Binding AddToWatchlistCommand}" />
                     <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
                                Text="{Binding SelectedRow.ItemId, StringFormat='Detail: {0}', FallbackValue='Select a row'}" />

@@ -58,25 +58,26 @@ public sealed class TradeMonitorViewModel : INotifyPropertyChanged, IActivatable
 
         UiDispatch.Invoke(() =>
         {
-        Rows.ResetWith(trades);
-        RowsView.Refresh();
+            Rows.ResetWith(trades);
+            RowsView.Refresh();
 
-        Ranking.Clear();
-        foreach (var group in trades.GroupBy(trade => trade.ItemId, StringComparer.Ordinal)
-                     .Select(group => new ItemRanking(group.Key, group.Sum(trade => trade.Quantity),
-                         group.Sum(trade => (trade.PricePerUnit * trade.Quantity - trade.Tax)
-                                            * (trade.Kind == "purchase" ? -1 : 1))))
-                     .OrderByDescending(row => row.NetSilver))
-            Ranking.Add(group);
+            Ranking.Clear();
+            foreach (var group in trades.GroupBy(trade => trade.ItemId, StringComparer.Ordinal)
+                         .Select(group => new ItemRanking(group.Key, group.Sum(trade => trade.Quantity),
+                             group.Sum(trade => (trade.PricePerUnit * trade.Quantity - trade.Tax)
+                                                * (trade.Kind == "purchase" ? -1 : 1))))
+                         .OrderByDescending(row => row.NetSilver))
+                Ranking.Add(group);
 
-        ByHour.Clear();
-        foreach (var bucket in trades.GroupBy(trade => trade.Timestamp.Hour)
-                     .Select(group => new HourBucket(group.Key,
-                         group.Sum(trade => (trade.PricePerUnit * trade.Quantity - trade.Tax) * (trade.Kind == "purchase" ? -1 : 1)), group.Count()))
-                     .OrderBy(row => row.Hour))
-            ByHour.Add(bucket);
+            ByHour.Clear();
+            foreach (var bucket in trades.GroupBy(trade => trade.Timestamp.Hour)
+                         .Select(group => new HourBucket(group.Key,
+                             group.Sum(trade => (trade.PricePerUnit * trade.Quantity - trade.Tax) * (trade.Kind == "purchase" ? -1 : 1)), group.Count()))
+                         .OrderBy(row => row.Hour))
+                ByHour.Add(bucket);
 
-        Status = $"{trades.Count} trades · {Ranking.Count} items";
+            var period = MineOnly ? "This session" : "All time";
+            Status = $"Trades: {trades.Count} | Items: {Ranking.Count} | Period: {period}";
         });
     }
 

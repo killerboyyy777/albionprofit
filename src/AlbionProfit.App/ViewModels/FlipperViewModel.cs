@@ -12,6 +12,9 @@ using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.ViewModels;
 
+/// <summary>User-facing label paired with the exit gesture it selects.</summary>
+public sealed record ExitGestureOption(string Display, ExitGesture Value);
+
 public sealed class FlipperViewModel : INotifyPropertyChanged
 {
     private string _buyCity = "Bridgewatch";
@@ -24,12 +27,14 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
     public FlipperViewModel()
     {
         foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
+        ExitStrategies =
+        [
+            new ExitGestureOption("Fill buy order", ExitGesture.FillBuyOrder),
+            new ExitGestureOption("Post sell order", ExitGesture.PostSellOrder)
+        ];
         ScanCommand = new RelayCommand(ScanAsync);
         AddToWatchlistCommand = new RelayCommand(AddToWatchlistAsync, _ => SelectedRow is not null);
-        MarkTakenCommand = new RelayCommand(() =>
-        {
-            if (SelectedRow is not null) _ = AppServices.MarkTakenAsync("trade", SelectedRow.ItemId, SelectedRow.NetProfit);
-        });
+        MarkTakenCommand = new RelayCommand(MarkTakenAsync, _ => SelectedRow is not null);
         MarkPlacedCommand = new RelayCommand(() =>
         {
             if (SelectedRow is not null) _ = AppServices.MarkPlacedAsync("trade", SelectedRow.ItemId, SelectedRow.NetProfit);
@@ -39,7 +44,7 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public Array Gestures => Enum.GetValues<ExitGesture>();
+    public IReadOnlyList<ExitGestureOption> ExitStrategies { get; }
 
     public ObservableCollection<string> Cities { get; } = [];
 
@@ -78,8 +83,13 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
         get => _selectedRow;
         set
         {
-            if (SetProperty(ref _selectedRow, value))
-                (AddToWatchlistCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            if (!SetProperty(ref _selectedRow, value)) return;
+            (AddToWatchlistCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            (MarkTakenCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            (MarkPlacedCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            // The stability line belongs to the row the user is inspecting, not to row 0.
+            if (value is not null) _ = LoadStabilityAsync(value);
+            else StabilityText = "";
         }
     }
 
@@ -97,40 +107,47 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
 
     private async Task LoadStabilityAsync(FlipResult row)
     {
-        var query = new AlbionProfit.App.Data.AodpQuery
+        try
         {
-            Locations = [row.BuyCity, row.SellCity],
-            Qualities = [row.Quality],
-            TimeScale = "24",
-            Count = 21
-        };
-        var blocks = await AppServices.Aodp.GetHistoryDataAsync([row.ItemId], query).ConfigureAwait(true);
-        // One PriceDay needs both city averages for the same date, otherwise the replay
-        // sees a zero spread and reports 0% no matter how stable the route was.
-        var days = blocks
-            .Where(block => string.Equals(block.Location, row.BuyCity, StringComparison.Ordinal)
-                            || string.Equals(block.Location, row.SellCity, StringComparison.Ordinal))
-            .SelectMany(block => (block.Data ?? []).Select(point => new
+            var query = new AlbionProfit.App.Data.AodpQuery
             {
-                Date = DateTimeOffset.Parse(point.Timestamp, CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal).UtcDateTime.Date,
-                block.Location,
-                point.AvgPrice
-            }))
-            .GroupBy(point => point.Date)
-            .Select(group =>
-            {
-                var buy = group.FirstOrDefault(point => string.Equals(point.Location, row.BuyCity, StringComparison.Ordinal))?.AvgPrice ?? 0;
-                var sell = group.FirstOrDefault(point => string.Equals(point.Location, row.SellCity, StringComparison.Ordinal))?.AvgPrice ?? 0;
-                return new PriceDay(new DateTimeOffset(group.Key, TimeSpan.Zero), buy, sell);
-            })
-            .Where(day => day.Buy > 0 && day.Sell > 0)
-            .OrderBy(day => day.Date)
-            .ToArray();
-        var result = StabilityReplay.Replay(row.BuyPrice, row.SellPrice,
-            AppServices.Premium ? 0.04 : 0.08, days);
-        StabilityText = result.Days == 0 ? "Not enough history for a stability check"
-            : $"Profitable on {result.ProfitableDays}/{result.Days} recent days ({result.HitRate:P0})";
+                Locations = [row.BuyCity, row.SellCity],
+                Qualities = [row.Quality],
+                TimeScale = "24",
+                Count = 21
+            };
+            var blocks = await AppServices.Aodp.GetHistoryDataAsync([row.ItemId], query).ConfigureAwait(true);
+            // One PriceDay needs both city averages for the same date, otherwise the replay
+            // sees a zero spread and reports 0% no matter how stable the route was.
+            var days = blocks
+                .Where(block => string.Equals(block.Location, row.BuyCity, StringComparison.Ordinal)
+                                || string.Equals(block.Location, row.SellCity, StringComparison.Ordinal))
+                .SelectMany(block => (block.Data ?? []).Select(point => new
+                {
+                    Date = DateTimeOffset.Parse(point.Timestamp, CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal).UtcDateTime.Date,
+                    block.Location,
+                    point.AvgPrice
+                }))
+                .GroupBy(point => point.Date)
+                .Select(group =>
+                {
+                    var buy = group.FirstOrDefault(point => string.Equals(point.Location, row.BuyCity, StringComparison.Ordinal))?.AvgPrice ?? 0;
+                    var sell = group.FirstOrDefault(point => string.Equals(point.Location, row.SellCity, StringComparison.Ordinal))?.AvgPrice ?? 0;
+                    return new PriceDay(new DateTimeOffset(group.Key, TimeSpan.Zero), buy, sell);
+                })
+                .Where(day => day.Buy > 0 && day.Sell > 0)
+                .OrderBy(day => day.Date)
+                .ToArray();
+            var result = StabilityReplay.Replay(row.BuyPrice, row.SellPrice,
+                AppServices.Premium ? 0.04 : 0.08, days);
+            StabilityText = result.Days == 0 ? "Not enough history for a stability check"
+                : $"Profitable on {result.ProfitableDays}/{result.Days} recent days ({result.HitRate:P0})";
+        }
+        catch (Exception exception)
+        {
+            StabilityText = $"Stability check unavailable: {exception.Message}";
+        }
     }
 
     public async Task ScanAsync()
@@ -144,6 +161,7 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
 
         var profile = AppServices.ActiveCharacter ?? new CharacterProfile();
         Status = "Scanning snapshot…";
+        StabilityText = "";
         try
         {
             var results = await AppServices.Flipper.ScanAsync(
@@ -169,7 +187,21 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
             RowsView.Refresh();
             Status = $"{Rows.Count} allowed flips · {results.Count - Rows.Count} filtered out"
                      + (hidden > 0 ? $" · {hidden} hidden by doability" : "");
-            if (Rows.Count > 0) await LoadStabilityAsync(Rows[0]).ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            Status = exception.Message;
+        }
+    }
+
+    private async Task MarkTakenAsync()
+    {
+        var row = SelectedRow;
+        if (row is null) return;
+        try
+        {
+            await AppServices.MarkTakenAsync("trade", row.ItemId, row.NetProfit).ConfigureAwait(true);
+            Status = $"{row.ItemId} marked taken.";
         }
         catch (Exception exception)
         {

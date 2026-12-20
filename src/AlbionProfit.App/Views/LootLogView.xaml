@@ -6,34 +6,48 @@
             <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Loot Log" />
             <Label Content="Tier" Margin="18,0,0,0" Style="{StaticResource FormLabelStyle}" />
             <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TierFilter}" />
-            <Button Margin="10,0,0,0" Content="Refresh" Style="{StaticResource PrimaryButtonStyle}"
+            <Button Margin="10,0,0,0" Content="Refresh" Style="{StaticResource GhostButtonStyle}"
                     Command="{Binding RefreshCommand}" />
-            <Button Margin="8,0,0,0" Content="Export CSV" Style="{StaticResource PrimaryButtonStyle}"
+            <Button Margin="8,0,0,0" Content="Export CSV" Style="{StaticResource GhostButtonStyle}"
                     Command="{Binding ExportCommand}" />
             <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
-                       Foreground="{StaticResource SolidColorBrush.Text.3}" Text="{Binding Status}" />
+                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
         </StackPanel>
         <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="2*" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <DataGrid Grid.Column="0" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
-                      IsReadOnly="True" CanUserSortColumns="True"
-                      Background="{StaticResource SolidColorBrush.Background.7}"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}"
-                      RowBackground="{StaticResource SolidColorBrush.Background.2}"
-                      GridLinesVisibility="Horizontal"
-                      HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}">
-                <DataGrid.Columns>
-                    <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="150" />
-                    <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="170" />
-                    <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="60" />
-                    <DataGridTextColumn Header="Looter" Binding="{Binding LooterName}" Width="130" />
-                    <DataGridTextColumn Header="From" Binding="{Binding VictimName}" Width="130" />
-                    <DataGridTextColumn Header="Value" Binding="{Binding Value, StringFormat=N0}" Width="100" />
-                </DataGrid.Columns>
-            </DataGrid>
+            <Grid Grid.Column="0">
+                <DataGrid x:Name="LootGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
+                          IsReadOnly="True" CanUserSortColumns="True"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}"
+                          GridLinesVisibility="Horizontal"
+                          HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="150" />
+                        <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="170" />
+                        <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="60" />
+                        <DataGridTextColumn Header="Looter" Binding="{Binding LooterName}" Width="130" />
+                        <DataGridTextColumn Header="Victim" Binding="{Binding VictimName}" Width="130" />
+                        <DataGridTextColumn Header="Value" Binding="{Binding Value, StringFormat=N0}" Width="100" />
+                    </DataGrid.Columns>
+                </DataGrid>
+                <TextBlock Text="No loot events yet. Capture a loot event, or change the tier filter to see entries."
+                           Foreground="{StaticResource SolidColorBrush.Text.4}" TextWrapping="Wrap"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Items.Count, ElementName=LootGrid}" Value="0">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
             <StackPanel Grid.Column="1" Margin="14,0,0,0">
                 <TextBlock Foreground="{StaticResource SolidColorBrush.Accent.Blue.2}" Text="Per player" />
                 <ItemsControl ItemsSource="{Binding Players}">
@@ -41,7 +55,7 @@
                         <DataTemplate>
                             <TextBlock Foreground="{StaticResource SolidColorBrush.Text.2}">
                                 <TextBlock.Text>
-                                    <MultiBinding StringFormat="{}{0} · {1} items · {2:N0}">
+                                    <MultiBinding StringFormat="Player: {0} | Items: {1} | Value: {2:N0}">
                                         <Binding Path="Player" />
                                         <Binding Path="Items" />
                                         <Binding Path="Value" />

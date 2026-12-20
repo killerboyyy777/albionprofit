@@ -29,19 +29,19 @@
         <Grid Grid.Row="0" Style="{StaticResource MainHeader.Root}" MouseLeftButtonDown="Header_MouseLeftButtonDown" MouseMove="Header_MouseMove" MouseLeftButtonUp="Header_MouseLeftButtonUp">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="210" />
+                <ColumnDefinition Width="330" />
                 <ColumnDefinition Width="230" />
             </Grid.ColumnDefinitions>
             <Grid Grid.ColumnSpan="3" Style="{StaticResource MainHeader.Background}" />
 
             <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="14,0,0,0">
-                <Label Content="ALBION PROFIT" Style="{StaticResource MainWindow.Title}" />
+                <Label Content="AlbionProfit" Style="{StaticResource MainWindow.Title}" />
                 <ComboBox Width="170" Margin="16,0,0,0" VerticalAlignment="Center"
                           ItemsSource="{Binding Characters}" DisplayMemberPath="Name"
                           SelectedItem="{Binding ActiveCharacter}"
                           ToolTip="Active character (manual switch)" />
                 <Label Margin="14,0,0,0" VerticalAlignment="Center"
-                       Content="{Binding CharacterStatusText, FallbackValue=NO_CHARACTER}"
+                       Content="{Binding CharacterStatusText, FallbackValue=None}"
                        Style="{StaticResource HeaderStyle.Tracking.Content}" />
                 <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
                            Foreground="{StaticResource SolidColorBrush.Accent.Yellow.1}"
@@ -53,23 +53,23 @@
                     <TextBlock Text="STATUS" Style="{StaticResource MainHeaderStatus.Title}" />
                     <StackPanel Style="{StaticResource MainHeaderStatus.Row}" Tag="{Binding IsCaptureDetected}">
                         <Ellipse Style="{StaticResource MainHeaderStatus.Dot}" />
-                        <TextBlock Text="{Binding CaptureStatusText, FallbackValue=CAPTURE__OFFLINE}"
-                                   Style="{StaticResource MainHeaderStatus.Text}" />
+                        <TextBlock Text="{Binding CaptureStatusText, FallbackValue=Offline}"
+                                   Style="{StaticResource MainHeaderStatus.Text}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                     </StackPanel>
                     <StackPanel Style="{StaticResource MainHeaderStatus.Row}" Tag="{Binding IsServerDetected}">
                         <Ellipse Style="{StaticResource MainHeaderStatus.Dot}" />
-                        <TextBlock Text="{Binding ServerStatusText, FallbackValue=SERVER}"
-                                   Style="{StaticResource MainHeaderStatus.Text}" />
+                        <TextBlock Text="{Binding ServerStatusText, FallbackValue=Europe}"
+                                   Style="{StaticResource MainHeaderStatus.Text}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                     </StackPanel>
                     <StackPanel Style="{StaticResource MainHeaderStatus.Row}" Tag="{Binding IsCharacterDetected}">
                         <Ellipse Style="{StaticResource MainHeaderStatus.Dot}" />
-                        <TextBlock Text="{Binding CharacterStatusText, FallbackValue=CHARACTER__UNDETECTED}"
-                                   Style="{StaticResource MainHeaderStatus.Text}" />
+                        <TextBlock Text="{Binding CharacterStatusText, FallbackValue=NotDetected}"
+                                   Style="{StaticResource MainHeaderStatus.Text}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                     </StackPanel>
-                    <StackPanel Style="{StaticResource MainHeaderStatus.Row}" Tag="{Binding IsLocationDetected}">
+                    <StackPanel Style="{StaticResource MainHeaderStatus.Row}" Tag="{Binding IsLocationDetected}" Visibility="Collapsed">
                         <Ellipse Style="{StaticResource MainHeaderStatus.Dot}" />
-                        <TextBlock Text="{Binding LocationStatusText, FallbackValue=LOCATION__UNDETECTED}"
-                                   Style="{StaticResource MainHeaderStatus.Text}" />
+                        <TextBlock Text="{Binding LocationStatusText, FallbackValue=Unknown}"
+                                   Style="{StaticResource MainHeaderStatus.Text}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                     </StackPanel>
                 </StackPanel>
             </Grid>
@@ -77,14 +77,15 @@
             <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right"
                         VerticalAlignment="Top" Margin="0,4,8,0">
                 <Button Content="{Binding AlertCount}" ContentStringFormat="Alerts: {0}" Margin="0,0,6,0"
-                        Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ShowAlertsCommand}" />
+                        Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ShowAlertsCommand}"
+                        AutomationProperties.Name="{Binding AlertCount, StringFormat='Alerts: {0}'}" />
                 <Button x:Name="MinimizeButton" Content="0" Style="{StaticResource WindowButtonStyle}"
                         Click="MinimizeButton_Click" ToolTip="Minimize (Alt+M)"
                         AutomationProperties.Name="Minimize" />
-                <Button x:Name="MaximizedButton" Content="1" Style="{StaticResource WindowButtonStyle}"
+                <Button x:Name="MaximizedButton" Style="{StaticResource MaximizeButtonStyle}"
                         Click="MaximizeButton_Click" ToolTip="Maximize or restore (Alt+X)"
                         AutomationProperties.Name="Maximize or restore" />
-                <Button Content="r" Style="{StaticResource WindowButtonStyle}"
+                <Button Content="r" Style="{StaticResource CloseButtonStyle}"
                         Click="CloseButton_Click" ToolTip="Close (Alt+C)"
                         AutomationProperties.Name="Close" />
             </StackPanel>
@@ -102,11 +103,13 @@
 
         <Border Grid.Row="2" Style="{StaticResource FooterStyle}">
             <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="AlbionProfit - GPL-3.0"
+                           Style="{StaticResource FooterTextStyle}" />
                 <TextBlock DockPanel.Dock="Left"
-                           Text="{Binding ServerStatusText, StringFormat='AlbionProfit · {0} · GPL-3.0'}"
+                           Text="{Binding ServerStatusText, StringFormat='Server: {0}'}"
                            Style="{StaticResource FooterTextStyle}" />
                 <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
-                           Text="In-app alerts only · all processing local"
+                           Text="In-app alerts only. All processing local."
                            Style="{StaticResource FooterTextStyle}" />
             </DockPanel>
         </Border>

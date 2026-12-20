@@ -53,6 +53,7 @@
                                        VerticalAlignment="Center" Padding="5,0,0,0" />
                             <TextBlock x:Name="Icon" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
                                        Width="32" FontSize="18" TextAlignment="Center"
+                                       FontFamily="Segoe UI Symbol"
                                        Foreground="{StaticResource SolidColorBrush.Text.5}"
                                        VerticalAlignment="Center" Margin="8,0,4,0" />
                             <Label x:Name="Text" Height="40" Content="{TemplateBinding Header}"
@@ -68,6 +69,15 @@
                         </Trigger>
                         <Trigger Property="IsSelected" Value="False">
                             <Setter TargetName="Pipe" Property="Visibility" Value="Hidden" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Pipe" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="Icon" Property="Foreground" Value="{StaticResource SolidColorBrush.Accent.Blue.2}" />
+                            <Setter TargetName="Text" Property="Foreground" Value="{StaticResource SolidColorBrush.Text.2}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="Pipe" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="Icon" Property="Foreground" Value="{StaticResource SolidColorBrush.Accent.Blue.2}" />
                         </Trigger>
                         <DataTrigger Binding="{Binding DataContext.IsNavigationMenuOpen, RelativeSource={RelativeSource AncestorType=TabControl}}" Value="False">
                             <Setter TargetName="Icon" Property="Visibility" Value="Visible" />

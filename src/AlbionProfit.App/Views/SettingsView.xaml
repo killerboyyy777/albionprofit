@@ -1,82 +1,84 @@
 <UserControl x:Class="AlbionProfit.App.Views.SettingsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <StackPanel Margin="28">
-        <TextBlock Text="Settings" Style="{StaticResource ModuleTitleStyle}" />
-        <TextBlock Margin="0,10,0,0" Style="{StaticResource ModuleDescriptionStyle}"
-                   Text="Capture source: Npcap adapters or raw sockets, like Statistics Analysis. Backends are injected; Npcap still needs the ported packet library and administrator rights." />
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="28">
+            <TextBlock Text="Settings" Style="{StaticResource ModuleTitleStyle}" />
+            <TextBlock Margin="0,10,0,0" Style="{StaticResource ModuleDescriptionStyle}"
+                       Text="AlbionProfit reads market prices from the official Albion Online API, so every tool works right away. Live in-game capture is optional: Npcap is only needed if you want orders and wallet updates streamed straight from the game." />
 
-        <TextBlock Margin="0,6,0,0" Style="{StaticResource ModuleDescriptionStyle}"
-                   Text="{Binding BackendStatus}" TextWrapping="Wrap" />
-        <CheckBox Margin="0,12,0,0" Content="Start capture at launch (on by default)" IsChecked="{Binding StartCapture}"
-                  Foreground="{StaticResource SolidColorBrush.Text.1}" />
-        <TextBlock Margin="0,6,0,0" Style="{StaticResource ModuleDescriptionStyle}"
-                   Text="If no capture backend is available the toolkit keeps working from REST market data; the status below shows why." />
-        <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
-            <Label Content="Packet source" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"
-                      ItemsSource="{Binding Providers}" SelectedItem="{Binding Provider}" />
-            <Button Margin="14,0,0,0" Content="Start capture" Style="{StaticResource PrimaryButtonStyle}"
-                    Command="{Binding StartCommand}" />
-            <Button Margin="8,0,0,0" Content="Stop" Style="{StaticResource PrimaryButtonStyle}"
-                    Command="{Binding StopCommand}" />
+            <TextBlock Margin="0,6,0,0" Style="{StaticResource ModuleDescriptionStyle}"
+                       Text="{Binding BackendStatus}" TextWrapping="Wrap" />
+            <CheckBox Margin="0,12,0,0" Content="Start capture at launch (on by default)" IsChecked="{Binding StartCapture}"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            <TextBlock Margin="0,6,0,0" Style="{StaticResource ModuleDescriptionStyle}"
+                       Text="If live capture is not available, the toolkit keeps working from market data supplied by the official API. The status line above explains why." />
+            <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
+                <Label Content="Packet source" Style="{StaticResource FormLabelStyle}" />
+                <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"
+                          ItemsSource="{Binding Providers}" SelectedItem="{Binding Provider}" />
+                <Button Margin="14,0,0,0" Content="Start capture" Style="{StaticResource PrimaryButtonStyle}"
+                        Command="{Binding StartCommand}" />
+                <Button Margin="8,0,0,0" Content="Stop" Style="{StaticResource SecondaryButtonStyle}"
+                        Command="{Binding StopCommand}" />
+            </StackPanel>
+
+            <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                       Text="Game lifecycle (all off by default)" />
+            <CheckBox Content="Start AlbionProfit with Albion" IsChecked="{Binding StartWithGame}"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            <CheckBox Margin="0,6,0,0" Content="Close AlbionProfit when Albion closes"
+                      IsChecked="{Binding CloseWithGame}" IsEnabled="{Binding IsCloseEnabled}"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            <CheckBox Margin="0,6,0,0" Content="Start at Windows login (minimized)"
+                      IsChecked="{Binding StartAtLogin}"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+
+            <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                       Text="Retention (on by default)" />
+            <StackPanel Orientation="Horizontal">
+                <Label Content="Keep days" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding RetentionDays}" />
+                <CheckBox Margin="14,0,0,0" Content="Keep forever" IsChecked="{Binding KeepForever}"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            </StackPanel>
+            <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                       Text="Deal scanner (per account)" />
+            <StackPanel Orientation="Horizontal">
+                <Label Content="Interval s" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Alerts.ScanIntervalSeconds}" />
+                <Label Content="Min profit" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="90" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Alerts.MinProfit}" />
+                <Label Content="Min ROI %" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Alerts.MinRoi}" />
+                <Button Margin="12,0,0,0" Content="Save alerts" Style="{StaticResource PrimaryButtonStyle}"
+                        Command="{Binding SaveAlertsCommand}" />
+            </StackPanel>
+            <WrapPanel Margin="0,6,0,0">
+                <CheckBox Content="Flipper" IsChecked="{Binding Alerts.Flipper}" Margin="0,0,12,0"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                <CheckBox Content="Black Market" IsChecked="{Binding Alerts.BlackMarket}" Margin="0,0,12,0"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                <CheckBox Content="Crafting" IsChecked="{Binding Alerts.Crafting}" Margin="0,0,12,0"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                <CheckBox Content="Refining" IsChecked="{Binding Alerts.Refining}" Margin="0,0,12,0"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                <CheckBox Content="Island" IsChecked="{Binding Alerts.Island}" Margin="0,0,12,0"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                <CheckBox Content="Transport" IsChecked="{Binding Alerts.Transport}" Margin="0,0,12,0"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                <CheckBox Content="Optimizer" IsChecked="{Binding Alerts.Optimizer}" Margin="0,0,12,0"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                <CheckBox Content="Enchanting" IsChecked="{Binding Alerts.Enchanting}" Margin="0,0,12,0"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                <CheckBox Content="Laborers" IsChecked="{Binding Alerts.Laborers}"
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            </WrapPanel>
+
+            <TextBlock Margin="0,16,0,0" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                       Text="{Binding Version, StringFormat='AlbionProfit {0}'}" />
+            <TextBlock Margin="0,8,0,0" Style="{StaticResource StatusTextStyle}"
+                       Text="{Binding Status}" />
         </StackPanel>
-
-        <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
-                   Text="Game lifecycle (all off by default)" />
-        <CheckBox Content="Start AlbionProfit with Albion" IsChecked="{Binding StartWithGame}"
-                  Foreground="{StaticResource SolidColorBrush.Text.1}" />
-        <CheckBox Margin="0,6,0,0" Content="Close AlbionProfit when Albion closes"
-                  IsChecked="{Binding CloseWithGame}" IsEnabled="{Binding IsCloseEnabled}"
-                  Foreground="{StaticResource SolidColorBrush.Text.1}" />
-        <CheckBox Margin="0,6,0,0" Content="Start at Windows login (minimized)"
-                  IsChecked="{Binding StartAtLogin}"
-                  Foreground="{StaticResource SolidColorBrush.Text.1}" />
-
-                <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
-                   Text="Retention (on by default)" />
-        <StackPanel Orientation="Horizontal">
-            <Label Content="Keep days" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding RetentionDays}" />
-            <CheckBox Margin="14,0,0,0" Content="Keep forever" IsChecked="{Binding KeepForever}"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
-        </StackPanel>
-<TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
-                   Text="Deal scanner (per account)" />
-        <StackPanel Orientation="Horizontal">
-            <Label Content="Interval s" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Alerts.ScanIntervalSeconds}" />
-            <Label Content="Min profit" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="90" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Alerts.MinProfit}" />
-            <Label Content="Min ROI %" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Alerts.MinRoi}" />
-            <Button Margin="12,0,0,0" Content="Save alerts" Style="{StaticResource PrimaryButtonStyle}"
-                    Command="{Binding SaveAlertsCommand}" />
-        </StackPanel>
-        <WrapPanel Margin="0,6,0,0">
-            <CheckBox Content="Flipper" IsChecked="{Binding Alerts.Flipper}" Margin="0,0,12,0"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <CheckBox Content="Black Market" IsChecked="{Binding Alerts.BlackMarket}" Margin="0,0,12,0"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <CheckBox Content="Crafting" IsChecked="{Binding Alerts.Crafting}" Margin="0,0,12,0"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <CheckBox Content="Refining" IsChecked="{Binding Alerts.Refining}" Margin="0,0,12,0"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <CheckBox Content="Island" IsChecked="{Binding Alerts.Island}" Margin="0,0,12,0"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <CheckBox Content="Transport" IsChecked="{Binding Alerts.Transport}" Margin="0,0,12,0"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <CheckBox Content="Optimizer" IsChecked="{Binding Alerts.Optimizer}" Margin="0,0,12,0"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <CheckBox Content="Enchanting" IsChecked="{Binding Alerts.Enchanting}" Margin="0,0,12,0"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <CheckBox Content="Laborers" IsChecked="{Binding Alerts.Laborers}"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
-        </WrapPanel>
-
-        <TextBlock Margin="0,16,0,0" Foreground="{StaticResource SolidColorBrush.Text.3}"
-                   Text="{Binding Version, StringFormat='AlbionProfit {0}'}" />
-        <TextBlock Margin="0,8,0,0" Foreground="{StaticResource SolidColorBrush.Accent.Green.3}"
-                   Text="{Binding Status}" TextWrapping="Wrap" />
-    </StackPanel>
+    </ScrollViewer>
 </UserControl>
