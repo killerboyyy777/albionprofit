@@ -404,7 +404,9 @@ public sealed class JournalStore : IAsyncDisposable
             await using (var ambiguous = _connection.CreateCommand())
             {
                 ambiguous.CommandText =
-                    "SELECT session_id FROM journal_sessions GROUP BY session_id HAVING COUNT(DISTINCT character_name) > 1";
+                    // A NULL owner is its own owner: COUNT(DISTINCT) would ignore it and
+                    // wrongly leave an unattributed entry deletable by the named session.
+                    "SELECT session_id FROM journal_sessions GROUP BY session_id HAVING COUNT(DISTINCT COALESCE(character_name, char(1))) > 1";
                 await using var reader = await ambiguous.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                 while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 {
@@ -432,7 +434,7 @@ public sealed class JournalStore : IAsyncDisposable
                     deleteOrphans.Transaction = transaction;
                     deleteOrphans.CommandText = """
                         DELETE FROM journal_entries WHERE session_id = $session AND character_name = ''
-                          AND (SELECT COUNT(DISTINCT s.character_name) FROM journal_sessions s
+                          AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1))) FROM journal_sessions s
                                WHERE s.session_id = journal_entries.session_id) = 1;
                         """;
                     deleteOrphans.Parameters.AddWithValue("$session", session);
@@ -1019,9 +1021,8 @@ public sealed class JournalStore : IAsyncDisposable
                                     AND s.character_name IS NOT NULL AND s.character_name <> ''
                                   LIMIT 1), '')
                     WHERE character_name = ''
-                      AND (SELECT COUNT(DISTINCT s.character_name) FROM journal_sessions s
-                           WHERE s.session_id = journal_entries.session_id
-                             AND s.character_name IS NOT NULL AND s.character_name <> '') = 1;
+                      AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1))) FROM journal_sessions s
+                           WHERE s.session_id = journal_entries.session_id) = 1;
                     """;
                 backfill.ExecuteNonQuery();
             }
@@ -1103,7 +1104,7 @@ public sealed class JournalStore : IAsyncDisposable
 
         WITH bases(basis) AS (VALUES ('Realized'), ('Projected'))
         INSERT INTO journal_period_totals(period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
-        SELECT 'session', session_id, b.basis, character_name,
+        SELECT 'session', COALESCE(session_id, ''), b.basis, COALESCE(character_name, ''),
                SUM(CASE WHEN (b.basis = 'Realized' AND realized_silver <> 0)
                               OR (b.basis = 'Projected' AND projected_silver <> 0) THEN 1 ELSE 0 END),
                SUM(CASE WHEN b.basis = 'Realized' THEN realized_silver ELSE projected_silver END),
@@ -1111,11 +1112,11 @@ public sealed class JournalStore : IAsyncDisposable
                SUM(CASE WHEN b.basis = 'Projected' THEN projected_silver ELSE 0 END),
                MAX(ts_ms)
         FROM journal_entries CROSS JOIN bases b
-        GROUP BY session_id, character_name, b.basis;
+        GROUP BY COALESCE(session_id, ''), COALESCE(character_name, ''), b.basis;
 
         WITH bases(basis) AS (VALUES ('Realized'), ('Projected'))
         INSERT INTO journal_period_totals(period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
-        SELECT 'month', printf('%04d-%02d', year, month), b.basis, character_name,
+        SELECT 'month', printf('%04d-%02d', year, month), b.basis, COALESCE(character_name, ''),
                SUM(CASE WHEN (b.basis = 'Realized' AND realized_silver <> 0)
                               OR (b.basis = 'Projected' AND projected_silver <> 0) THEN 1 ELSE 0 END),
                SUM(CASE WHEN b.basis = 'Realized' THEN realized_silver ELSE projected_silver END),
@@ -1123,11 +1124,11 @@ public sealed class JournalStore : IAsyncDisposable
                SUM(CASE WHEN b.basis = 'Projected' THEN projected_silver ELSE 0 END),
                MAX(ts_ms)
         FROM journal_entries CROSS JOIN bases b
-        GROUP BY year, month, character_name, b.basis;
+        GROUP BY year, month, COALESCE(character_name, ''), b.basis;
 
         WITH bases(basis) AS (VALUES ('Realized'), ('Projected'))
         INSERT INTO journal_period_totals(period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
-        SELECT 'year', printf('%04d', year), b.basis, character_name,
+        SELECT 'year', printf('%04d', year), b.basis, COALESCE(character_name, ''),
                SUM(CASE WHEN (b.basis = 'Realized' AND realized_silver <> 0)
                               OR (b.basis = 'Projected' AND projected_silver <> 0) THEN 1 ELSE 0 END),
                SUM(CASE WHEN b.basis = 'Realized' THEN realized_silver ELSE projected_silver END),
@@ -1135,11 +1136,11 @@ public sealed class JournalStore : IAsyncDisposable
                SUM(CASE WHEN b.basis = 'Projected' THEN projected_silver ELSE 0 END),
                MAX(ts_ms)
         FROM journal_entries CROSS JOIN bases b
-        GROUP BY year, character_name, b.basis;
+        GROUP BY year, COALESCE(character_name, ''), b.basis;
 
         WITH bases(basis) AS (VALUES ('Realized'), ('Projected'))
         INSERT INTO journal_period_totals(period, period_key, basis, character_name, entries, profit, revenue, cost, updated_ts_ms)
-        SELECT 'all', 'all', b.basis, character_name,
+        SELECT 'all', 'all', b.basis, COALESCE(character_name, ''),
                SUM(CASE WHEN (b.basis = 'Realized' AND realized_silver <> 0)
                               OR (b.basis = 'Projected' AND projected_silver <> 0) THEN 1 ELSE 0 END),
                SUM(CASE WHEN b.basis = 'Realized' THEN realized_silver ELSE projected_silver END),
@@ -1147,7 +1148,7 @@ public sealed class JournalStore : IAsyncDisposable
                SUM(CASE WHEN b.basis = 'Projected' THEN projected_silver ELSE 0 END),
                MAX(ts_ms)
         FROM journal_entries CROSS JOIN bases b
-        GROUP BY character_name, b.basis;
+        GROUP BY COALESCE(character_name, ''), b.basis;
         """;
 
     public ValueTask DisposeAsync()

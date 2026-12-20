@@ -517,7 +517,8 @@ public sealed class AuditRoundFinalTests
             }
             await using var store = new JournalStore(path);
             var row = Assert.Single(await store.QueryDetailedAsync(session: "mix"));
-            Assert.Equal("Alice", row.CharacterId);
+            // NULL is its own owner, so the entry stays unattributed and undeletable.
+            Assert.Equal("", row.CharacterId);
         }
         finally
         {
@@ -596,6 +597,99 @@ public sealed class AuditRoundFinalTests
                 command.CommandText =
                     "SELECT COUNT(*) FROM journal_sessions WHERE character_name = 'Alice' AND closed_utc IS NULL";
                 Assert.Equal(1L, (long) command.ExecuteScalar()!);
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { File.Delete(path); }
+            catch (IOException) { /* handle may linger briefly */ }
+        }
+    }
+
+    [Fact]
+    public async Task NullOwnerIsCountedSoUnattributedEntrySurvivesNamedExpiredSession()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"albionprofit-null-owner-count-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var raw = new Microsoft.Data.Sqlite.SqliteConnection(
+                new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path }.ToString()))
+            {
+                raw.Open();
+                using var command = raw.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE journal_entries(id INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER, ts_iso TEXT,
+                        session_id TEXT, character_name TEXT, year INTEGER, month INTEGER, module TEXT, item_id TEXT,
+                        basis TEXT, quantity REAL, revenue REAL, cost REAL, profit REAL, note TEXT, kind TEXT,
+                        group_id TEXT, realized_silver REAL, projected_silver REAL);
+                    CREATE TABLE journal_period_totals(period TEXT, period_key TEXT, basis TEXT, character_name TEXT,
+                        entries INTEGER, profit REAL, revenue REAL, cost REAL, updated_ts_ms INTEGER,
+                        PRIMARY KEY(period, period_key, basis, character_name));
+                    CREATE TABLE journal_sessions(character_name TEXT, session_id TEXT, started_utc TEXT, closed_utc TEXT);
+                    CREATE TABLE journal_meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+                    INSERT INTO journal_meta(name, value) VALUES ('buckets_built', '1');
+                    INSERT INTO journal_sessions VALUES (NULL, 'mix', '2025-01-01T00:00:00Z', NULL);
+                    INSERT INTO journal_sessions VALUES ('Alice', 'mix', '2025-01-01T00:00:00Z', '2025-01-02T00:00:00Z');
+                    INSERT INTO journal_entries(ts_ms, ts_iso, session_id, character_name, year, month, module,
+                        item_id, basis, quantity, revenue, cost, profit, note, kind, group_id,
+                        realized_silver, projected_silver) VALUES (1735689600000, '2025-01-01T00:00:00Z',
+                        'mix', '', 2025, 1, 'manual', 'T4_CLOTH', 'Realized', 1, 100, 0, 100, '', 'manual',
+                        'g1', 100, 0);
+                    """;
+                command.ExecuteNonQuery();
+            }
+            await using (var store = new JournalStore(path))
+            {
+                Assert.Single(await store.QueryDetailedAsync(character: "", session: "mix"));
+                await store.PruneSessionsWithEntriesAsync(Now.AddDays(-365));
+                Assert.Single(await store.QueryDetailedAsync(session: "mix")); // NULL owner protected it
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { File.Delete(path); }
+            catch (IOException) { /* handle may linger briefly */ }
+        }
+    }
+
+    [Fact]
+    public async Task RebuildToleratesNullEntryCharacterAndSession()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"albionprofit-null-entry-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var raw = new Microsoft.Data.Sqlite.SqliteConnection(
+                new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path }.ToString()))
+            {
+                raw.Open();
+                using var command = raw.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE journal_entries(id INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER, ts_iso TEXT,
+                        session_id TEXT, character_name TEXT, year INTEGER, month INTEGER, module TEXT, item_id TEXT,
+                        basis TEXT, quantity REAL, revenue REAL, cost REAL, profit REAL, note TEXT, kind TEXT,
+                        group_id TEXT, realized_silver REAL, projected_silver REAL);
+                    CREATE TABLE journal_period_totals(period TEXT, period_key TEXT, basis TEXT, character_name TEXT,
+                        entries INTEGER, profit REAL, revenue REAL, cost REAL, updated_ts_ms INTEGER,
+                        PRIMARY KEY(period, period_key, basis, character_name));
+                    CREATE TABLE journal_sessions(character_name TEXT, session_id TEXT, started_utc TEXT, closed_utc TEXT,
+                        PRIMARY KEY(character_name, session_id));
+                    INSERT INTO journal_entries(ts_ms, ts_iso, session_id, character_name, year, month, module,
+                        item_id, basis, quantity, revenue, cost, profit, note, kind, group_id,
+                        realized_silver, projected_silver) VALUES
+                        (1735689600000, '2025-01-01T00:00:00Z', NULL, NULL, 2025, 1, 'manual', 'T4_CLOTH',
+                         'Realized', 1, 100, 0, 100, '', 'manual', 'g1', 100, 0),
+                        (1735776000000, '2025-01-02T00:00:00Z', 's1', NULL, 2025, 1, 'manual', 'T4_WOOD',
+                         'Realized', 1, 50, 0, 50, '', 'manual', 'g2', 50, 0);
+                    """;
+                command.ExecuteNonQuery();
+            }
+            await using (var store = new JournalStore(path))
+            {
+                var summary = await store.GetSummaryAsync(JournalPeriod.All, "all");
+                Assert.Equal(150, summary.RealizedProfit);
+                Assert.Equal(2, summary.Entries);
             }
         }
         finally
