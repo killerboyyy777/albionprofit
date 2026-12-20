@@ -44,6 +44,15 @@ public sealed class OpportunityCollector
             requiredIslandSize, requiredLaborerSlots, quality, origin, requiredMaterialQuantities));
     }
 
+    private static IReadOnlyDictionary<string, long> Slice(IReadOnlyDictionary<string, long> source,
+        IEnumerable<string> keys)
+    {
+        var result = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var key in keys)
+            if (source.TryGetValue(key, out var value)) result[key] = value;
+        return result;
+    }
+
     private static CraftInput CraftInputFor(string id, IReadOnlyDictionary<string, long> prices,
         AccountSettings account) => new()
     {
@@ -90,17 +99,26 @@ public sealed class OpportunityCollector
         AccountSettings account, string server, TimeSpan time, CancellationToken ct)
     {
         var samples = AppServices.CraftCatalog.Recipes.Keys.Take(5).ToArray();
+        var trees = samples.ToDictionary(id => id,
+            id => AppServices.CraftCatalog.ResolveTree(id), StringComparer.Ordinal);
+        var allIds = trees.Values.SelectMany(lines => lines.Select(line => line.Id))
+            .Concat(samples).Distinct(StringComparer.Ordinal).ToArray();
+        // One market read per collection pass, sliced per recipe below.
+        var pricesByItem = await SnapshotPrices.LoadAsync(AppServices.Market, server, allIds, null, ct)
+            .ConfigureAwait(true);
+        var bmByItem = await SnapshotPrices.BuyOrdersAsync(
+            AppServices.Market, server, samples, "Black Market", ct).ConfigureAwait(true);
         foreach (var id in samples)
         {
             try
             {
-                var lines = AppServices.CraftCatalog.ResolveTree(id);
+                var lines = trees[id];
                 var materials = lines.Select(line => line.Id).Distinct().ToArray();
                 var quantities = lines.GroupBy(line => line.Id)
                     .ToDictionary(group => group.Key, group => group.Sum(line => line.Count), StringComparer.Ordinal);
-                var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, materials, null, ct).ConfigureAwait(true);
-                var exits = await SnapshotPrices.LoadAsync(AppServices.Market, server, [id], null, ct).ConfigureAwait(true);
-                var bm = await SnapshotPrices.BuyOrderAsync(AppServices.Market, server, id, "Black Market", ct).ConfigureAwait(true);
+                var prices = Slice(pricesByItem, materials);
+                var exits = Slice(pricesByItem, [id]);
+                var bm = bmByItem.GetValueOrDefault(id);
                 var input = CraftInputFor(id, prices, account) with { BmBuyPrice = bm, CitySellPrice = exits.GetValueOrDefault(id) };
                 var craft = CraftingCalculator.Calculate(input, AppServices.CraftCatalog);
                 if (craft.MissingMaterial is not null) continue; // never rank an incomplete cost
@@ -125,14 +143,20 @@ public sealed class OpportunityCollector
         var bases = AppServices.CraftCatalog.EnchantRequirements.Keys
             .Where(key => key.Contains('@', StringComparison.Ordinal))
             .Select(key => key.Split('@')[0]).Distinct().Take(5).ToArray();
+        var requirementIds = AppServices.CraftCatalog.EnchantRequirements.Values
+            .Select(requirement => requirement.ResourceId).ToArray();
+        var allPriceIds = bases
+            .SelectMany(id => Enumerable.Range(0, 4).Select(level => level == 0 ? id : $"{id}@{level}"))
+            .Concat(requirementIds).Distinct(StringComparer.Ordinal).ToArray();
+        var allPrices = await SnapshotPrices.LoadAsync(AppServices.Market, server, allPriceIds, null, ct)
+            .ConfigureAwait(true);
         foreach (var id in bases)
         {
             try
             {
                 var priceIds = Enumerable.Range(0, 4).Select(level => level == 0 ? id : $"{id}@{level}")
-                    .Concat(AppServices.CraftCatalog.EnchantRequirements.Values.Select(requirement => requirement.ResourceId))
-                    .Distinct().ToArray();
-                var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, priceIds, null, ct).ConfigureAwait(true);
+                    .Concat(requirementIds).Distinct(StringComparer.Ordinal).ToArray();
+                var prices = Slice(allPrices, priceIds);
                 var chain = EnchantCalculator.CalculateChain(id, prices, AppServices.CraftCatalog, AppServices.Premium);
                 if (!chain.AllPricesKnown) continue; // incomplete chains must not reach the optimizer
                 var requirements = chain.Steps
@@ -204,12 +228,17 @@ public sealed class OpportunityCollector
     private async Task AddTransportAsync(List<Opportunity> target, DateTimeOffset now, string[] ids,
         AccountSettings account, CharacterProfile profile, string server, CancellationToken ct)
     {
-        foreach (var id in ids.Take(5))
+        var targets = ids.Take(5).ToArray();
+        var pricesByItem = await SnapshotPrices.LoadAsync(
+            AppServices.Market, server, targets, "Bridgewatch", ct).ConfigureAwait(true);
+        var sellByItem = await SnapshotPrices.BuyOrdersAsync(
+            AppServices.Market, server, targets, "Black Market", ct).ConfigureAwait(true);
+        foreach (var id in targets)
         {
             try
             {
-                var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, [id], "Bridgewatch", ct).ConfigureAwait(true);
-                var sell = await SnapshotPrices.BuyOrderAsync(AppServices.Market, server, id, "Black Market", ct).ConfigureAwait(true);
+                var prices = pricesByItem;
+                var sell = sellByItem.GetValueOrDefault(id);
                 var route = new TransportRoute("Bridgewatch", "Black Market", id, prices.GetValueOrDefault(id),
                     sell, 1, profile.CarryWeight, profile.Budget, AppServices.Premium, false,
                     TimeSpan.FromHours(1), 2);

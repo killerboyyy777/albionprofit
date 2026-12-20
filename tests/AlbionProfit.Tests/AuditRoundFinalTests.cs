@@ -146,6 +146,36 @@ public sealed class AuditRoundFinalTests
     }
 
     [Fact]
+    public async Task BatchedQuoteLookupsMatchPerItemLookups()
+    {
+        var time = new FakeTimeSource();
+        await using var store = new MarketStore(":memory:", time);
+        var observed = time.UtcNow;
+        var ids = new[] { "T4_CLOTH", "T4_WOOD", "T5_BAG" };
+        var expiry = (observed + TimeSpan.FromHours(1)).ToUnixTimeMilliseconds();
+        var quotes = ids.Select((id, index) => new MarketQuote("europe", id, "Bridgewatch", 1,
+            100 + index * 50, observed, 90 + index * 50, observed, observed, QuoteSource.Rest, expiry))
+            .Concat(ids.Select((id, index) => new MarketQuote("europe", id, "Black Market", 1,
+                0, null, 200 + index * 50, observed, observed, QuoteSource.Rest, expiry)))
+            .ToArray();
+        await store.UpsertQuotesAsync(quotes);
+
+        var batched = await SnapshotPrices.LoadAsync(store, "europe", ids);
+        foreach (var id in ids)
+        {
+            var single = await SnapshotPrices.LoadAsync(store, "europe", [id]);
+            Assert.Equal(single.GetValueOrDefault(id), batched.GetValueOrDefault(id));
+        }
+
+        var batchedBuy = await SnapshotPrices.BuyOrdersAsync(store, "europe", ids, "Black Market");
+        foreach (var id in ids)
+        {
+            var singleBuy = await SnapshotPrices.BuyOrderAsync(store, "europe", id, "Black Market");
+            Assert.Equal(singleBuy, batchedBuy.GetValueOrDefault(id));
+        }
+    }
+
+    [Fact]
     public void ResettableCollectionRaisesOneReset()
     {
         var collection = new ResettableCollection<int>();

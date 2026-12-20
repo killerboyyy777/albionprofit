@@ -80,6 +80,24 @@ public static class SnapshotPrices
         return Cleaner.BlackMarket(live > 0 ? live : null, null, null, normal).Value;
     }
 
+    /// <summary>Batch equivalent of BuyOrderAsync: one quote query for many item ids.</summary>
+    public static async Task<IReadOnlyDictionary<string, long>> BuyOrdersAsync(
+        MarketStore store, string server, IReadOnlyList<string> itemIds, string city,
+        CancellationToken cancellationToken = default)
+    {
+        if (itemIds.Count == 0) return new Dictionary<string, long>(StringComparer.Ordinal);
+        var quotes = await store.GetQuotesAsync(server, itemIds, [city], [1], cancellationToken).ConfigureAwait(false);
+        var normals = await store.GetNormalsAsync(server, cancellationToken).ConfigureAwait(false);
+        var bestByItem = quotes.Where(quote => quote.BuyPriceMax > 0)
+            .GroupBy(quote => quote.ItemId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Max(quote => quote.BuyPriceMax), StringComparer.Ordinal);
+        return itemIds.Distinct(StringComparer.Ordinal).ToDictionary(
+            id => id,
+            id => Cleaner.BlackMarket(bestByItem.TryGetValue(id, out var live) && live > 0 ? live : null,
+                null, null, Normal(normals, id, 1)).Value,
+            StringComparer.Ordinal);
+    }
+
     private static long Normal(IReadOnlyDictionary<string, MarketNormal> normals, string itemId, int quality) =>
         normals.GetValueOrDefault(MarketQuote.KeyFor(itemId, "", quality))?.Normal ?? 0;
 
