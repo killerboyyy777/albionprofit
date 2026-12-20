@@ -24,8 +24,11 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         Weights = new OptimizerWeights();
         AppServices.Sessions.CharacterSwitched += (_, _) =>
         {
-            if (!_activated) return; // no stale work before the module is first shown
+            // The Dashboard ranks through RecalculateAsync even before activation,
+            // so invalidation must happen regardless of whether the tab was shown.
+            _weightsLoaded = false;
             Interlocked.Increment(ref _generation);
+            if (!_activated) return;
             UiDispatch.BeginInvoke(() =>
             {
                 _ = ReloadWeightsAsync();

@@ -178,16 +178,14 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     {
         var filter = Filter();
         var rows = await AppServices.JournalService.QueryAsync(filter, limit: VisibleLimit).ConfigureAwait(true);
-        var best = rows.OrderByDescending(entry => entry.RealizedSilver + entry.ProjectedSilver).FirstOrDefault();
+        // KPIs must cover every entry, not just the currently loaded page.
+        var summary = await AppServices.JournalService.SummaryAsync(filter).ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
             Rows.ResetWith(rows);
             RowsView.Refresh();
             HasMore = rows.Count >= VisibleLimit;
-            // Summary comes from the rows already fetched; no second query needed.
-            Summary = new JournalSummary(
-                rows.Sum(entry => entry.RealizedSilver), rows.Sum(entry => entry.ProjectedSilver),
-                rows.Count, best?.ItemId ?? "", best?.RealizedSilver + best?.ProjectedSilver ?? 0);
+            Summary = summary;
             Status = $"{Rows.Count} entries · {Period} · {Character}";
         });
     }

@@ -336,42 +336,50 @@ public sealed class JournalStore : IAsyncDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var sessions = new List<string>();
+            // session_id is only unique per character; deleting by id alone can wipe
+            // another character's open session with the same id.
+            var sessions = new List<(string Character, string Session)>();
             await using (var select = _connection.CreateCommand())
             {
                 select.CommandText =
-                    "SELECT session_id FROM journal_sessions WHERE closed_utc IS NOT NULL AND closed_utc < $cutoff";
+                    "SELECT character_name, session_id FROM journal_sessions WHERE closed_utc IS NOT NULL AND closed_utc < $cutoff";
                 select.Parameters.AddWithValue("$cutoff", Format(cutoff));
                 await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                 while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                    sessions.Add(reader.GetString(0));
+                    sessions.Add((reader.GetString(0), reader.GetString(1)));
             }
 
             using var transaction = _connection.BeginTransaction();
-            foreach (var session in sessions)
+            foreach (var (character, session) in sessions)
             {
                 await using var deleteEntries = _connection.CreateCommand();
                 deleteEntries.Transaction = transaction;
-                deleteEntries.CommandText = "DELETE FROM journal_entries WHERE session_id = $session";
+                deleteEntries.CommandText =
+                    "DELETE FROM journal_entries WHERE session_id = $session AND character_name = $character";
                 deleteEntries.Parameters.AddWithValue("$session", session);
+                deleteEntries.Parameters.AddWithValue("$character", character);
                 await deleteEntries.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
                 await using var deleteBucket = _connection.CreateCommand();
                 deleteBucket.Transaction = transaction;
                 deleteBucket.CommandText =
-                    "DELETE FROM journal_period_totals WHERE period = 'session' AND period_key = $session";
+                    "DELETE FROM journal_period_totals WHERE period = 'session' AND period_key = $session AND character_name = $character";
                 deleteBucket.Parameters.AddWithValue("$session", session);
+                deleteBucket.Parameters.AddWithValue("$character", character);
                 await deleteBucket.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
                 await using var deleteSession = _connection.CreateCommand();
                 deleteSession.Transaction = transaction;
                 deleteSession.CommandText =
-                    "DELETE FROM journal_sessions WHERE session_id = $session AND closed_utc IS NOT NULL";
+                    "DELETE FROM journal_sessions WHERE session_id = $session AND character_name = $character AND closed_utc IS NOT NULL";
                 deleteSession.Parameters.AddWithValue("$session", session);
+                deleteSession.Parameters.AddWithValue("$character", character);
                 await deleteSession.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
+            // Buckets must be rebuilt inside the same transaction: otherwise a crash
+            // between Commit and rebuild leaves stale totals with no repair marker.
+            RebuildBuckets(transaction);
             transaction.Commit();
-            RebuildBuckets(); // month/year/all totals lost their contributions too
         }
         finally
         {
@@ -492,11 +500,17 @@ public sealed class JournalStore : IAsyncDisposable
     private void RebuildBuckets()
     {
         using var transaction = _connection.BeginTransaction();
+        RebuildBuckets(transaction);
+        transaction.Commit();
+    }
+
+    /// <summary>Rebuilds using an existing transaction so deletes and buckets commit atomically.</summary>
+    private void RebuildBuckets(SqliteTransaction transaction)
+    {
         using var command = _connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = RebuildSql;
         command.ExecuteNonQuery();
-        transaction.Commit();
     }
 
     private async Task ExecuteAsync(string sql, Action<SqliteCommand> configure, CancellationToken cancellationToken)

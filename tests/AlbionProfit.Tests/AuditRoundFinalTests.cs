@@ -6,6 +6,7 @@ using AlbionProfit.App.Common;
 using AlbionProfit.App.Data;
 using AlbionProfit.App.Journal;
 using AlbionProfit.App.Services;
+using AlbionProfit.App.ViewModels;
 using Xunit;
 
 namespace AlbionProfit.Tests;
@@ -227,7 +228,7 @@ public sealed class AuditRoundFinalTests
                 await store.StartSessionAsync("Alice", "old", Now.AddDays(-400));
                 await store.CloseSessionAsync("Alice", "old", Now.AddDays(-399));
                 await store.AddAsync(new NewJournalEntry(Now.AddDays(-400), "old", "manual", "T4_CLOTH",
-                    ProfitBasis.Realized, 1, 100, 0, ""));
+                    ProfitBasis.Realized, 1, 100, 0, ""), "Alice", "old");
                 await store.StartSessionAsync("Alice", "open", Now.AddDays(-400));
                 await store.PruneSessionsWithEntriesAsync(Now.AddDays(-365));
 
@@ -284,6 +285,52 @@ public sealed class AuditRoundFinalTests
             try { File.Delete(path); }
             catch (IOException) { /* handle may linger briefly after checkpoint */ }
         }
+    }
+
+    [Fact]
+    public async Task PruneOnlyDeletesTheCharacterThatOwnsTheExpiredSession()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"albionprofit-shared-session-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using (var store = new JournalStore(path))
+            {
+                await store.StartSessionAsync("Alice", "shared", Now.AddDays(-400));
+                await store.CloseSessionAsync("Alice", "shared", Now.AddDays(-399));
+                await store.StartSessionAsync("Bob", "shared", Now.AddDays(-400));
+                await store.AddAsync(new NewJournalEntry(Now.AddDays(-400), "shared", "manual", "T4_CLOTH",
+                    ProfitBasis.Realized, 1, 100, 0, ""), "Alice", "shared");
+                await store.AddAsync(new NewJournalEntry(Now.AddDays(-399), "shared", "manual", "T4_WOOD",
+                    ProfitBasis.Realized, 1, 250, 0, ""), "Bob", "shared");
+
+                await store.PruneSessionsWithEntriesAsync(Now.AddDays(-365));
+
+                Assert.Empty(await store.QueryDetailedAsync(character: "Alice", session: "shared"));
+                Assert.Single(await store.QueryDetailedAsync(character: "Bob", session: "shared"));
+                Assert.Equal("shared", await store.GetOpenSessionAsync("Bob"));
+                var summary = await store.GetSummaryAsync(JournalPeriod.All, "all");
+                Assert.Equal(250, summary.RealizedProfit); // buckets rebuilt in the same pass
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { File.Delete(path); }
+            catch (IOException) { /* handle may linger briefly */ }
+        }
+    }
+
+    [Fact]
+    public async Task SummaryCoversEntriesBeyondTheGridPage()
+    {
+        await using var store = new JournalStore(":memory:");
+        var service = new JournalService(store);
+        for (var i = 0; i < JournalViewModel.PageSize + 5; i++)
+            await service.AddAsync(new JournalEntryInput("manual", Now.AddMinutes(i), "Alice", "s1",
+                "T4_CLOTH", 1, 1, 0, ""));
+        var summary = await service.SummaryAsync(new JournalFilter());
+        Assert.Equal(JournalViewModel.PageSize + 5, summary.Count);
+        Assert.Equal(JournalViewModel.PageSize + 5, summary.Realized);
     }
 
     [Fact]
