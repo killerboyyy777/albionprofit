@@ -12,6 +12,7 @@ namespace AlbionProfit.App.ViewModels;
 
 public sealed class BlackMarketViewModel : INotifyPropertyChanged
 {
+    private readonly SelectionDebouncer _selection;
     private FlipResult? _selectedRow;
     private string _status = "Caerleon buy orders to Black Market buy orders.";
 
@@ -20,7 +21,16 @@ public sealed class BlackMarketViewModel : INotifyPropertyChanged
         ScanCommand = new RelayCommand(ScanAsync);
         AddToWatchlistCommand = new RelayCommand(AddToWatchlistAsync, _ => SelectedRow is not null);
         RowsView = CollectionViewSource.GetDefaultView(Rows);
+        _selection = new SelectionDebouncer(async (itemId, cancellationToken) =>
+        {
+            await AppServices.Snapshots.GetQuotesAsync([itemId], cancellationToken: cancellationToken)
+                .ConfigureAwait(true);
+            await AppServices.Snapshots.RefreshHotSetAsync([itemId], cancellationToken).ConfigureAwait(true);
+        });
     }
+
+    /// <summary>Inspecting a row fetches a fresh quote and folds the item into the hot set.</summary>
+    public void NotifySelectionChanged() => _selection.Select(SelectedRow?.ItemId);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

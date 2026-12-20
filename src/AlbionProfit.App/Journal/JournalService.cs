@@ -29,6 +29,14 @@ public sealed class JournalService
     public Task<int> DeleteAsync(string groupId, CancellationToken cancellationToken = default) =>
         _store.DeleteGroupAsync(groupId, cancellationToken);
 
+    public Task StartSessionAsync(string characterName, string sessionId, DateTimeOffset startedUtc,
+        CancellationToken cancellationToken = default) =>
+        _store.StartSessionAsync(characterName, sessionId, startedUtc, cancellationToken);
+
+    public Task CloseSessionAsync(string characterName, string sessionId, DateTimeOffset closedUtc,
+        CancellationToken cancellationToken = default) =>
+        _store.CloseSessionAsync(characterName, sessionId, closedUtc, cancellationToken);
+
     public async Task<IReadOnlyList<JournalDetail>> QueryAsync(
         JournalFilter filter, CancellationToken cancellationToken = default, int limit = 0)
     {

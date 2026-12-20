@@ -7,8 +7,11 @@ internal sealed class FakeTimeSource : ITimeSource
 {
     private readonly object _gate = new();
     private readonly List<PendingDelay> _pending = [];
-    private DateTimeOffset _utcNow = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+    private DateTimeOffset _utcNow;
     private long _timestamp;
+
+    public FakeTimeSource(DateTimeOffset? start = null) =>
+        _utcNow = start ?? new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
 
     public DateTimeOffset UtcNow
     {

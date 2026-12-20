@@ -12,24 +12,12 @@ public sealed class EventStore : IAsyncDisposable
     /// <summary>Grid queries return at most this many recent rows; exports need a full SQL reader.</summary>
     public const int GridRowLimit = 500;
 
-    private readonly SqliteConnection _connection;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SqliteDatabase _db;
 
     public EventStore(string databasePath)
     {
-        _connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Pooling = false
-        }.ToString());
-        _connection.Open();
-        if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
-        {
-            using var pragma = _connection.CreateCommand();
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
-            pragma.ExecuteNonQuery();
-        }
-        using var create = _connection.CreateCommand();
+        _db = new SqliteDatabase(databasePath, SqlitePragmaMode.WalNormal);
+        using var create = _db.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS trade_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,10 +59,10 @@ public sealed class EventStore : IAsyncDisposable
 
     public async Task AddTradeAsync(TradeEvent trade, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 INSERT INTO trade_events(character, session_id, ts_ms, kind, item_id, qty, price, tax, mail_id)
                 VALUES ($character, $session, $ts, $kind, $item, $qty, $price, $tax, $mail);
@@ -92,7 +80,7 @@ public sealed class EventStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -121,10 +109,10 @@ public sealed class EventStore : IAsyncDisposable
             parameters.Add(("$mstart", (object)start)); parameters.Add(("$mend", (object)end));
         }
 
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 SELECT character, session_id, ts_ms, kind, item_id, qty, price, tax, mail_id FROM trade_events
                 """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT " + (limit > 0 ? limit.ToString(CultureInfo.InvariantCulture) : "-1");
@@ -139,17 +127,17 @@ public sealed class EventStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task<bool> HasRecentLootAsync(string fingerprint, DateTimeOffset since,
         CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = "SELECT 1 FROM loot_events WHERE fingerprint = $f AND ts_ms >= $since LIMIT 1";
             command.Parameters.AddWithValue("$f", fingerprint);
             command.Parameters.AddWithValue("$since", since.ToUnixTimeMilliseconds());
@@ -157,17 +145,17 @@ public sealed class EventStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task<bool> AddLootAsync(LootEvent loot, string fingerprint, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             // Check and insert under one gate with a sliding 120-second window.
-            await using var check = _connection.CreateCommand();
+            await using var check = _db.CreateCommand();
             check.CommandText = """
                 SELECT 1 FROM loot_events
                 WHERE fingerprint = $fp AND ts_ms BETWEEN $from AND $to LIMIT 1;
@@ -177,7 +165,7 @@ public sealed class EventStore : IAsyncDisposable
             check.Parameters.AddWithValue("$to", loot.Timestamp.AddSeconds(120).ToUnixTimeMilliseconds());
             if (await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null) return false;
 
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 INSERT INTO loot_events(character, session_id, ts_ms, item_id, qty, looter, looter_guild,
                     looter_alliance, victim, victim_guild, victim_alliance, is_group, value, fingerprint)
@@ -203,7 +191,7 @@ public sealed class EventStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -217,10 +205,10 @@ public sealed class EventStore : IAsyncDisposable
         if (session is not null) { conditions.Add("session_id = $session"); parameters.Add(("$session", session)); }
         if (itemPrefix is not null) { conditions.Add("item_id LIKE $item"); parameters.Add(("$item", itemPrefix + "%")); }
 
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 SELECT character, session_id, ts_ms, item_id, qty, looter, looter_guild, looter_alliance,
                        victim, victim_guild, victim_alliance, is_group, value FROM loot_events
@@ -238,7 +226,7 @@ public sealed class EventStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -276,10 +264,10 @@ public sealed class EventStore : IAsyncDisposable
     /// <summary>Deletes captured events older than the cutoff. Call under retention policy.</summary>
     public async Task<int> PruneAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 DELETE FROM trade_events WHERE ts_ms < $cutoff;
                 DELETE FROM loot_events WHERE ts_ms < $cutoff;
@@ -289,14 +277,9 @@ public sealed class EventStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
-    public ValueTask DisposeAsync()
-    {
-        _connection.Dispose();
-        _gate.Dispose();
-        return ValueTask.CompletedTask;
-    }
+    public ValueTask DisposeAsync() => _db.DisposeAsync();
 }

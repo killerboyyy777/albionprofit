@@ -12,24 +12,12 @@ public sealed class HistoryStore : IAsyncDisposable
     /// <summary>Grid queries return at most this many recent rows; exports need a full SQL reader.</summary>
     public const int GridRowLimit = 500;
 
-    private readonly SqliteConnection _connection;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SqliteDatabase _db;
 
     public HistoryStore(string databasePath)
     {
-        _connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Pooling = false
-        }.ToString());
-        _connection.Open();
-        if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
-        {
-            using var pragma = _connection.CreateCommand();
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
-            pragma.ExecuteNonQuery();
-        }
-        using var create = _connection.CreateCommand();
+        _db = new SqliteDatabase(databasePath, SqlitePragmaMode.WalNormal);
+        using var create = _db.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS storage_changes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,10 +54,10 @@ public sealed class HistoryStore : IAsyncDisposable
 
     public async Task AddStorageAsync(StorageChange change, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 INSERT INTO storage_changes(character, session_id, ts_ms, container, city, item_id, delta, balance)
                 VALUES ($character, $session, $ts, $container, $city, $item, $delta, $balance);
@@ -86,16 +74,16 @@ public sealed class HistoryStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task<long> GetBalanceAsync(string character, string itemId, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 SELECT COALESCE(SUM(delta), 0) FROM storage_changes WHERE character = $character AND item_id = $item;
                 """;
@@ -105,7 +93,7 @@ public sealed class HistoryStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -120,10 +108,10 @@ public sealed class HistoryStore : IAsyncDisposable
         if (city is not null) { conditions.Add("city = $city"); parameters.Add(("$city", city)); }
         if (item is not null) { conditions.Add("item_id LIKE $item"); parameters.Add(("$item", item + "%")); }
 
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 SELECT character, session_id, ts_ms, container, city, item_id, delta, balance FROM storage_changes
                 """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT " + (limit > 0 ? limit.ToString(CultureInfo.InvariantCulture) : "-1");
@@ -138,16 +126,16 @@ public sealed class HistoryStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task AddGatheringAsync(GatheringRecord record, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 INSERT INTO gathering_records(character, session_id, ts_ms, item_id, tier, enchant, qty, zone, value)
                 VALUES ($character, $session, $ts, $item, $tier, $enchant, $qty, $zone, $value);
@@ -165,7 +153,7 @@ public sealed class HistoryStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -181,10 +169,10 @@ public sealed class HistoryStore : IAsyncDisposable
         if (item is not null) { conditions.Add("item_id LIKE $item"); parameters.Add(("$item", item + "%")); }
         if (since.HasValue) { conditions.Add("ts_ms >= $since"); parameters.Add(("$since", since.Value.ToUnixTimeMilliseconds())); }
 
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 SELECT character, session_id, ts_ms, item_id, tier, enchant, qty, zone, value FROM gathering_records
                 """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT " + (limit > 0 ? limit.ToString(CultureInfo.InvariantCulture) : "-1");
@@ -200,7 +188,7 @@ public sealed class HistoryStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -232,10 +220,10 @@ public sealed class HistoryStore : IAsyncDisposable
     /// <summary>Deletes storage/gathering history older than the cutoff.</summary>
     public async Task<int> PruneAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 DELETE FROM storage_changes WHERE ts_ms < $cutoff;
                 DELETE FROM gathering_records WHERE ts_ms < $cutoff;
@@ -245,14 +233,9 @@ public sealed class HistoryStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
-    public ValueTask DisposeAsync()
-    {
-        _connection.Dispose();
-        _gate.Dispose();
-        return ValueTask.CompletedTask;
-    }
+    public ValueTask DisposeAsync() => _db.DisposeAsync();
 }

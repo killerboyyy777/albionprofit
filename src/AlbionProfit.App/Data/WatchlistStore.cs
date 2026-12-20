@@ -6,25 +6,13 @@ namespace AlbionProfit.App.Data;
 /// <summary>Persisted watchlist ids; folded into the hot set on every refresh.</summary>
 public sealed class WatchlistStore : IAsyncDisposable
 {
-    private readonly SqliteConnection _connection;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SqliteDatabase _db;
 
     public WatchlistStore(string databasePath)
     {
-        _connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Pooling = false
-        }.ToString());
-        _connection.Open();
-        if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
-        {
-            using var pragma = _connection.CreateCommand();
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
-            pragma.ExecuteNonQuery();
-        }
+        _db = new SqliteDatabase(databasePath, SqlitePragmaMode.Wal);
 
-        using var create = _connection.CreateCommand();
+        using var create = _db.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS watchlist (
                 item_id   TEXT PRIMARY KEY,
@@ -46,10 +34,10 @@ public sealed class WatchlistStore : IAsyncDisposable
     public async Task AddAsync(string itemId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(itemId)) return;
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 INSERT INTO watchlist(item_id, added_utc) VALUES ($item, $added)
                 ON CONFLICT(item_id) DO NOTHING;
@@ -61,32 +49,32 @@ public sealed class WatchlistStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task<bool> RemoveAsync(string itemId, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = "DELETE FROM watchlist WHERE item_id = $item";
             command.Parameters.AddWithValue("$item", itemId);
             return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task<IReadOnlyList<string>> ListAsync(CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = "SELECT item_id FROM watchlist ORDER BY added_utc DESC";
             var ids = new List<string>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -95,17 +83,17 @@ public sealed class WatchlistStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task AddRuleAsync(WatchRule rule, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var transaction = _connection.BeginTransaction();
-            await using var command = _connection.CreateCommand();
+            using var transaction = _db.Connection.BeginTransaction();
+            await using var command = _db.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
                 INSERT INTO watch_rules(character, item_id, quality, city, max_buy, min_margin)
@@ -115,7 +103,7 @@ public sealed class WatchlistStore : IAsyncDisposable
                 """;
             AddRuleParameters(command, rule);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            await using var legacy = _connection.CreateCommand();
+            await using var legacy = _db.CreateCommand();
             legacy.Transaction = transaction;
             legacy.CommandText = """
                 INSERT INTO watchlist(item_id, added_utc) VALUES ($item, $added)
@@ -129,16 +117,16 @@ public sealed class WatchlistStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task<IReadOnlyList<WatchRule>> ListRulesAsync(string character, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 SELECT character, item_id, quality, city, max_buy, min_margin FROM watch_rules
                 WHERE character = $character ORDER BY item_id, city;
@@ -153,17 +141,17 @@ public sealed class WatchlistStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task<bool> RemoveRuleAsync(string character, string itemId, int quality, string city,
         CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 DELETE FROM watch_rules
                 WHERE character = $character AND item_id = $item AND quality = $quality AND city = $city;
@@ -176,13 +164,13 @@ public sealed class WatchlistStore : IAsyncDisposable
             if (removed)
             {
                 // The legacy watchlist row exists only while at least one rule uses the item.
-                await using var check = _connection.CreateCommand();
+                await using var check = _db.CreateCommand();
                 check.Transaction = command.Transaction;
                 check.CommandText = "SELECT 1 FROM watch_rules WHERE item_id = $item LIMIT 1;";
                 check.Parameters.AddWithValue("$item", itemId);
                 if (await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null)
                 {
-                    await using var legacy = _connection.CreateCommand();
+                    await using var legacy = _db.CreateCommand();
                     legacy.Transaction = command.Transaction;
                     legacy.CommandText = "DELETE FROM watchlist WHERE item_id = $item;";
                     legacy.Parameters.AddWithValue("$item", itemId);
@@ -193,7 +181,7 @@ public sealed class WatchlistStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -207,10 +195,5 @@ public sealed class WatchlistStore : IAsyncDisposable
         command.Parameters.AddWithValue("$margin", rule.MinMarginPercent);
     }
 
-    public ValueTask DisposeAsync()
-    {
-        _connection.Dispose();
-        _gate.Dispose();
-        return ValueTask.CompletedTask;
-    }
+    public ValueTask DisposeAsync() => _db.DisposeAsync();
 }

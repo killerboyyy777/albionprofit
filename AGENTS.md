@@ -16,6 +16,7 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 - `src/AlbionProfit.App/Data/` — AODP client, rate limiter, SQLite market cache, snapshots, dataset downloader, item catalogue and watchlist.
 - `src/AlbionProfit.App/Calc/` — flip/sniper/craft/refining/cooking/enchant/labourer/island/transport calculators, opportunity collector, optimizer and store, snapshot/Black Market scanners, craft and island catalogs, history statistics.
 - `src/AlbionProfit.App/Capture/` — Photon parser/protocol ported from Statistics Analysis (GPL-3.0), event bus, host and handlers.
+- `src/AlbionProfit.App/SqliteDatabase.cs` — one connection/gate per store, pragma modes, migration helper and the shutdown checkpoint registry; `Services/ModuleCatalog.cs` — ordered module metadata with view factories.
 - `src/AlbionProfit.App/Views/`, `Styles/`, `Common/` — native WPF shell ported or adapted from Statistics Analysis (GPL-3.0); each ported file carries an origin header.
 - `src/AlbionProfit.App/Profile/` — account settings, per-character profiles, gameinfo resolver and `CharacterSessionTracker`.
 - `src/AlbionProfit.App/Journal/` — journal store. Its schema is a durable contract.
@@ -73,6 +74,10 @@ Native WPF on `net8.0-windows` with `UseWPF`; the web project is gone. The shell
 ## Character and session invariant
 
 Account settings are shared; character settings are per name. `CharacterSessionTracker` owns the active character: a detected in-game change always wins over a manual pin, closes the previous character's session, starts a new one, updates the header, refreshes the hot set and stamps later events. Journal rows and period buckets carry the character and session; combined views sum across characters but never mix sessions. Capture integrations implement `ICharacterChangeSource` and call `ObserveLiveOrderAsync(..., characterName)`.
+
+## Shared infrastructure invariants
+
+Every SQLite store composes one `SqliteDatabase` instead of opening its own connection, gate and pragmas; each store keeps its original pragma mode (some WAL + synchronous NORMAL, some WAL only, lifecycle settings none) and its own SQL, migrations and gate scope. File-backed databases register for `SqliteDatabase.CheckpointAll()`, so shutdown checkpoints live stores rather than a hard-coded filename list. Time-dependent stores take `ITimeSource` and initialize any clock-relative window from it, never from `DateTimeOffset.UtcNow`. All journal writes, including character session start/close, go through `JournalService`; `JournalStore` remains the storage adapter. The shell builds navigation from `ModuleCatalog` records (title, glyph, description, view model, view factory), and view code-behind contains no business refreshes — selection behaviour lives in the view model. `IEventBus.PublishAsync` documents its bounded-queue contract: a full or disposed bus drops the event, completes the task successfully and counts it in `DroppedCount`, so a completed task is not proof of delivery.
 
 ## Installer invariants
 

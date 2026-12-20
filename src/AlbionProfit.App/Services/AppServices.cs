@@ -462,20 +462,7 @@ public static class AppServices
     /// <summary>Checkpoints every SQLite database so shutdown never loses journal data.</summary>
     public static async Task FlushAsync(CancellationToken cancellationToken = default)
     {
-        await Task.Run(() =>
-        {
-            foreach (var file in new[]
-                     {
-                         "market.db", "journal.db", "profile.db", "watchlist.db", "optimizer.db",
-                         "lifecycle.db", "capture.db", "retention.db", "alerts.db", "events.db", "history.db"
-                     })
-            {
-                var path = file.EndsWith("market.db", StringComparison.Ordinal)
-                    ? Path.Combine(CacheDirectory, file)
-                    : Path.Combine(StoreDirectory, file);
-                SqliteCheckpoint.Flush(path);
-            }
-        }, cancellationToken).ConfigureAwait(false);
+        await Task.Run(SqliteDatabase.CheckpointAll, cancellationToken).ConfigureAwait(false);
     }
 
     private static void OnGameStarted()

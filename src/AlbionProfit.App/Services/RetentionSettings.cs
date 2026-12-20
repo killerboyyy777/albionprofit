@@ -23,24 +23,12 @@ public interface IRetentionSettingsStore
 
 public sealed class RetentionSettingsStore : IRetentionSettingsStore, IAsyncDisposable
 {
-    private readonly SqliteConnection _connection;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SqliteDatabase _db;
 
     public RetentionSettingsStore(string databasePath)
     {
-        _connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Pooling = false
-        }.ToString());
-        _connection.Open();
-        if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
-        {
-            using var pragma = _connection.CreateCommand();
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
-            pragma.ExecuteNonQuery();
-        }
-        using var create = _connection.CreateCommand();
+        _db = new SqliteDatabase(databasePath, SqlitePragmaMode.WalNormal);
+        using var create = _db.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS retention_settings (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -54,10 +42,10 @@ public sealed class RetentionSettingsStore : IRetentionSettingsStore, IAsyncDisp
 
     public async Task<RetentionSettings> LoadAsync(CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = "SELECT days, keep_forever FROM retention_settings WHERE id = 1";
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return new RetentionSettings();
@@ -69,17 +57,17 @@ public sealed class RetentionSettingsStore : IRetentionSettingsStore, IAsyncDisp
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task SaveAsync(RetentionSettings settings, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = "UPDATE retention_settings SET days = $days, keep_forever = $keep WHERE id = 1";
             command.Parameters.AddWithValue("$days", Math.Max(1, settings.Days));
             command.Parameters.AddWithValue("$keep", settings.KeepForever ? 1 : 0);
@@ -87,14 +75,9 @@ public sealed class RetentionSettingsStore : IRetentionSettingsStore, IAsyncDisp
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
-    public ValueTask DisposeAsync()
-    {
-        _connection.Dispose();
-        _gate.Dispose();
-        return ValueTask.CompletedTask;
-    }
+    public ValueTask DisposeAsync() => _db.DisposeAsync();
 }

@@ -7,24 +7,12 @@ namespace AlbionProfit.App.Calc;
 public sealed class OptimizerStore : IAsyncDisposable
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
-    private readonly SqliteConnection _connection;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SqliteDatabase _db;
 
     public OptimizerStore(string databasePath)
     {
-        _connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Pooling = false
-        }.ToString());
-        _connection.Open();
-        if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
-        {
-            using var pragma = _connection.CreateCommand();
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
-            pragma.ExecuteNonQuery();
-        }
-        using var create = _connection.CreateCommand();
+        _db = new SqliteDatabase(databasePath, SqlitePragmaMode.WalNormal);
+        using var create = _db.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS optimizer_weights (
                 account TEXT NOT NULL,
@@ -42,10 +30,10 @@ public sealed class OptimizerStore : IAsyncDisposable
 
     public async Task<OptimizerWeights> LoadAsync(string account, string character, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = "SELECT weights FROM optimizer_weights WHERE account = $a AND character = $c";
             command.Parameters.AddWithValue("$a", account);
             command.Parameters.AddWithValue("$c", character);
@@ -54,16 +42,16 @@ public sealed class OptimizerStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task SaveAsync(string account, string character, OptimizerWeights weights, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 INSERT INTO optimizer_weights(account, character, weights) VALUES ($a, $c, $w)
                 ON CONFLICT(account, character) DO UPDATE SET weights = excluded.weights;
@@ -75,7 +63,7 @@ public sealed class OptimizerStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -84,10 +72,10 @@ public sealed class OptimizerStore : IAsyncDisposable
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("A preset name is required.", nameof(name));
         ArgumentNullException.ThrowIfNull(weights);
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 INSERT INTO optimizer_presets(name, weights) VALUES ($n, $w)
                 ON CONFLICT(name) DO UPDATE SET weights = excluded.weights;
@@ -98,16 +86,16 @@ public sealed class OptimizerStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task<IReadOnlyList<OptimizerPreset>> ListPresetsAsync(CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = "SELECT name, weights FROM optimizer_presets ORDER BY name";
             var presets = new List<OptimizerPreset>();
             await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -117,7 +105,7 @@ public sealed class OptimizerStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -126,10 +114,5 @@ public sealed class OptimizerStore : IAsyncDisposable
     private static OptimizerWeights Deserialize(string json) =>
         JsonSerializer.Deserialize<OptimizerWeights>(json, Json) ?? new OptimizerWeights();
 
-    public ValueTask DisposeAsync()
-    {
-        _connection.Dispose();
-        _gate.Dispose();
-        return ValueTask.CompletedTask;
-    }
+    public ValueTask DisposeAsync() => _db.DisposeAsync();
 }

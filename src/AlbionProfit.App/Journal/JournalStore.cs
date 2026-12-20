@@ -13,29 +13,16 @@ namespace AlbionProfit.App.Journal;
 /// </summary>
 public sealed class JournalStore : IAsyncDisposable
 {
-    private readonly SqliteConnection _connection;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SqliteDatabase _db;
 
     public JournalStore(string databasePath)
     {
         if (string.IsNullOrWhiteSpace(databasePath))
             throw new ArgumentException("A database path is required.", nameof(databasePath));
 
-        _connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Pooling = false
-        }.ToString());
-        _connection.Open();
+        _db = new SqliteDatabase(databasePath, SqlitePragmaMode.Wal);
 
-        if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
-        {
-            using var pragma = _connection.CreateCommand();
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
-            pragma.ExecuteNonQuery();
-        }
-
-        using var create = _connection.CreateCommand();
+        using var create = _db.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS journal_entries (
                 id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -76,7 +63,7 @@ public sealed class JournalStore : IAsyncDisposable
         var migrated = MigrateSchema();
         // Buckets are maintained incrementally on every write. Rebuild only once,
         // after a schema migration or on the first open of an older database.
-        using (var meta = _connection.CreateCommand())
+        using (var meta = _db.CreateCommand())
         {
             meta.CommandText = """
                 CREATE TABLE IF NOT EXISTS journal_meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -84,17 +71,17 @@ public sealed class JournalStore : IAsyncDisposable
                 """;
             meta.ExecuteNonQuery();
         }
-        using (var marker = _connection.CreateCommand())
+        using (var marker = _db.CreateCommand())
         {
             marker.CommandText = "SELECT value FROM journal_meta WHERE name = 'buckets_built'";
             if (migrated || !string.Equals(marker.ExecuteScalar() as string, "1", StringComparison.Ordinal))
             {
-                using var legacyGroups = _connection.CreateCommand();
+                using var legacyGroups = _db.CreateCommand();
                 legacyGroups.CommandText =
                     "UPDATE journal_entries SET group_id = lower(hex(randomblob(16))) WHERE group_id = ''";
                 legacyGroups.ExecuteNonQuery();
                 RebuildBuckets();
-                using var done = _connection.CreateCommand();
+                using var done = _db.CreateCommand();
                 done.CommandText = "UPDATE journal_meta SET value = '1' WHERE name = 'buckets_built'";
                 done.ExecuteNonQuery();
             }
@@ -116,12 +103,12 @@ public sealed class JournalStore : IAsyncDisposable
         var basis = entry.Basis.ToString();
         var actualSession = sessionId ?? entry.SessionId;
 
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var transaction = _connection.BeginTransaction();
+            using var transaction = _db.Connection.BeginTransaction();
 
-            await using var insert = _connection.CreateCommand();
+            await using var insert = _db.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
                 INSERT INTO journal_entries
@@ -152,7 +139,7 @@ public sealed class JournalStore : IAsyncDisposable
             insert.Parameters.AddWithValue("$projected", basis == nameof(ProfitBasis.Projected) ? entry.Profit : 0);
             await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
-            await using var idCommand = _connection.CreateCommand();
+            await using var idCommand = _db.CreateCommand();
             idCommand.Transaction = transaction;
             idCommand.CommandText = "SELECT last_insert_rowid()";
             var id = (long)(await idCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
@@ -172,7 +159,7 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -183,10 +170,10 @@ public sealed class JournalStore : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         var resolved = await ResolveKeyAsync(period, key, cancellationToken).ConfigureAwait(false);
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = $"""
                 SELECT basis, entries, profit, revenue, cost
                 FROM journal_period_totals
@@ -218,7 +205,7 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -231,10 +218,10 @@ public sealed class JournalStore : IAsyncDisposable
         var resolved = await ResolveKeyAsync(period, key, cancellationToken).ConfigureAwait(false);
         var (where, parameters) = WhereClause(period, resolved, characterName);
 
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = $"""
                 SELECT id, ts_ms, session_id, character_name, module, item_id, basis,
                        quantity, revenue, cost, profit, note
@@ -266,7 +253,7 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -329,11 +316,11 @@ public sealed class JournalStore : IAsyncDisposable
         // replaced with the latest session the way QueryDetailedAsync does for the grid.
         var resolved = period == JournalPeriod.Session ? key ?? "" :
             await ResolveKeyAsync(period, key, cancellationToken).ConfigureAwait(false);
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var (where, parameters) = WhereClause(period, resolved, characterName, kind, session);
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = $"""
                 SELECT COUNT(*), COALESCE(SUM(realized_silver), 0), COALESCE(SUM(projected_silver), 0),
                        COALESCE((SELECT item_id FROM journal_entries WHERE {where}
@@ -362,7 +349,7 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -377,13 +364,13 @@ public sealed class JournalStore : IAsyncDisposable
     /// <summary>Removes expired closed sessions together with their entries and session buckets.</summary>
     public async Task PruneSessionsWithEntriesAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             // session_id is only unique per character; deleting by id alone can wipe
             // another character's open session with the same id.
             var sessions = new List<(string Character, string Session)>();
-            await using (var select = _connection.CreateCommand())
+            await using (var select = _db.CreateCommand())
             {
                 select.CommandText =
                     "SELECT character_name, session_id FROM journal_sessions WHERE closed_utc IS NOT NULL AND closed_utc < $cutoff";
@@ -401,7 +388,7 @@ public sealed class JournalStore : IAsyncDisposable
             // Ambiguity must be judged before any session row is removed, otherwise a
             // later iteration sees only one owner and would delete an unattributed row.
             var ambiguousSessions = new HashSet<string>(StringComparer.Ordinal);
-            await using (var ambiguous = _connection.CreateCommand())
+            await using (var ambiguous = _db.CreateCommand())
             {
                 ambiguous.CommandText =
                     // A NULL owner is its own owner: COUNT(DISTINCT) would ignore it and
@@ -415,10 +402,10 @@ public sealed class JournalStore : IAsyncDisposable
                 }
             }
 
-            using var transaction = _connection.BeginTransaction();
+            using var transaction = _db.Connection.BeginTransaction();
             foreach (var (character, session) in sessions)
             {
-                await using var deleteEntries = _connection.CreateCommand();
+                await using var deleteEntries = _db.CreateCommand();
                 deleteEntries.Transaction = transaction;
                 deleteEntries.CommandText =
                     "DELETE FROM journal_entries WHERE session_id = $session AND character_name = $character";
@@ -430,7 +417,7 @@ public sealed class JournalStore : IAsyncDisposable
                 // an empty character; they belong to this session and must not become orphans.
                 if (!ambiguousSessions.Contains(session))
                 {
-                    await using var deleteOrphans = _connection.CreateCommand();
+                    await using var deleteOrphans = _db.CreateCommand();
                     deleteOrphans.Transaction = transaction;
                     deleteOrphans.CommandText = """
                         DELETE FROM journal_entries WHERE session_id = $session AND character_name = ''
@@ -441,7 +428,7 @@ public sealed class JournalStore : IAsyncDisposable
                     await deleteOrphans.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
 
-                await using var deleteBucket = _connection.CreateCommand();
+                await using var deleteBucket = _db.CreateCommand();
                 deleteBucket.Transaction = transaction;
                 deleteBucket.CommandText =
                     "DELETE FROM journal_period_totals WHERE period = 'session' AND period_key = $session AND character_name = $character";
@@ -449,7 +436,7 @@ public sealed class JournalStore : IAsyncDisposable
                 deleteBucket.Parameters.AddWithValue("$character", character);
                 await deleteBucket.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
-                await using var deleteSession = _connection.CreateCommand();
+                await using var deleteSession = _db.CreateCommand();
                 deleteSession.Transaction = transaction;
                 deleteSession.CommandText =
                     "DELETE FROM journal_sessions WHERE session_id = $session AND character_name = $character AND closed_utc IS NOT NULL";
@@ -464,16 +451,16 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task<string?> GetOpenSessionAsync(string characterName, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 SELECT session_id FROM journal_sessions
                 WHERE character_name = $character AND closed_utc IS NULL
@@ -484,16 +471,16 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task<IReadOnlyList<string>> ListSessionsAsync(CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 SELECT session_id FROM journal_entries
                 GROUP BY session_id ORDER BY MAX(ts_ms) DESC;
@@ -505,24 +492,24 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task<bool> DeleteAsync(long id, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var transaction = _connection.BeginTransaction();
-            await using var command = _connection.CreateCommand();
+            using var transaction = _db.Connection.BeginTransaction();
+            await using var command = _db.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = "DELETE FROM journal_entries WHERE id = $id";
             command.Parameters.AddWithValue("$id", id);
             var deleted = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
             if (deleted)
             {
-                using var rebuild = _connection.CreateCommand();
+                using var rebuild = _db.CreateCommand();
                 rebuild.Transaction = transaction;
                 rebuild.CommandText = RebuildSql;
                 rebuild.ExecuteNonQuery();
@@ -532,7 +519,7 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -562,11 +549,11 @@ public sealed class JournalStore : IAsyncDisposable
 
     public async Task RebuildBucketsAsync(CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var transaction = _connection.BeginTransaction();
-            await using var command = _connection.CreateCommand();
+            using var transaction = _db.Connection.BeginTransaction();
+            await using var command = _db.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = RebuildSql;
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -574,13 +561,13 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     private void RebuildBuckets()
     {
-        using var transaction = _connection.BeginTransaction();
+        using var transaction = _db.Connection.BeginTransaction();
         RebuildBuckets(transaction);
         transaction.Commit();
     }
@@ -588,7 +575,7 @@ public sealed class JournalStore : IAsyncDisposable
     /// <summary>Rebuilds using an existing transaction so deletes and buckets commit atomically.</summary>
     private void RebuildBuckets(SqliteTransaction transaction)
     {
-        using var command = _connection.CreateCommand();
+        using var command = _db.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = RebuildSql;
         command.ExecuteNonQuery();
@@ -596,17 +583,17 @@ public sealed class JournalStore : IAsyncDisposable
 
     private async Task ExecuteAsync(string sql, Action<SqliteCommand> configure, CancellationToken cancellationToken)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = sql;
             configure(command);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -615,7 +602,7 @@ public sealed class JournalStore : IAsyncDisposable
         double profit, double revenue, double cost, long timestampMs, CancellationToken cancellationToken,
         int entryDelta = 1)
     {
-        await using var command = _connection.CreateCommand();
+        await using var command = _db.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO journal_period_totals
@@ -642,10 +629,10 @@ public sealed class JournalStore : IAsyncDisposable
 
     public async Task<long> AddDetailedAsync(JournalEntryInput entry, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var transaction = _connection.BeginTransaction();
+            using var transaction = _db.Connection.BeginTransaction();
             var id = await InsertDetailedAsync(transaction, entry, cancellationToken).ConfigureAwait(false);
             var utc = entry.Timestamp.ToUniversalTime();
             foreach (var (period, key) in KeysFor(utc, entry.SessionId))
@@ -664,7 +651,7 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -672,7 +659,7 @@ public sealed class JournalStore : IAsyncDisposable
         CancellationToken cancellationToken)
     {
         var utc = entry.Timestamp.ToUniversalTime();
-        await using var command = _connection.CreateCommand();
+        await using var command = _db.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO journal_entries
@@ -698,7 +685,7 @@ public sealed class JournalStore : IAsyncDisposable
         command.Parameters.AddWithValue("$note", entry.Notes ?? "");
         command.Parameters.AddWithValue("$group", entry.GroupId ?? Guid.NewGuid().ToString("N"));
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        await using var idCommand = _connection.CreateCommand();
+        await using var idCommand = _db.CreateCommand();
         idCommand.Transaction = transaction;
         idCommand.CommandText = "SELECT last_insert_rowid()";
         return (long)(await idCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
@@ -713,10 +700,10 @@ public sealed class JournalStore : IAsyncDisposable
         int limit = 0,
         CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             var conditions = new List<string>();
             void Add(string sql, string name, object value)
             {
@@ -748,14 +735,14 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     private async Task<JournalEntryInput?> ReadEntryAsync(long id, SqliteTransaction transaction,
         CancellationToken cancellationToken)
     {
-        await using var command = _connection.CreateCommand();
+        await using var command = _db.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
             SELECT ts_ms, session_id, character_name, kind, item_id, quantity,
@@ -791,12 +778,12 @@ public sealed class JournalStore : IAsyncDisposable
     public async Task<bool> UpdateDetailedAsync(long id, JournalEntryInput entry,
         CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var transaction = _connection.BeginTransaction();
+            using var transaction = _db.Connection.BeginTransaction();
             var utc = entry.Timestamp.ToUniversalTime();
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
                 UPDATE journal_entries SET
@@ -833,24 +820,24 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task<bool> HasGroupAsync(string groupId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(groupId)) return false;
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = "SELECT 1 FROM journal_entries WHERE group_id = $group LIMIT 1;";
             command.Parameters.AddWithValue("$group", groupId);
             return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -858,12 +845,12 @@ public sealed class JournalStore : IAsyncDisposable
     {
         if (string.IsNullOrWhiteSpace(groupId))
             throw new ArgumentException("A group id is required; legacy rows must be migrated first.", nameof(groupId));
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var transaction = _connection.BeginTransaction();
+            using var transaction = _db.Connection.BeginTransaction();
             var removed = new List<JournalEntryInput>();
-            await using (var select = _connection.CreateCommand())
+            await using (var select = _db.CreateCommand())
             {
                 select.Transaction = transaction;
                 select.CommandText = """
@@ -879,7 +866,7 @@ public sealed class JournalStore : IAsyncDisposable
                         reader.GetString(2), reader.GetString(1), reader.GetString(4), reader.GetDouble(5),
                         reader.GetDouble(6), reader.GetDouble(7), reader.GetString(8), reader.GetString(9)));
             }
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = "DELETE FROM journal_entries WHERE group_id = $group";
             command.Parameters.AddWithValue("$group", groupId);
@@ -891,7 +878,7 @@ public sealed class JournalStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -902,17 +889,17 @@ public sealed class JournalStore : IAsyncDisposable
         if (period != JournalPeriod.Session)
             return JournalPeriods.KeyFor(period, DateTimeOffset.UtcNow, "");
 
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = "SELECT session_id FROM journal_entries ORDER BY ts_ms DESC LIMIT 1";
             var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
             return value as string ?? "";
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -997,8 +984,8 @@ public sealed class JournalStore : IAsyncDisposable
                      ("group_id", "TEXT NOT NULL DEFAULT ''")
                  })
         {
-            if (HasColumn("journal_entries", name)) continue;
-            using var add = _connection.CreateCommand();
+            if (_db.HasColumn("journal_entries", name)) continue;
+            using var add = _db.CreateCommand();
             add.CommandText = $"ALTER TABLE journal_entries ADD COLUMN {name} {definition}";
             add.ExecuteNonQuery();
             changed = true;
@@ -1007,7 +994,7 @@ public sealed class JournalStore : IAsyncDisposable
 
         // Normalize once: NULL and '' must be the same value for every filter,
         // backfill, orphan predicate and bucket rebuild.
-        using (var normalize = _connection.CreateCommand())
+        using (var normalize = _db.CreateCommand())
         {
             normalize.CommandText = """
                 UPDATE journal_entries SET character_name = '' WHERE character_name IS NULL;
@@ -1020,12 +1007,12 @@ public sealed class JournalStore : IAsyncDisposable
         // Backfill whenever legacy/empty rows exist, not only on the migration that
         // added the column. An id shared by multiple characters is ambiguous: leave it
         // empty so the character-scoped prune can never delete the wrong owner's row.
-        using (var pending = _connection.CreateCommand())
+        using (var pending = _db.CreateCommand())
         {
             pending.CommandText = "SELECT EXISTS(SELECT 1 FROM journal_entries WHERE character_name = '')";
             if (addedCharacter || Convert.ToInt64(pending.ExecuteScalar()) != 0)
             {
-                using var backfill = _connection.CreateCommand();
+                using var backfill = _db.CreateCommand();
                 backfill.CommandText = """
                     UPDATE journal_entries SET character_name =
                         COALESCE((SELECT s.character_name FROM journal_sessions s
@@ -1041,9 +1028,9 @@ public sealed class JournalStore : IAsyncDisposable
         }
 
         // Buckets are rebuilt from entries at startup, so the old table can simply be replaced.
-        if (!HasColumn("journal_period_totals", "character_name"))
+        if (!_db.HasColumn("journal_period_totals", "character_name"))
         {
-            using var replace = _connection.CreateCommand();
+            using var replace = _db.CreateCommand();
             replace.CommandText = """
                 DROP TABLE IF EXISTS journal_period_totals;
                 CREATE TABLE journal_period_totals (
@@ -1065,7 +1052,7 @@ public sealed class JournalStore : IAsyncDisposable
             changed = true;
         }
 
-        using var totals = _connection.CreateCommand();
+        using var totals = _db.CreateCommand();
         totals.CommandText = """
             CREATE TABLE IF NOT EXISTS journal_period_totals (
                 period        TEXT NOT NULL,
@@ -1083,7 +1070,7 @@ public sealed class JournalStore : IAsyncDisposable
                 ON journal_period_totals(character_name, period, period_key);
             """;
         totals.ExecuteNonQuery();
-        using var groupIndex = _connection.CreateCommand();
+        using var groupIndex = _db.CreateCommand();
         groupIndex.CommandText = """
             CREATE INDEX IF NOT EXISTS ix_journal_group ON journal_entries(group_id);
             CREATE INDEX IF NOT EXISTS ix_journal_character_ts ON journal_entries(character_name, ts_ms);
@@ -1096,15 +1083,6 @@ public sealed class JournalStore : IAsyncDisposable
     private static string Text(SqliteDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? "" : reader.GetString(ordinal);
 
-    private bool HasColumn(string table, string column)
-    {
-        using var command = _connection.CreateCommand();
-        command.CommandText = $"PRAGMA table_info({table})";
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
-            if (string.Equals(reader.GetString(1), column, StringComparison.Ordinal)) return true;
-        return false;
-    }
 
     private static string Format(DateTimeOffset value) =>
         value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
@@ -1166,10 +1144,5 @@ public sealed class JournalStore : IAsyncDisposable
         GROUP BY COALESCE(character_name, ''), b.basis;
         """;
 
-    public ValueTask DisposeAsync()
-    {
-        _connection.Dispose();
-        _gate.Dispose();
-        return ValueTask.CompletedTask;
-    }
+    public ValueTask DisposeAsync() => _db.DisposeAsync();
 }

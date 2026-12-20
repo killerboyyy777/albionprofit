@@ -29,18 +29,12 @@ public interface ILifecycleSettingsStore
 
 public sealed class LifecycleSettingsStore : ILifecycleSettingsStore, IAsyncDisposable
 {
-    private readonly SqliteConnection _connection;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SqliteDatabase _db;
 
     public LifecycleSettingsStore(string databasePath)
     {
-        _connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Pooling = false
-        }.ToString());
-        _connection.Open();
-        using var create = _connection.CreateCommand();
+        _db = new SqliteDatabase(databasePath, SqlitePragmaMode.None);
+        using var create = _db.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS lifecycle_settings (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -55,10 +49,10 @@ public sealed class LifecycleSettingsStore : ILifecycleSettingsStore, IAsyncDisp
 
     public async Task<LifecycleSettings> LoadAsync(CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 SELECT start_with_game, close_with_game, start_at_login FROM lifecycle_settings WHERE id = 1;
                 """;
@@ -73,17 +67,17 @@ public sealed class LifecycleSettingsStore : ILifecycleSettingsStore, IAsyncDisp
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task SaveAsync(LifecycleSettings settings, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 UPDATE lifecycle_settings SET
                     start_with_game = $start, close_with_game = $close, start_at_login = $login
@@ -96,14 +90,9 @@ public sealed class LifecycleSettingsStore : ILifecycleSettingsStore, IAsyncDisp
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
-    public ValueTask DisposeAsync()
-    {
-        _connection.Dispose();
-        _gate.Dispose();
-        return ValueTask.CompletedTask;
-    }
+    public ValueTask DisposeAsync() => _db.DisposeAsync();
 }

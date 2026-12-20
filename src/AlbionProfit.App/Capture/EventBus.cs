@@ -8,6 +8,24 @@ public interface IEventBus
 
     void Subscribe<T>(Func<T, Task> handler);
 
+    /// <summary>
+    /// Queues one work item per subscribed handler and completes when every queued item
+    /// has run or has been dropped.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The queue is bounded. When it is full, or after the bus is disposed,
+    /// <c>TryWrite</c> fails: that event is dropped and the returned task completes
+    /// successfully without running any handler for it. Callers must not treat a
+    /// successful task as proof of delivery. <see cref="EventBus.DroppedCount"/>
+    /// counts refused events; <see cref="EventBus.PublishedCount"/> counts accepted ones.
+    /// </para>
+    /// <para>
+    /// Backpressure is applied to the publisher only by cancellation: the bus never
+    /// blocks the capture thread or grows the queue past its capacity. A handler fault
+    /// is logged and does not stall the single-consumer pump or hide later events.
+    /// </para>
+    /// </remarks>
     Task PublishAsync<T>(T domainEvent, CancellationToken cancellationToken = default);
 }
 

@@ -48,24 +48,12 @@ public sealed class AlertSettings
 public sealed class AlertSettingsStore : IAsyncDisposable
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
-    private readonly SqliteConnection _connection;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SqliteDatabase _db;
 
     public AlertSettingsStore(string databasePath)
     {
-        _connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Pooling = false
-        }.ToString());
-        _connection.Open();
-        if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
-        {
-            using var pragma = _connection.CreateCommand();
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
-            pragma.ExecuteNonQuery();
-        }
-        using var create = _connection.CreateCommand();
+        _db = new SqliteDatabase(databasePath, SqlitePragmaMode.WalNormal);
+        using var create = _db.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS alert_settings (
                 account TEXT PRIMARY KEY,
@@ -77,10 +65,10 @@ public sealed class AlertSettingsStore : IAsyncDisposable
 
     public async Task<AlertSettings> LoadAsync(string account, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = "SELECT settings FROM alert_settings WHERE account = $account";
             command.Parameters.AddWithValue("$account", account);
             var json = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
@@ -89,16 +77,16 @@ public sealed class AlertSettingsStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task SaveAsync(string account, AlertSettings settings, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 INSERT INTO alert_settings(account, settings) VALUES ($account, $settings)
                 ON CONFLICT(account) DO UPDATE SET settings = excluded.settings;
@@ -109,14 +97,9 @@ public sealed class AlertSettingsStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
-    public ValueTask DisposeAsync()
-    {
-        _connection.Dispose();
-        _gate.Dispose();
-        return ValueTask.CompletedTask;
-    }
+    public ValueTask DisposeAsync() => _db.DisposeAsync();
 }

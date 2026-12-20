@@ -14,28 +14,16 @@ public sealed class ProfileStore : IAsyncDisposable
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
 
-    private readonly SqliteConnection _connection;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SqliteDatabase _db;
 
     public ProfileStore(string databasePath)
     {
         if (string.IsNullOrWhiteSpace(databasePath))
             throw new ArgumentException("A database path is required.", nameof(databasePath));
 
-        _connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Pooling = false
-        }.ToString());
-        _connection.Open();
-        if (!string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
-        {
-            using var pragma = _connection.CreateCommand();
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
-            pragma.ExecuteNonQuery();
-        }
+        _db = new SqliteDatabase(databasePath, SqlitePragmaMode.WalNormal);
 
-        using var create = _connection.CreateCommand();
+        using var create = _db.CreateCommand();
         create.CommandText = """
             CREATE TABLE IF NOT EXISTS account_settings (
                 id              INTEGER PRIMARY KEY CHECK (id = 1),
@@ -70,7 +58,7 @@ public sealed class ProfileStore : IAsyncDisposable
         create.ExecuteNonQuery();
 
         var columns = new List<string>();
-        using (var column = _connection.CreateCommand())
+        using (var column = _db.CreateCommand())
         {
             column.CommandText = "PRAGMA table_info(characters)";
             using var reader = column.ExecuteReader();
@@ -86,7 +74,7 @@ public sealed class ProfileStore : IAsyncDisposable
                  })
         {
             if (columns.Contains(name, StringComparer.Ordinal)) continue;
-            using var add = _connection.CreateCommand();
+            using var add = _db.CreateCommand();
             add.CommandText = $"ALTER TABLE characters ADD COLUMN {name} {definition}";
             add.ExecuteNonQuery();
         }
@@ -96,11 +84,11 @@ public sealed class ProfileStore : IAsyncDisposable
 
     public async Task<ProfileState> LoadStateAsync(CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var account = new AccountSettings();
-            await using (var accountCommand = _connection.CreateCommand())
+            await using (var accountCommand = _db.CreateCommand())
             {
                 accountCommand.CommandText = "SELECT server, premium, default_tax FROM account_settings WHERE id = 1";
                 await using var reader = await accountCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -114,7 +102,7 @@ public sealed class ProfileStore : IAsyncDisposable
 
             var characters = new ObservableCollection<CharacterProfile>();
             CharacterProfile? active = null;
-            await using (var command = _connection.CreateCommand())
+            await using (var command = _db.CreateCommand())
             {
                 command.CommandText = "SELECT * FROM characters ORDER BY is_active DESC, name";
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -151,17 +139,17 @@ public sealed class ProfileStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task SaveAccountAsync(AccountSettings account, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(account);
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await using var command = _connection.CreateCommand();
+            await using var command = _db.CreateCommand();
             command.CommandText = """
                 INSERT INTO account_settings(id, server, premium, default_tax) VALUES (1, $server, $premium, $tax)
                 ON CONFLICT(id) DO UPDATE SET
@@ -174,7 +162,7 @@ public sealed class ProfileStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -184,11 +172,11 @@ public sealed class ProfileStore : IAsyncDisposable
         if (string.IsNullOrWhiteSpace(character.Name))
             throw new ArgumentException("A character name is required.", nameof(character));
 
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var transaction = _connection.BeginTransaction();
-            await using var command = _connection.CreateCommand();
+            using var transaction = _db.Connection.BeginTransaction();
+            await using var command = _db.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
                 INSERT INTO characters
@@ -218,29 +206,29 @@ public sealed class ProfileStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task SetActiveAsync(string name, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var transaction = _connection.BeginTransaction();
-            await using var find = _connection.CreateCommand();
+            using var transaction = _db.Connection.BeginTransaction();
+            await using var find = _db.CreateCommand();
             find.Transaction = transaction;
             find.CommandText = "SELECT COUNT(*) FROM characters WHERE name = $name";
             find.Parameters.AddWithValue("$name", name);
             if ((long)(await find.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))! == 0)
                 throw new InvalidOperationException($"Character '{name}' is not in the profile.");
 
-            await using var clear = _connection.CreateCommand();
+            await using var clear = _db.CreateCommand();
             clear.Transaction = transaction;
             clear.CommandText = "UPDATE characters SET is_active = 0 WHERE is_active = 1";
             await clear.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
-            await using var activate = _connection.CreateCommand();
+            await using var activate = _db.CreateCommand();
             activate.Transaction = transaction;
             activate.CommandText = "UPDATE characters SET is_active = 1 WHERE name = $name";
             activate.Parameters.AddWithValue("$name", name);
@@ -249,23 +237,23 @@ public sealed class ProfileStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
     public async Task DeleteCharacterAsync(string name, CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var transaction = _connection.BeginTransaction();
-            await using var delete = _connection.CreateCommand();
+            using var transaction = _db.Connection.BeginTransaction();
+            await using var delete = _db.CreateCommand();
             delete.Transaction = transaction;
             delete.CommandText = "DELETE FROM characters WHERE name = $name";
             delete.Parameters.AddWithValue("$name", name);
             await delete.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
-            await using var ensureActive = _connection.CreateCommand();
+            await using var ensureActive = _db.CreateCommand();
             ensureActive.Transaction = transaction;
             ensureActive.CommandText = """
                 UPDATE characters SET is_active = 1
@@ -277,7 +265,7 @@ public sealed class ProfileStore : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            _db.Gate.Release();
         }
     }
 
@@ -323,17 +311,17 @@ public sealed class ProfileStore : IAsyncDisposable
 
     private void MigrateLegacySingleCharacter()
     {
-        using var table = _connection.CreateCommand();
+        using var table = _db.CreateCommand();
         table.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'character_profile'";
         if ((long)table.ExecuteScalar()! == 0) return;
 
-        using var read = _connection.CreateCommand();
+        using var read = _db.CreateCommand();
         read.CommandText = "SELECT * FROM character_profile WHERE id = 1";
         using var reader = read.ExecuteReader();
         if (!reader.Read()) return;
 
         var name = reader.GetString(reader.GetOrdinal("character_name"));
-        using var migrate = _connection.CreateCommand();
+        using var migrate = _db.CreateCommand();
         migrate.CommandText = """
             INSERT OR IGNORE INTO characters
                 (name, focus_pool, city, budget, carry_weight, island_size,
@@ -355,7 +343,7 @@ public sealed class ProfileStore : IAsyncDisposable
         reader.Close();
         migrate.ExecuteNonQuery();
 
-        using var account = _connection.CreateCommand();
+        using var account = _db.CreateCommand();
         account.CommandText = """
             UPDATE account_settings SET
                 server = (SELECT server FROM character_profile WHERE id = 1),
@@ -365,15 +353,10 @@ public sealed class ProfileStore : IAsyncDisposable
             """;
         account.ExecuteNonQuery();
 
-        using var drop = _connection.CreateCommand();
+        using var drop = _db.CreateCommand();
         drop.CommandText = "DROP TABLE character_profile";
         drop.ExecuteNonQuery();
     }
 
-    public ValueTask DisposeAsync()
-    {
-        _connection.Dispose();
-        _gate.Dispose();
-        return ValueTask.CompletedTask;
-    }
+    public ValueTask DisposeAsync() => _db.DisposeAsync();
 }

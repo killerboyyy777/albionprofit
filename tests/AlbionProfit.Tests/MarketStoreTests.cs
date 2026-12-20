@@ -22,6 +22,26 @@ public sealed class MarketStoreTests
     }
 
     [Fact]
+    public async Task PruneWindowStartsAtTheInjectedClock()
+    {
+        // The prune window starts when the store is constructed. With the real clock
+        // leaked here, a fake clock two hours in the past would suppress this prune.
+        var start = DateTimeOffset.UtcNow.AddHours(-2);
+        var clock = new FakeTimeSource(start);
+        await using var store = new MarketStore(":memory:", clock);
+        await store.PutAsync("stale", "{}", start.AddHours(-25), TimeSpan.FromHours(1));
+
+        clock.Advance(TimeSpan.FromHours(2));
+        await store.UpsertQuotesAsync(new[]
+        {
+            new MarketQuote("europe", "T4_BOW", "Bridgewatch", 1, 100, null, 90, null,
+                clock.UtcNow, QuoteSource.Rest, clock.UtcNow.ToUnixTimeMilliseconds())
+        });
+
+        Assert.Null(await store.GetAsync("stale"));
+    }
+
+    [Fact]
     public async Task OverwriteUpdatesPayloadAndInvalidateRemovesKey()
     {
         await using var store = new MarketStore(":memory:");

@@ -38,7 +38,7 @@ public sealed class CharacterSessionTracker : IDisposable
 {
     private readonly ProfileStore _profiles;
     private readonly ProfileViewModel _viewModel;
-    private readonly JournalStore _journal;
+    private readonly JournalService _journal;
     private readonly Action _hotSetRefresher;
     private ICharacterChangeSource? _source;
     private string _character = "";
@@ -49,13 +49,22 @@ public sealed class CharacterSessionTracker : IDisposable
     public CharacterSessionTracker(
         ProfileStore profiles,
         ProfileViewModel viewModel,
-        JournalStore journal,
+        JournalService journal,
         Action hotSetRefresher)
     {
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _journal = journal ?? throw new ArgumentNullException(nameof(journal));
         _hotSetRefresher = hotSetRefresher ?? throw new ArgumentNullException(nameof(hotSetRefresher));
+    }
+
+    public CharacterSessionTracker(
+        ProfileStore profiles,
+        ProfileViewModel viewModel,
+        JournalStore journal,
+        Action hotSetRefresher)
+        : this(profiles, viewModel, new JournalService(journal), hotSetRefresher)
+    {
     }
 
     public string CurrentCharacter => _character;
