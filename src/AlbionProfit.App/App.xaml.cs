@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using AlbionProfit.App.Capture;
 using AlbionProfit.App.Services;
 using AlbionProfit.App.Views;
 
@@ -34,23 +35,27 @@ public partial class App : Application
         // NOT set: a silent upgrade should restore the app after the patch completes.
         RegisterApplicationRestart(null, 1 | 2 | 8);
 
+        // Create the restore event BEFORE the mutex. Opening it after the mutex left a race
+        // window: a second launch there failed OpenExisting, swallowed the exception and
+        // vanished instead of waking the first instance. The event now exists before the
+        // mutex decides ownership, so the loser can always signal the winner. AutoReset
+        // keeps an early signal pending until the listener starts.
+        _restoreSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\Restore_" + InstanceName);
         _singleInstanceMutex = new Mutex(true, @"Global\" + InstanceName, out var createdNew);
         if (!createdNew)
         {
-            // Wake the running instance so a --minimized second launch is reachable.
-            try
+            // Wake the running instance so a --minimized second launch is reachable. The
+            // event was created above, so our handle targets it; a bounded OpenExisting
+            // retry also covers a handle published late on the owner side.
+            if (!TryWakeRunningInstance(@"Global\Restore_" + InstanceName))
             {
-                using var signal = EventWaitHandle.OpenExisting(@"Global\Restore_" + InstanceName);
-                signal.Set();
+                try { _restoreSignal.Set(); }
+                catch (Exception) { /* best effort; the first instance polls as a fallback */ }
             }
-            catch (Exception) { /* the first instance may not be listening yet */ }
             Shutdown(0);
             return;
         }
 
-        // Create the signal before the slow dataset load: an early second launch
-        // sets it and AutoReset keeps it pending until the listener starts.
-        _restoreSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\Restore_" + InstanceName);
         ShowStartupProgress();
         try
         {
@@ -85,9 +90,38 @@ public partial class App : Application
         {
             _startupWindow?.Close();
             _startupWindow = null;
-            MessageBox.Show(exception.Message, "AlbionProfit startup failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            CaptureLog.WriteError(typeof(App), exception);
+            MessageBox.Show(AppServices.DescribeStartupFailure(exception),
+                "AlbionProfit startup failed", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
+    }
+
+    /// <summary>
+    /// Bounded wake of the running instance. Called by a losing second launch; retrying a few
+    /// times with short waits avoids the old race where a single OpenExisting failure silently
+    /// dropped the restore request.
+    /// </summary>
+    internal static bool TryWakeRunningInstance(string restoreEventName, int attempts = 3)
+    {
+        for (var attempt = 0; attempt < Math.Max(1, attempts); attempt++)
+        {
+            try
+            {
+                using var signal = EventWaitHandle.OpenExisting(restoreEventName);
+                signal.Set();
+                return true;
+            }
+            catch (WaitHandleCannotBeOpenedException) when (attempt < attempts - 1)
+            {
+                Thread.Sleep(20);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+        return false;
     }
 
     private void ShowStartupProgress()

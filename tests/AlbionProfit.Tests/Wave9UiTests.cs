@@ -662,14 +662,22 @@ public sealed class Wave9UiTests
         {
             CaptureLog.ErrorSink = first;
             CaptureLog.WriteError(typeof(Wave9UiTests), new InvalidOperationException("first failure"));
-            Assert.True(first.SawMessage(message => message == "Wave9UiTests: first failure"));
+            Assert.True(first.SawMessage(message =>
+                message.StartsWith("Wave9UiTests:", StringComparison.Ordinal)
+                && message.Contains("first failure", StringComparison.Ordinal)));
 
             CaptureLog.ErrorSink = second;
             Assert.False(second.HasErrorFrom("Wave9UiTests")); // first's error cannot leak into a fresh sink
             CaptureLog.WriteError(typeof(Wave9UiTests), new InvalidOperationException("second failure"));
-            Assert.True(second.SawMessage(message => message == "Wave9UiTests: second failure"));
-            Assert.True(first.SawMessage(message => message == "Wave9UiTests: first failure"));
-            Assert.False(first.SawMessage(message => message == "Wave9UiTests: second failure"));
+            Assert.True(second.SawMessage(message =>
+                message.StartsWith("Wave9UiTests:", StringComparison.Ordinal)
+                && message.Contains("second failure", StringComparison.Ordinal)));
+            Assert.True(first.SawMessage(message =>
+                message.StartsWith("Wave9UiTests:", StringComparison.Ordinal)
+                && message.Contains("first failure", StringComparison.Ordinal)));
+            Assert.False(first.SawMessage(message =>
+                message.StartsWith("Wave9UiTests:", StringComparison.Ordinal)
+                && message.Contains("second failure", StringComparison.Ordinal)));
         }
         finally
         {

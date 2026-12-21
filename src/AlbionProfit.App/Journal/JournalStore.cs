@@ -970,6 +970,7 @@ public sealed class JournalStore : IAsyncDisposable
         int? year = null,
         int? month = null,
         string? kind = null,
+        string? group = null,
         int limit = 0,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
@@ -988,6 +989,7 @@ public sealed class JournalStore : IAsyncDisposable
             if (year.HasValue) Add("year = $year", "$year", year.Value);
             if (month.HasValue) Add("month = $month", "$month", month.Value);
             if (kind is not null) Add("kind = $kind", "$kind", kind);
+            if (group is not null) Add("group_id = $group", "$group", group);
             command.CommandText = "SELECT id, group_id, ts_ms, session_id, character_name, module, item_id, "
                 + "quantity, realized_silver, projected_silver, note FROM journal_entries"
                 + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "")
@@ -1014,11 +1016,12 @@ public sealed class JournalStore : IAsyncDisposable
         int? year = null,
         int? month = null,
         string? kind = null,
+        string? group = null,
         int limit = 0,
         CancellationToken cancellationToken = default)
     {
         var result = new List<JournalDetail>();
-        await foreach (var entry in StreamDetailedAsync(character, session, year, month, kind, limit,
+        await foreach (var entry in StreamDetailedAsync(character, session, year, month, kind, group, limit,
                            cancellationToken).ConfigureAwait(false))
             result.Add(entry);
         return result;

@@ -132,8 +132,10 @@ public sealed class Wave5JournalTests
         {
             await using var store = new JournalStore(":memory:");
             var service = new JournalService(store);
-            await service.AddAsync(new JournalEntryInput("manual", DateTimeOffset.UtcNow, "Alice", "s1",
-                "T4_CLOTH", 1, 5, 0, "kept", "existing"));
+            // Match the CSV leg exactly so the group is genuinely complete and skipped.
+            await service.AddAsync(new JournalEntryInput("trade",
+                new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero), "Alice", "s1",
+                "T4_CLOTH", 1, 5, 0, $"note-existing-{0}", "existing"));
 
             using var cts = new CancellationTokenSource();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(

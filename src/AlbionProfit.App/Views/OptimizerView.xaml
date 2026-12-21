@@ -51,7 +51,7 @@
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Module" Binding="{Binding Opportunity.Module}" Width="120" />
                     <DataGridTextColumn Header="Item" Binding="{Binding Opportunity.ItemId}" Width="180" />
-                    <DataGridTextColumn Header="Target" Binding="{Binding Opportunity.Target}" Width="150" />
+                    <DataGridTextColumn Header="Target" Binding="{Binding Opportunity.TargetDisplay}" Width="150" />
                     <DataGridTextColumn Header="Profit" Binding="{Binding Opportunity.ExpectedProfit, StringFormat=N0}" Width="110"
                                         ElementStyle="{StaticResource NumericCellStyle}" />
                     <!-- Finding 5: the bare number never said which "actual" it was. The

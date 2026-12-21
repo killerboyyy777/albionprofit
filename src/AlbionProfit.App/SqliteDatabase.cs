@@ -80,7 +80,18 @@ public sealed class SqliteDatabase : IAsyncDisposable
             pragma.CommandText = pragmaMode == SqlitePragmaMode.WalNormal
                 ? "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;"
                 : "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
-            pragma.ExecuteNonQuery();
+            try
+            {
+                pragma.ExecuteNonQuery();
+            }
+            catch
+            {
+                // Setting WAL writes the file header; on a read-only database it fails
+                // and would otherwise leave the freshly opened connection undisposed,
+                // keeping the file (and any -wal/-shm sidecars) locked until GC.
+                Connection.Dispose();
+                throw;
+            }
         }
 
         if (!isMemory)

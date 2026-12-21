@@ -100,7 +100,7 @@ public sealed class JournalService
             return []; // an invalid key must never degrade into "all entries"
 
         return await _store.QueryDetailedAsync(character, session, year, month, kind,
-            limit, cancellationToken).ConfigureAwait(false);
+            group: null, limit, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<JournalSummary> SummaryAsync(
@@ -230,14 +230,18 @@ public sealed class JournalService
             .ToDictionary(group => group.Key,
                 group => group.Select(row => row.Body).Distinct(StringComparer.Ordinal).Count(),
                 StringComparer.Ordinal);
-        // Number of legs each group will actually write after the intra-file dedup below.
-        // The existence check compares against this, not a single "any leg exists" flag.
-        var plannedPerGroup = new Dictionary<string, int>(StringComparer.Ordinal);
+        // The exact set of legs each group will write after the intra-file dedup below.
+        // Completeness means every planned leg is already stored, not merely that the
+        // row count matches: a reused group id with different or duplicate bodies must
+        // be repaired rather than skipped.
+        var plannedByGroup = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var plannedBodies = new HashSet<string>(StringComparer.Ordinal);
         foreach (var row in rows)
         {
             if (bodiesPerGroup[row.Group] > 1 && !plannedBodies.Add(row.Group + "\u001f" + row.Body)) continue;
-            plannedPerGroup[row.Group] = plannedPerGroup.GetValueOrDefault(row.Group) + 1;
+            if (!plannedByGroup.TryGetValue(row.Group, out var signatures))
+                plannedByGroup[row.Group] = signatures = new HashSet<string>(StringComparer.Ordinal);
+            signatures.Add(LegSignature(row.Entry));
         }
         var seenBodies = new HashSet<string>(StringComparer.Ordinal);
         var checkedGroups = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -264,11 +268,12 @@ public sealed class JournalService
                 // first so the retry writes exactly the planned legs, without duplicates.
                 if (!checkedGroups.TryGetValue(row.Group, out var complete))
                 {
-                    var present = await _store.CountGroupEntriesAsync(row.Group, cancellationToken)
-                        .ConfigureAwait(false);
-                    complete = present >= plannedPerGroup[row.Group];
+                    var stored = await _store.QueryDetailedAsync(group: row.Group,
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                    complete = plannedByGroup[row.Group].SetEquals(
+                        stored.Select(LegSignature).ToHashSet(StringComparer.Ordinal));
                     checkedGroups[row.Group] = complete;
-                    if (!complete && present > 0)
+                    if (!complete && stored.Count > 0)
                         await DeleteAsync(row.Group, cancellationToken).ConfigureAwait(false);
                 }
                 if (complete) continue;
@@ -350,9 +355,30 @@ public sealed class JournalService
             paramName);
     }
 
-    /// <summary>Removes the single quote CsvOut adds in front of formula-like values.</summary>
+    /// <summary>Canonical leg identity used to compare stored rows with planned CSV legs.</summary>
+    private static string LegSignature(JournalEntryInput entry) => string.Join("\u001f",
+        entry.Timestamp.ToUniversalTime().ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture),
+        entry.CharacterId, entry.SessionId, entry.Kind, entry.ItemId,
+        entry.Quantity.ToString("R", CultureInfo.InvariantCulture),
+        entry.RealizedSilver.ToString("R", CultureInfo.InvariantCulture),
+        entry.ProjectedSilver.ToString("R", CultureInfo.InvariantCulture), entry.Notes);
+
+    private static string LegSignature(JournalDetail detail) => string.Join("\u001f",
+        detail.Timestamp.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture),
+        detail.CharacterId, detail.SessionId, detail.Kind, detail.ItemId,
+        detail.Quantity.ToString("R", CultureInfo.InvariantCulture),
+        detail.RealizedSilver.ToString("R", CultureInfo.InvariantCulture),
+        detail.ProjectedSilver.ToString("R", CultureInfo.InvariantCulture), detail.Notes);
+
+    /// <summary>
+    /// Removes only the single quote CsvOut adds in front of a formula-like value. A
+    /// hand-authored value that merely starts with a formula character (=, -, +, @,
+    /// tab, CR) carries no exported prefix, so its first character must survive import.
+    /// </summary>
     private static string UnescapeFormula(string value) =>
-        AlbionProfit.App.Common.CsvOut.NeedsEscape(value) ? value[1..] : value;
+        value.Length > 0 && value[0] == '\'' && CsvOut.NeedsEscape(value[1..])
+            ? value[1..]
+            : value;
 
     private static DateTimeOffset? ParseTimestamp(string value)
     {

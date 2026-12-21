@@ -84,7 +84,9 @@ public sealed class AlertCenter : IDisposable
     public DealAlert Raise(Opportunity opportunity, DateTimeOffset now, string character)
     {
         character ??= "";
-        var fingerprint = $"{character}|{opportunity.Module}|{opportunity.ItemId}|{opportunity.Target}";
+        // Include the buy city: two flips of one item to the same sell city from different
+        // origins are different routes and must not be deduped into one alert.
+        var fingerprint = $"{character}|{opportunity.Module}|{opportunity.ItemId}|{opportunity.Origin}|{opportunity.Target}";
         DealAlert result;
         var changed = false;
         lock (_gate)

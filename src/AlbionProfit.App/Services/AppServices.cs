@@ -1,4 +1,9 @@
+using System.Collections.ObjectModel;
 using System.Net.Http;
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text.Json;
 using System.Windows;
 using AlbionProfit.App.Calc;
 using AlbionProfit.App.Capture;
@@ -9,6 +14,7 @@ using AlbionProfit.App.Profile;
 using AlbionProfit.App.Services.AodpUpload;
 using AlbionProfit.App.ViewModels;
 using AlbionProfit.App.Views;
+using Microsoft.Data.Sqlite;
 
 namespace AlbionProfit.App.Services;
 
@@ -257,14 +263,26 @@ public static class AppServices
         _ => Task.FromResult(_hotSet);
 
     public static async Task InitializeAsync(CancellationToken cancellationToken = default)
-    {
-        CacheDirectory = Path.Combine(AppContext.BaseDirectory, "cache");
-        StoreDirectory = Path.Combine(AppContext.BaseDirectory, "store");
-        Directory.CreateDirectory(CacheDirectory);
-        Directory.CreateDirectory(StoreDirectory);
+        => await InitializeAsync(AppContext.BaseDirectory, cancellationToken).ConfigureAwait(true);
 
-        Market = new MarketStore(Path.Combine(CacheDirectory, "market.db"));
-        Journal = new JournalStore(Path.Combine(StoreDirectory, "journal.db"));
+    /// <summary>
+    /// Base-directory seam: production passes AppContext.BaseDirectory, while a test can point
+    /// startup at a temporary tree to exercise corruption recovery without touching the
+    /// installed runtime folders.
+    /// </summary>
+    internal static async Task InitializeAsync(string baseDirectory, CancellationToken cancellationToken)
+    {
+        CacheDirectory = Path.Combine(baseDirectory, "cache");
+        StoreDirectory = Path.Combine(baseDirectory, "store");
+        EnsurePrivateDirectory(CacheDirectory);
+        EnsurePrivateDirectory(StoreDirectory);
+
+        var marketPath = Path.Combine(CacheDirectory, "market.db");
+        Market = OpenStoreWithRecovery(marketPath, "Market cache", path => new MarketStore(path),
+            recreateOnCorruption: true);
+        var journalPath = Path.Combine(StoreDirectory, "journal.db");
+        Journal = OpenStoreWithRecovery(journalPath, "Journal", path => new JournalStore(path),
+            recreateOnCorruption: false);
         JournalService = new JournalService(Journal);
         JournalFeed = new DeferredJournalFeed(JournalService);
         // Publishing the store's worker task here keeps the migration rebuild off the
@@ -272,13 +290,22 @@ public static class AppServices
         JournalBucketRebuild = Journal.StartBucketRebuildAsync();
 
         // Profile state must exist before anything reads Account (which resolves through it).
-        Profiles = new ProfileStore(Path.Combine(StoreDirectory, "profile.db"));
-        ProfileState = await Profiles.LoadStateAsync(cancellationToken).ConfigureAwait(true);
+        var profilePath = Path.Combine(StoreDirectory, "profile.db");
+        Profiles = OpenStoreWithRecovery(profilePath, "Profile", path => new ProfileStore(path),
+            recreateOnCorruption: false);
+        ProfileState = await LoadSettingsWithRecoveryAsync(profilePath, "Profile settings",
+            () => Profiles.LoadStateAsync(cancellationToken),
+            () => new ProfileState(new AccountSettings(), new ObservableCollection<CharacterProfile>(), null),
+            cancellationToken).ConfigureAwait(true);
         var identityResolver = new GameinfoIdentityResolver(new HttpClient(), "https://gameinfo.albiononline.com/api/gameinfo");
         ProfileViewModel = new ProfileViewModel(Profiles, ProfileState, identityResolver);
 
-        AlertSettingsStore = new AlertSettingsStore(Path.Combine(StoreDirectory, "alerts.db"));
-        AlertSettings = await AlertSettingsStore.LoadAsync(Account.Server, cancellationToken).ConfigureAwait(true);
+        var alertsPath = Path.Combine(StoreDirectory, "alerts.db");
+        AlertSettingsStore = OpenStoreWithRecovery(alertsPath, "Alert settings",
+            path => new AlertSettingsStore(path), recreateOnCorruption: true);
+        AlertSettings = await LoadSettingsWithRecoveryAsync(alertsPath, "Alert settings",
+            () => AlertSettingsStore.LoadAsync(Account.Server, cancellationToken), () => new AlertSettings(),
+            cancellationToken).ConfigureAwait(true);
         Alerts = new AlertCenter();
         var time = new SystemTimeSource();
         Clock = time;
@@ -333,7 +360,8 @@ public static class AppServices
         FlipperViewModel = new FlipperViewModel();
         BlackMarketViewModel = new BlackMarketViewModel();
 
-        Watchlist = new WatchlistStore(Path.Combine(StoreDirectory, "watchlist.db"));
+        Watchlist = OpenStoreWithRecovery(Path.Combine(StoreDirectory, "watchlist.db"), "Watchlist",
+            path => new WatchlistStore(path), recreateOnCorruption: false);
         _watchlistIds = await Watchlist.ListAsync(cancellationToken).ConfigureAwait(true);
 
         Sessions = new CharacterSessionTracker(Profiles, ProfileViewModel, Journal, RefreshHotSet);
@@ -345,8 +373,10 @@ public static class AppServices
         await Sessions.StartWithCharacterAsync(ActiveCharacter?.Name ?? "").ConfigureAwait(true);
         RefreshHotSet();
 
-        Events = new EventStore(Path.Combine(StoreDirectory, "events.db"));
-        ActualTrades = new ActualTradeStore(Path.Combine(StoreDirectory, "actual.db"));
+        Events = OpenStoreWithRecovery(Path.Combine(StoreDirectory, "events.db"), "Event history",
+            path => new EventStore(path), recreateOnCorruption: false);
+        ActualTrades = OpenStoreWithRecovery(Path.Combine(StoreDirectory, "actual.db"), "Actual trades",
+            path => new ActualTradeStore(path), recreateOnCorruption: false);
         TradeEvents = new TradeEventHandler(Events, JournalService, Sessions, ActualTrades);
         LootEvents = new LootEventHandler(Events, JournalService, Sessions, itemId =>
             SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
@@ -354,8 +384,10 @@ public static class AppServices
 
         // Once retention has aged out all storage rows, the character's on-hand
         // materials are the authority for the next running balance.
-        History = new HistoryStore(Path.Combine(StoreDirectory, "history.db"),
-            (character, itemId) => ProfileStateAccess.MaterialOnHand(ProfileState, character, itemId));
+        History = OpenStoreWithRecovery(Path.Combine(StoreDirectory, "history.db"), "Storage history",
+            path => new HistoryStore(path,
+                (character, itemId) => ProfileStateAccess.MaterialOnHand(ProfileState, character, itemId)),
+            recreateOnCorruption: false);
         StorageEvents = new StorageEventHandler(History, Profiles, ProfileState, Sessions);
         GatheringEvents = new GatheringEventHandler(History, JournalService, Sessions, itemId =>
             SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
@@ -425,7 +457,8 @@ public static class AppServices
         IslandViewModel = new IslandViewModel();
         TransportViewModel = new TransportViewModel();
 
-        OptimizerStore = new OptimizerStore(Path.Combine(StoreDirectory, "optimizer.db"));
+        OptimizerStore = OpenStoreWithRecovery(Path.Combine(StoreDirectory, "optimizer.db"), "Optimizer",
+            path => new OptimizerStore(path), recreateOnCorruption: false);
         Collector = new OpportunityCollector();
         Optimizer = new OptimizerService(ItemAllowed);
         Scanner = new DealScanner(
@@ -446,12 +479,24 @@ public static class AppServices
         OptimizerViewModel = new OptimizerViewModel();
         DashboardViewModel = new DashboardViewModel();
 
-        LifecycleStore = new LifecycleSettingsStore(Path.Combine(StoreDirectory, "lifecycle.db"));
-        Lifecycle = await LifecycleStore.LoadAsync(cancellationToken).ConfigureAwait(true);
-        CaptureSettingsStore = new CaptureSettingsStore(Path.Combine(StoreDirectory, "capture.db"));
-        CaptureSettings = await CaptureSettingsStore.LoadAsync(cancellationToken).ConfigureAwait(true);
-        RetentionSettingsStore = new RetentionSettingsStore(Path.Combine(StoreDirectory, "retention.db"));
-        var loadedRetention = await RetentionSettingsStore.LoadAsync(cancellationToken).ConfigureAwait(true);
+        var lifecyclePath = Path.Combine(StoreDirectory, "lifecycle.db");
+        LifecycleStore = OpenStoreWithRecovery(lifecyclePath, "Lifecycle settings",
+            path => new LifecycleSettingsStore(path), recreateOnCorruption: true);
+        Lifecycle = await LoadSettingsWithRecoveryAsync(lifecyclePath, "Lifecycle settings",
+            () => LifecycleStore.LoadAsync(cancellationToken), () => new LifecycleSettings(),
+            cancellationToken).ConfigureAwait(true);
+        var captureSettingsPath = Path.Combine(StoreDirectory, "capture.db");
+        CaptureSettingsStore = OpenStoreWithRecovery(captureSettingsPath, "Capture settings",
+            path => new CaptureSettingsStore(path), recreateOnCorruption: true);
+        CaptureSettings = await LoadSettingsWithRecoveryAsync(captureSettingsPath, "Capture settings",
+            () => CaptureSettingsStore.LoadAsync(cancellationToken), () => new CaptureSettings(),
+            cancellationToken).ConfigureAwait(true);
+        var retentionPath = Path.Combine(StoreDirectory, "retention.db");
+        RetentionSettingsStore = OpenStoreWithRecovery(retentionPath, "Retention settings",
+            path => new RetentionSettingsStore(path), recreateOnCorruption: true);
+        var loadedRetention = await LoadSettingsWithRecoveryAsync(retentionPath, "Retention settings",
+            () => RetentionSettingsStore.LoadAsync(cancellationToken), () => new RetentionSettings(),
+            cancellationToken).ConfigureAwait(true);
         // On the first launch after an upgrade, retention.db did not exist yet. If the
         // store already holds old data, default to KeepForever and persist it before the
         // background service can prune. Run off the dispatcher because this reads every
@@ -468,6 +513,151 @@ public static class AppServices
         GameWatcher = new GameLifecycleWatcher(
             GameLifecycleWatcher.DetectGameProcess, () => Lifecycle, OnGameStarted, OnGameStoppedAsync);
         ApplyLoginStartup();
+    }
+
+    /// <summary>
+    /// File/store context for the current startup step. Included in the failure dialog so a
+    /// corrupt file is identifiable without leaking the raw SQLite/JSON provider exception.
+    /// </summary>
+    internal static string StartupContext { get; private set; } = "";
+
+    /// <summary>
+    /// Opens a file-backed store. A disposable store (the market cache) is deleted and retried
+    /// on provider-level corruption; a durable store surfaces a friendly, file-named error so
+    /// startup shuts down cleanly instead of showing raw provider text.
+    /// </summary>
+    internal static T OpenStoreWithRecovery<T>(string databasePath, string label,
+        Func<string, T> factory, bool recreateOnCorruption)
+    {
+        StartupContext = $"{label} ({Path.GetFileName(databasePath)})";
+        try
+        {
+            return factory(databasePath);
+        }
+        catch (Exception exception) when (IsCorruption(exception))
+        {
+            CaptureLog.WriteWarn(typeof(AppServices),
+                $"{label} file '{databasePath}' is corrupt ({exception.GetType().Name}).");
+            CaptureLog.WriteError(typeof(AppServices), exception);
+            if (!recreateOnCorruption)
+                throw new StartupStoreException(label, databasePath, "the database file is corrupt", exception);
+
+            try
+            {
+                DeleteDatabaseFiles(databasePath);
+                return factory(databasePath);
+            }
+            catch (Exception retry) when (IsCorruption(retry))
+            {
+                CaptureLog.WriteError(typeof(AppServices), retry);
+                throw new StartupStoreException(label, databasePath, "the database file could not be recreated", retry);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Loads a settings row. A corrupt JSON value falls back to in-memory defaults so one bad
+    /// column cannot abort startup; the file/store is always logged.
+    /// </summary>
+    internal static async Task<T> LoadSettingsWithRecoveryAsync<T>(string databasePath, string label,
+        Func<Task<T>> load, Func<T> defaults, CancellationToken cancellationToken = default)
+    {
+        StartupContext = $"{label} ({Path.GetFileName(databasePath)})";
+        try
+        {
+            return await load().ConfigureAwait(true);
+        }
+        catch (Exception exception) when (IsCorruption(exception))
+        {
+            CaptureLog.WriteWarn(typeof(AppServices),
+                $"{label} file '{databasePath}' has a corrupt settings value ({exception.GetType().Name}); using defaults.");
+            CaptureLog.WriteError(typeof(AppServices), exception);
+            return defaults();
+        }
+    }
+
+    private static bool IsCorruption(Exception exception) =>
+        exception is SqliteException or JsonException;
+
+    private static void DeleteDatabaseFiles(string path)
+    {
+        foreach (var candidate in new[] { path, path + "-wal", path + "-shm" })
+        {
+            try { if (File.Exists(candidate)) File.Delete(candidate); }
+            catch (Exception exception)
+            {
+                CaptureLog.WriteWarn(typeof(AppServices), $"Could not delete '{candidate}': {exception.Message}");
+            }
+        }
+    }
+
+    /// <summary>Friendly startup failure: file/store context, never raw provider text.</summary>
+    internal static string DescribeStartupFailure(Exception exception)
+    {
+        if (exception is StartupStoreException) return exception.Message;
+        var context = string.IsNullOrEmpty(StartupContext) ? "AlbionProfit services" : StartupContext;
+        return exception is SqliteException or JsonException
+            ? $"A data file could not be read while starting AlbionProfit ({context}). " +
+              "The file may be corrupt; details are in the diagnostic log."
+            : $"{exception.Message}\n(Context: {context})";
+    }
+
+    /// <summary>Friendly wrapper carrying the file path; the provider detail stays in the log.</summary>
+    internal sealed class StartupStoreException : Exception
+    {
+        internal StartupStoreException(string label, string path, string reason, Exception inner)
+            : base($"{label} ('{path}') could not be opened: {reason}. AlbionProfit cannot continue startup. " +
+                   "Provider detail is in the diagnostic log.", inner)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Creates a runtime data directory and, on Windows, restricts its DACL to the current
+    /// user, SYSTEM and Administrators. Existing folders are tightened in place so a portable
+    /// copy that inherited BUILTIN\\Users:Modify cannot expose market/profile data. Files are
+    /// never deleted, so upgrades keep their data; new files inherit the restrictive DACL.
+    /// </summary>
+    internal static void EnsurePrivateDirectory(string path)
+    {
+        Directory.CreateDirectory(path);
+        if (!OperatingSystem.IsWindows()) return;
+        RestrictDirectoryAcl(path);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void RestrictDirectoryAcl(string path)
+    {
+        try
+        {
+            var info = new DirectoryInfo(path);
+            var security = info.GetAccessControl();
+            // Detach from the parent DACL and drop every explicit rule, then grant only the
+            // three principals the app actually needs. This resets a too-loose DACL on an
+            // existing upgrade folder without touching the files inside it.
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            foreach (var rule in security.GetAccessRules(true, false, typeof(SecurityIdentifier))
+                         .Cast<FileSystemAccessRule>().ToArray())
+                security.RemoveAccessRule(rule);
+
+            const FileSystemRights full = FileSystemRights.FullControl;
+            var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            if (WindowsIdentity.GetCurrent().User is { } owner)
+                security.AddAccessRule(new FileSystemAccessRule(owner, full, inherit, PropagationFlags.None,
+                    AccessControlType.Allow));
+            security.AddAccessRule(new FileSystemAccessRule(
+                new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), full, inherit,
+                PropagationFlags.None, AccessControlType.Allow));
+            security.AddAccessRule(new FileSystemAccessRule(
+                new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), full, inherit,
+                PropagationFlags.None, AccessControlType.Allow));
+            info.SetAccessControl(security);
+        }
+        catch (Exception exception)
+        {
+            // ACL hardening is defence in depth: an unusual volume must not stop startup.
+            CaptureLog.WriteWarn(typeof(AppServices), $"Could not restrict ACL on '{path}': {exception.Message}");
+        }
     }
 
     /// <summary>Persists opt-in lifecycle settings and applies the HKCU login entry.</summary>

@@ -49,6 +49,17 @@ public sealed class CharacterSessionTracker : IDisposable
     private bool _captureActive;
     private readonly SemaphoreSlim _switchGate = new(1, 1);
 
+    // A detected change that cannot take the switch gate within SwitchWaitTimeout (for
+    // example while a journal import or retention pass holds it) must not be discarded:
+    // later trades and loot would be stamped to the old character. Keep the latest name
+    // and retry it from the finally of the switch that releases the gate. The retry is
+    // bounded so a chain of busy switches can never spin forever.
+    private const int MaxDeferredRetries = 1;
+    private readonly object _deferredLock = new();
+    private string? _deferredDetectedName;
+    private int _deferredRetries;
+    private int _deferredRetryLaunches;
+
     public CharacterSessionTracker(
         ProfileStore profiles,
         ProfileViewModel viewModel,
@@ -105,6 +116,26 @@ public sealed class CharacterSessionTracker : IDisposable
     /// legacy two-write sequence (character first, session second) via IdentityWriteProbe.</summary>
     internal void WriteIdentityForTest(string character, string session) =>
         _identity = new Identity(character, session);
+
+    /// <summary>
+    /// Test-only seam: how long SwitchAsync waits for the gate before treating it as busy.
+    /// Production leaves the 2 s default; a test shortens it so a held gate deterministically
+    /// forces the defer/retry path without a real-time sleep.
+    /// </summary>
+    internal TimeSpan SwitchWaitTimeout { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Test-only seam: awaited on the switching thread immediately after the switch gate is
+    /// acquired, before any profile or journal work. Lets a test hold the gate with a
+    /// TaskCompletionSource barrier and release it deterministically.
+    /// </summary>
+    internal Func<Task>? SwitchGateEnteredHook { get; set; }
+
+    /// <summary>Test-only: cumulative number of deferred retries actually launched.</summary>
+    internal int DeferredRetryLaunches
+    {
+        get { lock (_deferredLock) return _deferredRetryLaunches; }
+    }
 
     /// <summary>Raised after a profile save so views can refresh derived character data.</summary>
     public event EventHandler? CharacterUpdated;
@@ -193,22 +224,42 @@ public sealed class CharacterSessionTracker : IDisposable
     private async Task SwitchAsync(string name, bool detected)
     {
         if (string.IsNullOrWhiteSpace(name)) return;
-        if (!await _switchGate.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false))
+        if (!await _switchGate.WaitAsync(SwitchWaitTimeout).ConfigureAwait(false))
         {
-            CaptureLog.WriteWarn(typeof(CharacterSessionTracker),
-                $"Character switch to '{name}' timed out waiting for a previous switch; identity unchanged.");
+            if (detected)
+            {
+                // Keep the latest detection and retry it once the gate is released. Dropping
+                // it here would stamp later trades/loot to the character that just left.
+                DeferDetectedSwitch(name);
+            }
+            else
+            {
+                CaptureLog.WriteWarn(typeof(CharacterSessionTracker),
+                    $"Character switch to '{name}' timed out waiting for a previous switch; identity unchanged.");
+            }
             return;
         }
         try
         {
+            if (SwitchGateEnteredHook is not null)
+                await SwitchGateEnteredHook().ConfigureAwait(false);
+
             if (AppServices.ShutdownRequested) return;
             // Manual pinning is allowed only while no capture is driving identity.
             if (!detected && _captureActive) return;
             var current = _identity;
-            if (string.Equals(name, current.Character, StringComparison.Ordinal) && current.SessionId.Length > 0) return;
+            if (string.Equals(name, current.Character, StringComparison.Ordinal) && current.SessionId.Length > 0)
+            {
+                if (detected) ResetDeferredRetries();
+                return;
+            }
 
             var state = await _profiles.LoadStateAsync().ConfigureAwait(false);
-            if (!state.Characters.Any(c => string.Equals(c.Name, name, StringComparison.Ordinal))) return;
+            if (!state.Characters.Any(c => string.Equals(c.Name, name, StringComparison.Ordinal)))
+            {
+                if (detected) ResetDeferredRetries();
+                return;
+            }
 
             var now = DateTimeOffset.UtcNow;
             var previousIdentity = current;
@@ -252,11 +303,83 @@ public sealed class CharacterSessionTracker : IDisposable
             });
             _hotSetRefresher();
             CharacterSwitched?.Invoke(this, new CharacterChangedEventArgs(name));
+            // A completed detected switch settles the retry budget: a later, genuinely new
+            // detection gets its own bounded retry rather than inheriting this one's.
+            if (detected) ResetDeferredRetries();
         }
         finally
         {
             _switchGate.Release();
+            TryLaunchDeferredDetectedSwitch();
         }
+    }
+
+    /// <summary>
+    /// Remembers a detected change that could not take the gate, coalescing successive
+    /// detections to the latest name. No retry count is consumed here; the single retry is
+    /// granted (and bounded) by TryLaunchDeferredDetectedSwitch when the gate is released.
+    /// </summary>
+    private void DeferDetectedSwitch(string name)
+    {
+        lock (_deferredLock)
+            _deferredDetectedName = name; // latest detection wins
+        CaptureLog.WriteWarn(typeof(CharacterSessionTracker),
+            $"Character switch to '{name}' deferred: switch gate busy; will retry when it is released.");
+    }
+
+    private void ResetDeferredRetries()
+    {
+        lock (_deferredLock)
+            _deferredRetries = 0;
+    }
+
+    /// <summary>
+    /// Called from the finally of every switch, just after the gate is released. Starts the
+    /// deferred detected change (if any) so a later trade or loot is never stamped to the
+    /// character that just left. Coalescing already happened in DeferDetectedSwitch. The
+    /// retry is granted at most MaxDeferredRetries times; if that is exhausted the pending
+    /// change is logged and dropped rather than retried forever.
+    /// </summary>
+    private void TryLaunchDeferredDetectedSwitch()
+    {
+        string? pending = null;
+        var abandoned = false;
+        var attempts = 0;
+        lock (_deferredLock)
+        {
+            if (_deferredDetectedName is not null)
+            {
+                pending = _deferredDetectedName;
+                _deferredDetectedName = null;
+                attempts = _deferredRetries;
+                if (attempts >= MaxDeferredRetries)
+                {
+                    _deferredRetries = 0;
+                    abandoned = true;
+                }
+                else
+                {
+                    _deferredRetries++;
+                    _deferredRetryLaunches++;
+                }
+            }
+        }
+
+        if (pending is null) return;
+        if (abandoned)
+        {
+            CaptureLog.WriteWarn(typeof(CharacterSessionTracker),
+                $"Character switch to '{pending}' abandoned after {attempts} deferred retries; identity unchanged.");
+            return;
+        }
+        // Fire-and-forget: the gate holder must not be blocked by the retry it just started.
+        _ = RunDeferredDetectedSwitchAsync(pending);
+    }
+
+    private async Task RunDeferredDetectedSwitchAsync(string name)
+    {
+        try { await DetectedChangeAsync(name).ConfigureAwait(false); }
+        catch (Exception exception) { CaptureLog.WriteError(typeof(CharacterSessionTracker), exception); }
     }
 
     private async void Source_CharacterChanged(object? sender, CharacterChangedEventArgs e)

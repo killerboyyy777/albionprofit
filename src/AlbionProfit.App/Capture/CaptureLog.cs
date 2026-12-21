@@ -2,6 +2,7 @@
 // AlbionProfit.App.Capture.Diagnostics.DebugConsole, licensed GPL-3.0.
 using System.Diagnostics;
 using System.Reflection;
+using System.Text.RegularExpressions;
 
 namespace AlbionProfit.App.Capture;
 
@@ -35,6 +36,14 @@ public static class CaptureLog
     private const int RetainedFiles = 3;
     private static readonly object Gate = new();
     private static readonly bool IsTestHost = DetectTestHost();
+
+    // Windows drive/UNC paths in exception messages. The quoted branch keeps embedded
+    // spaces (e.g. 'C:\Program Files\...\app.db'); the bare branch catches unquoted
+    // path-like tokens. Only the final path segment survives sanitization.
+    private static readonly Regex AbsolutePathToken = new(
+        @"(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)",
+        RegexOptions.Compiled);
+
     private static ICaptureErrorSink _errorSink = new CaptureErrorSink();
 
     public static bool IsAttached => Debugger.IsAttached;
@@ -62,8 +71,28 @@ public static class CaptureLog
 
     public static void WriteError(Type? source, Exception exception)
     {
-        ErrorSink.SetLastError($"{source?.Name}: {exception.Message}");
-        Write("ERROR", source, exception.ToString());
+        // Exception.ToString() carries absolute user paths and a full stack trace;
+        // neither belongs in the rolling app.log or the in-app diagnostic line. Only
+        // the debugger gets the untouched detail.
+        var message = $"{exception.GetType().Name}: {SanitizePaths(exception.Message)}";
+        ErrorSink.SetLastError($"{source?.Name}: {message}");
+        Write("ERROR", source, message);
+        if (IsAttached) Debug.WriteLine($"[ERROR-DETAIL] {source?.Name}: {exception}");
+    }
+
+    /// <summary>
+    /// Reduces every absolute path-like token in a message to its final path segment,
+    /// so an IO/provider failure never writes a drive letter or user directory to a log.
+    /// </summary>
+    internal static string SanitizePaths(string message)
+    {
+        if (string.IsNullOrEmpty(message)) return message;
+        return AbsolutePathToken.Replace(message, match =>
+        {
+            var token = match.Groups["path"].Success ? match.Groups["path"].Value : match.Value;
+            var fileName = Path.GetFileName(token.TrimEnd('\\', '/'));
+            return string.IsNullOrEmpty(fileName) ? token : fileName;
+        });
     }
 
     public static void LogOperationRequest(byte code, Dictionary<byte, object> parameters) =>

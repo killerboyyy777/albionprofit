@@ -31,6 +31,9 @@ public sealed record Opportunity(
     string? TargetLabel = null)
 {
     public double AgeHours(DateTimeOffset now) => Math.Max(0, (now - DataAsOf).TotalHours);
+
+    /// <summary>Route label for display; Target stays the real sell city for watch rules.</summary>
+    public string TargetDisplay => string.IsNullOrEmpty(TargetLabel) ? Target : TargetLabel;
 }
 
 public sealed record RankedOpportunity(
