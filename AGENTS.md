@@ -119,6 +119,8 @@ The Start Menu shortcut is always installed. The desktop shortcut and the HKCU R
 
 Captured events, storage/gathering history and expired closed journal sessions (with their entries and buckets) are pruned on startup and daily; default retention is 365 days with a Keep-forever toggle. Open sessions and market data are never deleted. Period buckets are maintained incrementally and rebuilt only on schema migration or first open of an older database, not on every start. The journal service is unlimited by default; the grid pages 500 rows at a time with Load more, while summaries and CSV exports always cover every row.
 
+When retention.db is created for the first time on a store that already holds data older than the default cutoff, Keep-forever is turned on and saved before the first prune runs. An upgrade therefore never deletes a user's old trades, loot, storage or journal entries before the user explicitly opts in. A fresh install with no old data keeps the 365 day retention on default. A diagnostic log line records why Keep-forever was enabled.
+
 ## Journal invariant
 
 All journal writes go through `JournalService`, which stamps kind, character, session, UTC timestamp and both realized and projected silver. Period totals for session/month/year/all-time are maintained per character in `journal_period_totals` and rebuilt on edit/delete; combined totals sum across characters. Manual edits use a group id so both legs of a logical entry can be changed or removed together. CSV export/import must round-trip the filtered set. A new module records entries through `JournalStore`, never by writing SQLite directly. Any change to this schema must preserve the ability to aggregate by period without a migration.

@@ -29,6 +29,13 @@ public enum SqlitePragmaMode
 /// </summary>
 public sealed class SqliteDatabase : IAsyncDisposable
 {
+    /// <summary>
+    /// Schema version stamped into <c>PRAGMA user_version</c> of every file-backed store.
+    /// Version 1 is the first stamped version; a legacy database (0) is upgraded to it
+    /// on open. Bump this only when a store's on-disk shape changes incompatibly.
+    /// </summary>
+    public const int CurrentSchemaVersion = 1;
+
     private static readonly ConcurrentDictionary<SqliteDatabase, byte> Registry = new();
 
     private readonly string _path;
@@ -58,9 +65,42 @@ public sealed class SqliteDatabase : IAsyncDisposable
 
         if (!isMemory)
         {
+            // Central downgrade guard: every store composes this class, so every
+            // file-backed database is protected without touching any store file.
+            EnsureSchemaVersion();
             Registry.TryAdd(this, 0);
             _registered = true;
         }
+    }
+
+    /// <summary>
+    /// Enforces the central <c>PRAGMA user_version</c> contract on a file-backed database:
+    /// 0 (legacy) is stamped to <see cref="CurrentSchemaVersion"/>, a version between 1 and
+    /// current is left alone (no forced upgrade), and a newer version is refused with a
+    /// clear exception rather than letting an older build write into an incompatible shape
+    /// (e.g. an ON CONFLICT target that no longer matches the table's PRIMARY KEY).
+    /// No-op for in-memory databases. Idempotent, so a store may also call it from its
+    /// migration entry point for an explicit guard at that boundary.
+    /// </summary>
+    public void EnsureSchemaVersion()
+    {
+        if (string.Equals(_path, ":memory:", StringComparison.Ordinal)) return;
+
+        using var command = Connection.CreateCommand();
+        command.CommandText = "PRAGMA user_version";
+        var found = Convert.ToInt32(command.ExecuteScalar());
+        if (found > CurrentSchemaVersion)
+            throw new InvalidOperationException(
+                $"Database '{_path}' requires schema version {found}, but this build of " +
+                $"AlbionProfit only supports up to version {CurrentSchemaVersion}. " +
+                "Refusing to open it for writing; update AlbionProfit before using this database.");
+
+        if (found == 0)
+        {
+            command.CommandText = $"PRAGMA user_version = {CurrentSchemaVersion}";
+            command.ExecuteNonQuery();
+        }
+        // 1..CurrentSchemaVersion: leave it; no forced upgrade needed.
     }
 
     public SqliteConnection Connection { get; }

@@ -421,7 +421,16 @@ public static class AppServices
         CaptureSettingsStore = new CaptureSettingsStore(Path.Combine(StoreDirectory, "capture.db"));
         CaptureSettings = await CaptureSettingsStore.LoadAsync(cancellationToken).ConfigureAwait(true);
         RetentionSettingsStore = new RetentionSettingsStore(Path.Combine(StoreDirectory, "retention.db"));
-        RetentionSettings = await RetentionSettingsStore.LoadAsync(cancellationToken).ConfigureAwait(true);
+        var loadedRetention = await RetentionSettingsStore.LoadAsync(cancellationToken).ConfigureAwait(true);
+        // On the first launch after an upgrade, retention.db did not exist yet. If the
+        // store already holds old data, default to KeepForever and persist it before the
+        // background service can prune. Run off the dispatcher because this reads every
+        // retention-managed store once. A fresh install keeps the 365-day default.
+        RetentionSettings = await Task.Run(() =>
+            Retention!.ApplyFirstCreationSafetyAsync(
+                RetentionSettingsStore.WasCreatedNow, RetentionSettingsStore,
+                loadedRetention, DateTimeOffset.UtcNow, cancellationToken), cancellationToken)
+            .ConfigureAwait(true);
         LoginStartup = new RegistryLoginStartup();
         // The installer can write the HKCU Run key before this database exists. Adopt
         // that choice on load so the first launch does not immediately delete it.

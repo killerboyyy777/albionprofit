@@ -25,8 +25,16 @@ public sealed class RetentionSettingsStore : IRetentionSettingsStore, IAsyncDisp
 {
     private readonly SqliteDatabase _db;
 
+    /// <summary>
+    /// True when this instance created retention.db. The file did not exist before the
+    /// constructor opened it, which is the signal that an upgrade is seeing retention
+    /// settings for the first time and must not prune legacy data without an opt in.
+    /// </summary>
+    public bool WasCreatedNow { get; }
+
     public RetentionSettingsStore(string databasePath)
     {
+        WasCreatedNow = !File.Exists(databasePath);
         _db = new SqliteDatabase(databasePath, SqlitePragmaMode.WalNormal);
         using var create = _db.CreateCommand();
         create.CommandText = """

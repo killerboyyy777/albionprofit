@@ -15,6 +15,17 @@ public sealed record JournalFilter(
 /// <summary>Application-facing journal: entries, filtered queries, KPIs and CSV round-trip.</summary>
 public sealed class JournalService
 {
+    private const string CurrentHeader =
+        "group_id,timestamp_utc,character,session,kind,item,qty,realized,projected,notes";
+    // Pre-e58971b exports. The first predates per-character entries; the second is
+    // the final legacy shape, which already carried the character name.
+    private const string LegacyHeader =
+        "id,timestamp_utc,session,module,item,basis,quantity,revenue,cost,profit,note";
+    private const string LegacyHeaderWithCharacter =
+        "id,timestamp_utc,character,session,module,item,basis,quantity,revenue,cost,profit,note";
+
+    private enum CsvLayout { Current, Legacy, LegacyWithCharacter }
+
     private readonly JournalStore _store;
 
     public JournalService(JournalStore store) =>
@@ -173,23 +184,37 @@ public sealed class JournalService
         // its first entry instead of silently losing it.
         var firstIsHeader = allFields.Count > 0
             && (allFields[0].Count < 2 || ParseTimestamp(allFields[0][1]) is null);
+        // Recognize the header before touching a single row: an unrecognized shape
+        // must never be read positionally, which would silently shift every field.
+        var layout = firstIsHeader ? ResolveLayout(allFields[0], nameof(path)) : CsvLayout.Current;
+        var minimumFields = layout switch
+        {
+            CsvLayout.Legacy => 11,
+            CsvLayout.LegacyWithCharacter => 12,
+            _ => 10
+        };
         foreach (var fields in firstIsHeader ? allFields.Skip(1) : allFields)
         {
-            if (fields.Count < 10 || fields.All(field => field.Length == 0)) continue;
+            if (fields.Count < minimumFields || fields.All(field => field.Length == 0)) continue;
             var timestamp = ParseTimestamp(fields[1]);
             if (timestamp is null) continue;
-
-            // Non-finite numbers (NaN, Infinity, 1e999, ...) and unparseable values
-            // are error rows: skip them instead of storing NaN or a fabricated 0.
-            var quantity = Parse(fields[6]);
-            var realized = Parse(fields[7]);
-            var projected = Parse(fields[8]);
-            if (quantity is null || realized is null || projected is null) continue;
 
             // Only text columns were passed through CsvOut.Quote; numeric and timestamp
             // columns must keep their leading '-' or '+' verbatim. Extra unquoted
             // comma columns belong to the note, so rejoin fields 9.. before unescaping.
-            var row = NormalizeRow(fields);
+            // Legacy rows are first reordered onto this layout, so parsing the numbers
+            // from the normalized row keeps them aligned with their header names.
+            var row = layout == CsvLayout.Current
+                ? NormalizeRow(fields)
+                : NormalizeLegacyRow(fields, layout);
+
+            // Non-finite numbers (NaN, Infinity, 1e999, ...) and unparseable values
+            // are error rows: skip them instead of storing NaN or a fabricated 0.
+            var quantity = Parse(row[6]);
+            var realized = Parse(row[7]);
+            var projected = Parse(row[8]);
+            if (quantity is null || realized is null || projected is null) continue;
+
             var groupId = string.IsNullOrWhiteSpace(row[0])
                 ? StableGroupId(row).ToString("N")
                 : row[0].Trim();
@@ -269,6 +294,44 @@ public sealed class JournalService
         row[9] = string.Join(",", fields.Skip(9));
         foreach (var index in new[] { 0, 2, 3, 4, 5, 9 }) row[index] = UnescapeFormula(row[index]);
         return row;
+    }
+
+    /// <summary>
+    /// Reorders a pre-e58971b row onto today's ten logical columns by header name,
+    /// never by position. Legacy basis and profit have no current equivalent;
+    /// revenue/cost are the realized/projected silver pair. An export without a
+    /// character column keeps the empty character the store uses for those rows.
+    /// </summary>
+    private static string[] NormalizeLegacyRow(IReadOnlyList<string> fields, CsvLayout layout)
+    {
+        var withCharacter = layout == CsvLayout.LegacyWithCharacter;
+        var offset = withCharacter ? 1 : 0;
+        var reordered = new List<string>
+        {
+            fields[0], fields[1],
+            withCharacter ? fields[2] : "",
+            fields[2 + offset], fields[3 + offset], fields[4 + offset],
+            fields[6 + offset], fields[7 + offset], fields[8 + offset]
+        };
+        // Everything after profit is the note; extra comma columns rejoin into it
+        // through the same path the current layout uses.
+        reordered.AddRange(fields.Skip(10 + offset));
+        return NormalizeRow(reordered);
+    }
+
+    private static CsvLayout ResolveLayout(IReadOnlyList<string> fields, string paramName)
+    {
+        var header = string.Join(",", fields.Select(field => field.Trim()));
+        if (string.Equals(header, CurrentHeader, StringComparison.OrdinalIgnoreCase))
+            return CsvLayout.Current;
+        if (string.Equals(header, LegacyHeader, StringComparison.OrdinalIgnoreCase))
+            return CsvLayout.Legacy;
+        if (string.Equals(header, LegacyHeaderWithCharacter, StringComparison.OrdinalIgnoreCase))
+            return CsvLayout.LegacyWithCharacter;
+        throw new ArgumentException(
+            $"Unrecognized journal CSV header. Expected '{CurrentHeader}' (current), " +
+            $"'{LegacyHeader}' or '{LegacyHeaderWithCharacter}' (legacy); received '{header}'.",
+            paramName);
     }
 
     /// <summary>Removes the single quote CsvOut adds in front of formula-like values.</summary>

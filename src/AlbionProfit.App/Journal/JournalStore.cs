@@ -1256,6 +1256,12 @@ public sealed class JournalStore : IAsyncDisposable
     /// <summary>Returns true when journal shape changed, forcing a bucket rebuild.</summary>
     private bool MigrateSchema()
     {
+        // Apply the central downgrade guard here as well as on SqliteDatabase open. It is
+        // idempotent: a legacy file (user_version 0) is stamped to the current version and
+        // a file written by a newer build is refused before any migration SQL runs. Every
+        // other store composes SqliteDatabase and gets the same protection on open.
+        _db.EnsureSchemaVersion();
+
         var changed = false;
         var addedCharacter = false;
         foreach (var (name, definition) in new[]
@@ -1306,7 +1312,12 @@ public sealed class JournalStore : IAsyncDisposable
                       AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1))) FROM journal_sessions s
                            WHERE COALESCE(s.session_id, '') = journal_entries.session_id) = 1;
                     """;
-                backfill.ExecuteNonQuery();
+                // A backfill moves existing rows to a different character, so the
+                // pre-aggregated buckets are stale even when no column was added and the
+                // buckets_built marker already reads '1'. Force the same rebuild path the
+                // column migrations use; ExecuteNonQuery reports how many rows actually
+                // changed so a no-op backfill leaves the buckets alone.
+                if (backfill.ExecuteNonQuery() > 0) changed = true;
             }
         }
 

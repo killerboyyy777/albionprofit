@@ -104,21 +104,86 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
         }
 
         if (!_db.HasColumn("market_normals", "server"))
+            MigrateNormalsToServerScopedSchema();
+    }
+
+    /// <summary>
+    /// Rebuilds the pre-server market_normals table into the server-scoped schema. The old rows are
+    /// read first and reinserted with server='europe' so cleaned prices don't regress until the next
+    /// normals refresh. DROP + CREATE + INSERT run in one transaction: any failure rolls back and the
+    /// legacy table (with its rows) stays intact, so a migration error can never leave an empty table.
+    /// Legacy shapes may lack volume_7d/computed_utc entirely (or hold NULLs); those get safe defaults.
+    /// </summary>
+    private void MigrateNormalsToServerScopedSchema()
+    {
+        var hasVolume = _db.HasColumn("market_normals", "volume_7d");
+        var hasComputed = _db.HasColumn("market_normals", "computed_utc");
+        // COALESCE keeps already-present-but-NULL legacy values safe as well.
+        var volumeExpression = hasVolume ? "COALESCE(volume_7d, 0.0)" : "0.0";
+        var computedExpression = hasComputed ? "COALESCE(computed_utc, $epoch)" : "$epoch";
+
+        var legacyRows = new List<(string ItemId, int Quality, long Normal, double Volume, string ComputedUtc)>();
+        using (var read = _db.CreateCommand())
         {
-            using var rebuild = _db.CreateCommand();
-            rebuild.CommandText = """
-                DROP TABLE market_normals;
-                CREATE TABLE market_normals (
-                    server TEXT NOT NULL DEFAULT 'europe',
-                    item_id TEXT NOT NULL,
-                    quality INTEGER NOT NULL,
-                    normal INTEGER NOT NULL,
-                    volume_7d REAL NOT NULL DEFAULT 0,
-                    computed_utc TEXT NOT NULL,
-                    PRIMARY KEY (server, item_id, quality)
-                );
-                """;
-            rebuild.ExecuteNonQuery();
+            read.CommandText =
+                $"SELECT item_id, quality, normal, {volumeExpression} AS volume_7d, " +
+                $"{computedExpression} AS computed_utc FROM market_normals";
+            read.Parameters.AddWithValue("$epoch", Format(DateTimeOffset.UnixEpoch));
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+                legacyRows.Add((reader.GetString(0), reader.GetInt32(1), reader.GetInt64(2),
+                    reader.GetDouble(3), reader.GetString(4)));
+        }
+
+        using var transaction = _db.Connection.BeginTransaction();
+        try
+        {
+            using (var rebuild = _db.CreateCommand())
+            {
+                rebuild.Transaction = transaction;
+                rebuild.CommandText = """
+                    DROP TABLE market_normals;
+                    CREATE TABLE market_normals (
+                        server TEXT NOT NULL DEFAULT 'europe',
+                        item_id TEXT NOT NULL,
+                        quality INTEGER NOT NULL,
+                        normal INTEGER NOT NULL,
+                        volume_7d REAL NOT NULL DEFAULT 0,
+                        computed_utc TEXT NOT NULL,
+                        PRIMARY KEY (server, item_id, quality)
+                    );
+                    """;
+                rebuild.ExecuteNonQuery();
+            }
+
+            using (var insert = _db.CreateCommand())
+            {
+                insert.Transaction = transaction;
+                // Legacy rows carried into the 'europe' server. OR REPLACE keeps duplicate
+                // (item_id, quality) keys from aborting the migration; last one wins, matching
+                // the upsert semantics used by SetNormalsAsync.
+                insert.CommandText = """
+                    INSERT OR REPLACE INTO market_normals(server, item_id, quality, normal, volume_7d, computed_utc)
+                    VALUES ('europe', $item, $quality, $normal, $volume, $at);
+                    """;
+                foreach (var row in legacyRows)
+                {
+                    insert.Parameters.Clear();
+                    insert.Parameters.AddWithValue("$item", row.ItemId);
+                    insert.Parameters.AddWithValue("$quality", row.Quality);
+                    insert.Parameters.AddWithValue("$normal", row.Normal);
+                    insert.Parameters.AddWithValue("$volume", row.Volume);
+                    insert.Parameters.AddWithValue("$at", row.ComputedUtc);
+                    insert.ExecuteNonQuery();
+                }
+            }
+            transaction.Commit();
+        }
+        catch
+        {
+            try { transaction.Rollback(); }
+            catch { /* a failed commit may have ended the transaction; keep the original error */ }
+            throw;
         }
     }
 
