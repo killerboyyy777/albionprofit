@@ -123,7 +123,11 @@ public partial class App : Application
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (_cleanupStarted) return;
+        // Keep cancelling while cleanup is in flight. Otherwise a second close during
+        // async cleanup slips through and Shutdown runs before the journal cancel, bus
+        // drain, session close and checkpoint finish. ExitAsync's own Shutdown closes
+        // the window once cleanup completes; never call Shutdown from the closing handler.
+        if (_cleanupStarted) { e.Cancel = true; return; }
         e.Cancel = true;
         _ = ExitAsync();
     }

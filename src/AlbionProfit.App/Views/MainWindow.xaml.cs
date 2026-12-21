@@ -49,7 +49,10 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         _chrome = new WindowChromeController(this, MaximizedButton, ResizeMode.CanResize);
-        Closing += MainWindow_Closing;
+        // App cancels Closing while async shutdown cleanup runs. Dispose the chrome on
+        // Closed instead, so the still-visible window keeps drag/maximize/resize hooks
+        // until it actually closes (when ExitAsync's Shutdown gets there).
+        Closed += MainWindow_Closed;
 
         var viewModel = new MainWindowViewModel
         {
@@ -116,5 +119,5 @@ public partial class MainWindow : Window
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 
-    private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e) => _chrome.Dispose();
+    private void MainWindow_Closed(object? sender, EventArgs e) => _chrome.Dispose();
 }

@@ -50,13 +50,13 @@ public sealed class OpportunityCollector
         IReadOnlyDictionary<string, long>? requiredMaterialQuantities = null,
         double requiredWeight = 0, int requiredIslandSize = 0, int requiredLaborerSlots = 0,
         string origin = "", int quality = 1,
-        double? actualProfit = null, string? profitBasis = null)
+        double? actualProfit = null, string? profitBasis = null, string? targetLabel = null)
     {
         if (profit <= 0) return;
         target.Add(new Opportunity(module, kind, item, destination, profit, roi, silverPerHour,
             risk, effort, now, confidence, requiredSilver, requiredMaterials, requiredWeight,
             requiredIslandSize, requiredLaborerSlots, quality, origin, requiredMaterialQuantities,
-            actualProfit, profitBasis));
+            actualProfit, profitBasis, targetLabel));
     }
 
     /// <summary>
@@ -263,11 +263,14 @@ public sealed class OpportunityCollector
             foreach (var flip in flips.Where(flip => flip.IsAllowed))
             {
                 var (actual, basis) = await LookupActualAsync(character, flip.ItemId, ct).ConfigureAwait(false);
-                Add(target, "Flipper", "city-flip", flip.ItemId, flip.Route, flip.NetProfit,
+                // Watch rules match rule.City against Origin/Target, so Target must be
+                // the real sell city (e.g. "Black Market"), not the "A → B" route text.
+                // The route stays available as a display label for views/alerts.
+                Add(target, "Flipper", "city-flip", flip.ItemId, flip.SellCity, flip.NetProfit,
                     flip.RoiPercent, flip.SilverPerHour, 1, 2, now, 0.85,
                     requiredSilver: (long) Math.Max(0, flip.BuyPrice),
                     origin: flip.BuyCity, quality: flip.Quality,
-                    actualProfit: actual, profitBasis: basis);
+                    actualProfit: actual, profitBasis: basis, targetLabel: flip.Route);
             }
         }
         catch (Exception exception)

@@ -197,7 +197,9 @@ public static class TransportCalculator
             reason = "No net margin";
         else
         {
-            quantity = (int)Math.Floor(Math.Max(0, route.CarryWeight) / route.WeightPerUnit);
+            // Clamp in double before casting: a huge carry weight casts straight to int
+            // as int.MinValue, turning the haul negative. Cap it at int.MaxValue first.
+            quantity = (int)Math.Min(int.MaxValue, Math.Floor(Math.Max(0, route.CarryWeight) / route.WeightPerUnit));
             if (route.Budget > 0)
                 // Clamp in double before casting: casting the budget cap straight to int
                 // overflows to int.MinValue for large budgets, turning the haul negative.

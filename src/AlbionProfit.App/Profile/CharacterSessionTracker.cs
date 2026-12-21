@@ -91,6 +91,21 @@ public sealed class CharacterSessionTracker : IDisposable
     /// </summary>
     internal Action<string, string>? IdentitySwapped { get; set; }
 
+    /// <summary>
+    /// Test-only seam: invoked synchronously with the pending (character, session) pair
+    /// immediately BEFORE the single immutable identity assignment. Production never sets
+    /// this. It models the gap between the legacy implementation's two writes so a test can
+    /// stage a torn identity (new character, old session) through the real switch path and
+    /// prove the torn-pair detector is not vacuous; the untouched single-assignment path
+    /// below never produces such a pair.
+    /// </summary>
+    internal Action<string, string>? IdentityWriteProbe { get; set; }
+
+    /// <summary>Test-only: writes both halves of the identity so a test can recreate the
+    /// legacy two-write sequence (character first, session second) via IdentityWriteProbe.</summary>
+    internal void WriteIdentityForTest(string character, string session) =>
+        _identity = new Identity(character, session);
+
     /// <summary>Raised after a profile save so views can refresh derived character data.</summary>
     public event EventHandler? CharacterUpdated;
 
@@ -199,7 +214,10 @@ public sealed class CharacterSessionTracker : IDisposable
             var previousIdentity = current;
             var newSession = $"{name}|{now:O}|{Guid.NewGuid():N}";
             // Swap the whole identity in one assignment so a decode reader can never see
-            // the new character paired with the old session id.
+            // the new character paired with the old session id. The probe (null in
+            // production) sits at the commit point so a test can stage the legacy torn
+            // write between the two logical fields; it never runs in the real app.
+            IdentityWriteProbe?.Invoke(name, newSession);
             _identity = new Identity(name, newSession);
             IdentitySwapped?.Invoke(name, newSession);
             try

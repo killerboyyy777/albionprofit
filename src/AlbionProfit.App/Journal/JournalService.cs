@@ -230,6 +230,15 @@ public sealed class JournalService
             .ToDictionary(group => group.Key,
                 group => group.Select(row => row.Body).Distinct(StringComparer.Ordinal).Count(),
                 StringComparer.Ordinal);
+        // Number of legs each group will actually write after the intra-file dedup below.
+        // The existence check compares against this, not a single "any leg exists" flag.
+        var plannedPerGroup = new Dictionary<string, int>(StringComparer.Ordinal);
+        var plannedBodies = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            if (bodiesPerGroup[row.Group] > 1 && !plannedBodies.Add(row.Group + "\u001f" + row.Body)) continue;
+            plannedPerGroup[row.Group] = plannedPerGroup.GetValueOrDefault(row.Group) + 1;
+        }
         var seenBodies = new HashSet<string>(StringComparer.Ordinal);
         var checkedGroups = new Dictionary<string, bool>(StringComparer.Ordinal);
         var pendingGroups = new HashSet<string>(StringComparer.Ordinal);
@@ -248,13 +257,21 @@ public sealed class JournalService
                 cancellationToken.ThrowIfCancellationRequested();
                 if (bodiesPerGroup[row.Group] > 1 && !seenBodies.Add(row.Group + "\u001f" + row.Body)) continue;
 
-                // Group existence is resolved once; an existing group is skipped as a unit.
-                if (!checkedGroups.TryGetValue(row.Group, out var exists))
+                // Group completeness is resolved once. A group is skipped only when every
+                // leg the CSV plans for it is already stored. A boolean "any leg exists"
+                // check used to skip a group left half-written by a hard kill (no rollback),
+                // so its missing legs were never imported. An incomplete group is removed
+                // first so the retry writes exactly the planned legs, without duplicates.
+                if (!checkedGroups.TryGetValue(row.Group, out var complete))
                 {
-                    exists = await _store.HasGroupAsync(row.Group, cancellationToken).ConfigureAwait(false);
-                    checkedGroups[row.Group] = exists;
+                    var present = await _store.CountGroupEntriesAsync(row.Group, cancellationToken)
+                        .ConfigureAwait(false);
+                    complete = present >= plannedPerGroup[row.Group];
+                    checkedGroups[row.Group] = complete;
+                    if (!complete && present > 0)
+                        await DeleteAsync(row.Group, cancellationToken).ConfigureAwait(false);
                 }
-                if (exists) continue;
+                if (complete) continue;
 
                 // Remember the group before writing its first leg: each leg commits its
                 // own transaction, so cancellation must be able to undo a partial group.
@@ -268,9 +285,8 @@ public sealed class JournalService
         }
         catch (Exception)
         {
-            // HasGroupAsync skips a group as soon as any leg exists. Rolling every group
-            // touched by this import back lets a retry start each one from scratch —
-            // for cancellation and for any other failure while writing the file.
+            // Rolling every group touched by this import back lets a retry start each one
+            // from scratch — for cancellation and for any other failure while writing the file.
             // Publish the task so a shutdown that stops waiting can still await it.
             var rollback = Task.Run(async () =>
             {
@@ -411,6 +427,10 @@ public sealed class JournalService
             else current.Append(character);
         }
 
+        // EOF inside a quoted field is malformed: the open quote swallowed every
+        // following row into this one note. Discard it instead of importing a row
+        // whose fields no longer line up with their header names.
+        if (quoted) return rows;
         if (current.Length > 0 || fields.Count > 0)
         {
             fields.Add(current.ToString());

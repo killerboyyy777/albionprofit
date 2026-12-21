@@ -29,7 +29,8 @@ public sealed class SniperCalculatorTests
         var post = SniperCalculator.Evaluate(Order(500), 700, 900, true, ExitGesture.PostSellOrder, now: Now);
 
         Assert.Equal(364, fill.Margin, 0); // 900 * 0.96 - 500
-        Assert.Equal(341.5, post.Margin, 1); // 900 * (0.96 - 0.025) - 500
+        // Each fee rounds up once on gross: 900 - ceil(900*0.04)=36 - ceil(900*0.025)=23 - 500.
+        Assert.Equal(341d, post.Margin, 1);
         Assert.True(fill.IsDeal);
         Assert.True(post.IsDeal);
     }

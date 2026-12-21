@@ -171,6 +171,10 @@ public sealed class BlackMarketScanner
                     TaxRate = taxRate,
                     Gesture = effective.Sell == MarketChannel.Order
                         ? ExitGesture.PostSellOrder : ExitGesture.FillBuyOrder,
+                    // A posted buy leg pays its own 2.5% setup fee, exactly as the
+                    // Flipper scanner charges it. Without this the BM net was 25
+                    // silver too high on a posted buy (840 instead of 815).
+                    BuyChannel = effective.Buy,
                     TimePerAction = timePerAction,
                     TierCap = tierCap,
                     EnchantCap = enchantCap,

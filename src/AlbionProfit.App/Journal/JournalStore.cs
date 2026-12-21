@@ -527,7 +527,7 @@ public sealed class JournalStore : IAsyncDisposable
             }, cancellationToken);
 
     private readonly record struct RemovedEntry(
-        int Year, int Month, string Character, double Realized, double Projected, long TsMs);
+        string SessionId, int Year, int Month, string Character, double Realized, double Projected, long TsMs);
 
     /// <summary>Removes expired closed sessions together with their entries and session buckets.</summary>
     public async Task PruneSessionsWithEntriesAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default)
@@ -595,7 +595,7 @@ public sealed class JournalStore : IAsyncDisposable
                     await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                     while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                         removed.Add(new RemovedEntry(
-                            reader.GetInt32(0), reader.GetInt32(1), Text(reader, 2),
+                            session, reader.GetInt32(0), reader.GetInt32(1), Text(reader, 2),
                             reader.IsDBNull(3) ? 0 : reader.GetDouble(3),
                             reader.IsDBNull(4) ? 0 : reader.GetDouble(4),
                             reader.GetInt64(5)));
@@ -624,13 +624,10 @@ public sealed class JournalStore : IAsyncDisposable
                     await deleteOrphans.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
 
-                await using var deleteBucket = _db.CreateCommand();
-                deleteBucket.Transaction = transaction;
-                deleteBucket.CommandText =
-                    "DELETE FROM journal_period_totals WHERE period = 'session' AND period_key = $session AND character_name = $character";
-                deleteBucket.Parameters.AddWithValue("$session", session);
-                deleteBucket.Parameters.AddWithValue("$character", character);
-                await deleteBucket.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                // The session bucket is not deleted here: DeltaPeriodBucketsAsync below
+                // subtracts each removed row from its (session, character) bucket. A plain
+                // DELETE keyed only by the owning character missed legacy/orphan rows
+                // stored under an empty character, leaving their totals stale until a rebuild.
 
                 await using var deleteSession = _db.CreateCommand();
                 deleteSession.Transaction = transaction;
@@ -661,7 +658,11 @@ public sealed class JournalStore : IAsyncDisposable
         yield return ("all", "all");
     }
 
-    /// <summary>Subtracts the deleted rows' contribution from the non-session buckets.</summary>
+    /// <summary>
+    /// Subtracts the deleted rows' contribution from every bucket they fed, including the
+    /// (session, character) bucket. The session bucket used to be deleted by owning character
+    /// only, so orphan rows stored under an empty character kept their totals until a rebuild.
+    /// </summary>
     private async Task DeltaPeriodBucketsAsync(SqliteTransaction transaction,
         IReadOnlyList<RemovedEntry> entries, CancellationToken cancellationToken)
     {
@@ -670,13 +671,16 @@ public sealed class JournalStore : IAsyncDisposable
             var monthKey = entry.Year.ToString("0000", CultureInfo.InvariantCulture) + "-"
                            + entry.Month.ToString("00", CultureInfo.InvariantCulture);
             var yearKey = entry.Year.ToString(CultureInfo.InvariantCulture);
+            // PeriodKeys covers month/year/all; the session key is per removed row so a
+            // pruned session's own totals fall to zero in the same transaction.
+            var allKeys = PeriodKeys(monthKey, yearKey).Append(("session", entry.SessionId));
             if (entry.Realized != 0)
-                foreach (var (period, key) in PeriodKeys(monthKey, yearKey))
+                foreach (var (period, key) in allKeys)
                     await UpsertBucketAsync(transaction, period, key, entry.Character,
                         nameof(ProfitBasis.Realized), -entry.Realized, -entry.Realized, 0, entry.TsMs,
                         cancellationToken, -1).ConfigureAwait(false);
             if (entry.Projected != 0)
-                foreach (var (period, key) in PeriodKeys(monthKey, yearKey))
+                foreach (var (period, key) in allKeys)
                     await UpsertBucketAsync(transaction, period, key, entry.Character,
                         nameof(ProfitBasis.Projected), -entry.Projected, 0, -entry.Projected, entry.TsMs,
                         cancellationToken, -1).ConfigureAwait(false);
@@ -1139,6 +1143,28 @@ public sealed class JournalStore : IAsyncDisposable
             command.CommandText = "SELECT 1 FROM journal_entries WHERE group_id = $group LIMIT 1;";
             command.Parameters.AddWithValue("$group", groupId);
             return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
+        }
+        finally
+        {
+            _db.Gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Number of legs already stored for a group. CSV import uses this count instead of the
+    /// boolean <see cref="HasGroupAsync"/> so a group left partial by a crash is completed
+    /// rather than skipped as though it were whole.
+    /// </summary>
+    public async Task<int> CountGroupEntriesAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(groupId)) return 0;
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _db.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM journal_entries WHERE group_id = $group;";
+            command.Parameters.AddWithValue("$group", groupId);
+            return (int)(long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
         }
         finally
         {

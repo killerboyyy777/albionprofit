@@ -43,7 +43,11 @@ public static class SniperCalculator
     {
         var tax = TaxResolver.RateFor(premium, accountRate);
         var fee = exit == ExitGesture.PostSellOrder ? FlipCalculator.SetupFeeRate : 0d;
-        var margin = bmBuy > 0 ? bmBuy * (1d - tax - fee) - order.Price : double.NegativeInfinity;
+        // Both fees are whole-silver charges rounded up once on the gross bid, not
+        // fractional rates folded into a multiplier (1001 @ 8% gave 420.92 instead
+        // of 420 before). Keep the negative-infinity/no-price behaviour below.
+        var (taxFee, setupFee) = FlipCalculator.Fees((long)bmBuy, tax, fee);
+        var margin = bmBuy > 0 ? bmBuy - taxFee - setupFee - order.Price : double.NegativeInfinity;
         var gap = baselineAverage > 0 ? (order.Price / baselineAverage - 1d) * 100d : 0d;
         var age = (now ?? DateTimeOffset.UtcNow) - order.ObservedAt;
         var deal = bmBuy > 0 && margin > 0 && gap < 0

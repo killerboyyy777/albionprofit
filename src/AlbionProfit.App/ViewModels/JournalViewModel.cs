@@ -54,7 +54,7 @@ public sealed class JournalDraft : INotifyPropertyChanged
     }
 }
 
-public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
+public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable, IDisposable
 {
     private bool _activated;
     private int _visiblePages = 1;
@@ -68,6 +68,7 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     private JournalDetail? _selectedRow;
     private JournalSummary _summary = new(0, 0, 0, "", 0);
     private CancellationTokenSource? _operationCts;
+    private Profile.CharacterSessionTracker? _subscribedSessions;
     private int _operationRunning;
     private int _refreshGeneration;
     private bool _isInitialLoadPending;
@@ -86,6 +87,12 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
         foreach (var character in AppServices.ProfileState.Characters) Characters.Add(character.Name);
         if (AppServices.ProfileState.Characters is INotifyCollectionChanged live)
             live.CollectionChanged += Characters_CollectionChanged;
+        // Filter() resolves the active session once per refresh. Without this subscription
+        // the grid kept the previous session until a manual Refresh, unlike Transport,
+        // Island and Craft which all follow CharacterSwitched.
+        _subscribedSessions = AppServices.Sessions;
+        if (_subscribedSessions is { } sessions)
+            sessions.CharacterSwitched += Sessions_CharacterSwitched;
         Periods = Enum.GetValues<JournalPeriod>();
         RefreshCommand = new RelayCommand(() => { _visiblePages = 1; Refresh(); });
         LoadMoreCommand = new RelayCommand(() => { _visiblePages++; Refresh(); }, _ => HasMore);
@@ -314,6 +321,16 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
                 foreach (CharacterProfile character in e.OldItems)
                     Characters.Remove(character.Name);
         });
+    }
+
+    private void Sessions_CharacterSwitched(object? sender, CharacterChangedEventArgs e) =>
+        UiDispatch.BeginInvoke(() => { _visiblePages = 1; Refresh(); });
+
+    public void Dispose()
+    {
+        if (_subscribedSessions is { } sessions)
+            sessions.CharacterSwitched -= Sessions_CharacterSwitched;
+        _subscribedSessions = null;
     }
 
     private JournalFilter Filter() => new(

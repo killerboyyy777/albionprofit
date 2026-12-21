@@ -271,7 +271,11 @@ public sealed class SoakStampingTests
 
     // The character and session now live in one immutable record swapped with a single
     // assignment. A decode reader must never observe a new character with the old session.
-    // Determinism comes from two handshakes, neither of which is a sleep or scheduler luck:
+    // This test proves the REAL path never produces a torn pair. Its positive control is
+    // DeliberateTornIdentityWriteIsDetectedByTheObserver, which routes the same switch
+    // through the IdentityWriteProbe seam and proves the detector below is not vacuous:
+    // a deliberately staged (new character, old session) pair IS flagged. Determinism in
+    // this test comes from two handshakes, neither a sleep nor scheduler luck:
     //   1. a ManualResetEventSlim guarantees the reader performed its first read before
     //      any switch starts, so the reader is genuinely concurrent and observed is non-empty;
     //   2. an internal seam fires on the switching thread immediately after the single
@@ -337,9 +341,64 @@ public sealed class SoakStampingTests
         Assert.NotEmpty(known);
         Assert.All(observed, pair =>
             Assert.Contains(pair, known));
+        // No observed pair may pair a character with another character's session. Tracker
+        // sessions are generated as "<character>|...", so a prefix mismatch is a torn pair
+        // of exactly the shape the former two-field implementation exposed between writes.
         Assert.All(observed, pair =>
-            Assert.False(pair.Item1 == "Bob" && pair.Item2.StartsWith("Alice", StringComparison.Ordinal)));
+            Assert.False(IsTorn(pair)));
     }
+
+    // Positive control for ConcurrentSwitchAndStampNeverSeeAMixedIdentity. Without this,
+    // that test's "fails against the old two-write code" claim was unfalsifiable: the old
+    // IdentitySwapped seam fired AFTER the assignment, so a torn pair could never be seen
+    // there. Here the switch runs through the REAL DetectedChangeAsync path but the commit
+    // is routed through the test-only IdentityWriteProbe, which recreates the legacy two
+    // writes: write the new character while the old session is still live, read the torn
+    // pair, then write the new session. No sleeps, one deterministic switch.
+    [Fact]
+    public async Task DeliberateTornIdentityWriteIsDetectedByTheObserver()
+    {
+        await using var profiles = new ProfileStore(":memory:");
+        await profiles.SaveCharacterAsync(new CharacterProfile { Name = "Alice" });
+        await profiles.SaveCharacterAsync(new CharacterProfile { Name = "Bob" });
+        var state = await profiles.LoadStateAsync();
+        var viewModel = new ProfileViewModel(profiles, state);
+        await using var journal = new JournalStore(":memory:");
+        using var tracker = new CharacterSessionTracker(profiles, viewModel, journal, () => { });
+        await tracker.StartWithCharacterAsync("Alice");
+
+        var baseline = tracker.CurrentIdentity;
+        Assert.False(IsTorn(baseline), "the pre-switch identity must be consistent");
+
+        var stagedTorn = new List<(string, string)>();
+        tracker.IdentityWriteProbe = (character, session) =>
+        {
+            // First of the two legacy writes: new character, old session still live.
+            tracker.WriteIdentityForTest(character, baseline.SessionId);
+            stagedTorn.Add(tracker.CurrentIdentity);
+            // Second legacy write: restore consistency before the tracker's single
+            // assignment commits the authoritative pair immediately afterwards.
+            tracker.WriteIdentityForTest(character, session);
+        };
+
+        await tracker.DetectedChangeAsync("Bob");
+
+        var staged = Assert.Single(stagedTorn);
+        Assert.Equal("Bob", staged.Item1);
+        Assert.Equal(baseline.SessionId, staged.Item2);
+        Assert.True(IsTorn(staged), "the observer must flag a deliberately staged torn pair");
+
+        // The real single-assignment commit leaves no torn state behind.
+        var committed = tracker.CurrentIdentity;
+        Assert.False(IsTorn(committed), "the production single-assignment path must not leave a torn pair");
+        Assert.Equal("Bob", committed.Character);
+    }
+
+    /// <summary>A torn pair is a character carrying another character's session id. Tracker
+    /// sessions are generated as "&lt;character&gt;|...", so a prefix mismatch identifies it.</summary>
+    private static bool IsTorn((string Character, string SessionId) pair) =>
+        pair.Character.Length > 0 && pair.SessionId.Length > 0 &&
+        !pair.SessionId.StartsWith(pair.Character + "|", StringComparison.Ordinal);
 
     private static void Respond(CaptureReceiver receiver, byte code, Dictionary<byte, object> parameters) =>
         OnResponseMethod.Invoke(receiver, new object[] { code, (short)0, "", parameters });

@@ -235,7 +235,15 @@ public sealed class AodpClient
             // A failed refresh, exhausted rate limit, malformed body or timed-out body read
             // must never make a known price disappear.
             _logger.LogWarning(exception, "AODP {Endpoint} failed; serving stale cache for {Count} ids.", endpoint, batch.Count);
-            return Deserialize<T>(cached.Payload);
+            try { return Deserialize<T>(cached.Payload); }
+            catch (JsonException)
+            {
+                // An expired cached payload that is malformed must not keep poisoning the
+                // stale-cache fallback. Evict it so a later fetch repopulates the cache,
+                // then surface the categorized AODP failure, not a raw parse exception.
+                await _cache.InvalidateAsync(url, cancellationToken).ConfigureAwait(false);
+                throw exception;
+            }
         }
 
         // Only a fully deserialized 200 body reaches here; malformed JSON is caught by the

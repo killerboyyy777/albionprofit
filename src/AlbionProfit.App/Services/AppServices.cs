@@ -538,6 +538,7 @@ public static class AppServices
     {
         Retention?.Stop();
         GameWatcher.Dispose();
+        Alerts.Dispose();
         Scanner.StopMonitoring();
         _snapshotCts?.Cancel();
         if (_snapshotTask is not null)

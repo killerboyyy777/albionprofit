@@ -1,4 +1,5 @@
 using AlbionProfit.App.Calc;
+using AlbionProfit.App.Capture;
 
 namespace AlbionProfit.App.Services;
 
@@ -132,7 +133,9 @@ public sealed class AlertCenter : IDisposable
                     Id = Guid.NewGuid().ToString("N"),
                     Module = opportunity.Module,
                     ItemId = opportunity.ItemId,
-                    Route = opportunity.Target,
+                    // Target is the real sell city (used by watch rules); keep the city-to-city
+                    // route as the display label when the producer supplied one.
+                    Route = opportunity.TargetLabel ?? opportunity.Target,
                     Character = character,
                     Profit = opportunity.ExpectedProfit,
                     Roi = opportunity.RoiPercent,
@@ -281,16 +284,53 @@ public sealed class AlertCenter : IDisposable
         if (_disposed) return;
         lock (_gate)
         {
-            var pending = _alerts.Any(alert => !alert.Dismissed && alert.SnoozedUntil is not null
-                                               && alert.SnoozedUntil > DateTimeOffset.UtcNow);
-            if (pending)
-                _snoozeTimer ??= new Timer(_ => CheckSnoozeExpiry(DateTimeOffset.UtcNow),
+            if (PendingSnoozeExists())
+                _snoozeTimer ??= new Timer(_ => OnSnoozeTimerTick(),
                     null, SnoozePollInterval, SnoozePollInterval);
             else
             {
                 _snoozeTimer?.Dispose();
                 _snoozeTimer = null;
             }
+        }
+    }
+
+    /// <summary>
+    /// A future snooze still counts after the alert has been trimmed out of the newest-100
+    /// list: it lives on in _suppressed and CheckSnoozeExpiry reinserts it on expiry. Counting
+    /// _alerts alone let the poll die on eviction, so the reinsertion pass never ran.
+    /// Caller holds _gate (or uses the locked seam below).
+    /// </summary>
+    private bool PendingSnoozeExists() => _alerts.Concat(_suppressed)
+        .Any(alert => !alert.Dismissed && alert.SnoozedUntil is not null
+                      && alert.SnoozedUntil > DateTimeOffset.UtcNow);
+
+    /// <summary>Test seam: a non-dismissed alert still has a future snooze to expire.</summary>
+    internal bool HasPendingSnooze
+    {
+        get { lock (_gate) return PendingSnoozeExists(); }
+    }
+
+    /// <summary>Test seam: the self-contained expiry poll is currently running.</summary>
+    internal bool IsSnoozeTimerActive
+    {
+        get { lock (_gate) return _snoozeTimer is not null; }
+    }
+
+    /// <summary>
+    /// Timer-created callback. A throwing Changed subscriber must not fault the thread-pool
+    /// callback and terminate the process, so it is logged here. CheckSnoozeExpiry itself is
+    /// deliberately left unguarded: its direct (test-driven) callers keep their exceptions.
+    /// </summary>
+    internal void OnSnoozeTimerTick()
+    {
+        try
+        {
+            CheckSnoozeExpiry(DateTimeOffset.UtcNow);
+        }
+        catch (Exception exception)
+        {
+            CaptureLog.WriteError(typeof(AlertCenter), exception);
         }
     }
 

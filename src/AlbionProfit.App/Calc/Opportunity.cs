@@ -22,7 +22,13 @@ public sealed record Opportunity(
     string Origin = "",
     IReadOnlyDictionary<string, long>? RequiredMaterialQuantities = null,
     double? ActualProfit = null,
-    string? ProfitBasis = null)
+    string? ProfitBasis = null,
+    /// <summary>
+    /// Display label (e.g. a city-to-city route) kept separate from <see cref="Target"/>.
+    /// Watch rules match the real sell city in Target; views can show this label instead
+    /// of losing the route text when Target stops carrying it.
+    /// </summary>
+    string? TargetLabel = null)
 {
     public double AgeHours(DateTimeOffset now) => Math.Max(0, (now - DataAsOf).TotalHours);
 }
