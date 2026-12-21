@@ -74,23 +74,27 @@ public sealed class LootLogViewModel : INotifyPropertyChanged, IActivatable
 
     private async Task RefreshAsync()
     {
+        var character = AppServices.Sessions.CurrentCharacter;
         var prefix = string.IsNullOrWhiteSpace(TierFilter) ? null : TierFilter.Trim().ToUpperInvariant() + "_";
-        // Fetch the full filtered set once so the "All time" summary agrees with the
-        // CSV export (which also queries without a row limit). Only the grid is capped.
-        var loots = await AppServices.Events.QueryLootsAsync(
-            AppServices.Sessions.CurrentCharacter, null, prefix, limit: 0)
+
+        // Summary and per-player ranking are two SQL aggregates over the full filtered
+        // set (identical predicates to the CSV export); the grid is capped at 500 rows.
+        // This keeps the previous totals without reading or grouping every row in memory.
+        var loots = await AppServices.Events.QueryLootsAsync(character, null, prefix)
+            .ConfigureAwait(true);
+        var totals = await AppServices.Events.GetLootTotalsAsync(character, prefix)
+            .ConfigureAwait(true);
+        var players = await AppServices.Events.QueryLootPlayerAggregatesAsync(character, prefix)
             .ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
-            Rows.ResetWith(loots.Take(EventStore.GridRowLimit));
+            Rows.ResetWith(loots);
             RowsView.Refresh();
 
             Players.Clear();
-            foreach (var player in loots.GroupBy(loot => loot.LooterName, StringComparer.Ordinal)
-                         .Select(group => new PlayerTotal(group.Key, group.Count(), group.Sum(loot => loot.Value)))
-                         .OrderByDescending(total => total.Value))
-                Players.Add(player);
-            Status = $"Loot events: {loots.Count} | Players: {Players.Count} | Period: All time";
+            foreach (var player in players)
+                Players.Add(new PlayerTotal(player.Player, (int)player.Items, player.Value));
+            Status = $"Loot events: {totals.Events} | Players: {totals.Players} | Period: All time";
         });
     }
 

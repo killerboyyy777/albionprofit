@@ -361,12 +361,28 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<IReadOnlyList<MarketQuote>> GetQuotesAsync(
+    /// <summary>
+    /// Reads cleaned quotes without ever blocking the caller's (UI) thread. Microsoft.Data.Sqlite's
+    /// *Async APIs complete synchronously, so a 20k-row scan and clean used to finish on the UI thread
+    /// (~0.31-0.37 s). The whole read - gate acquisition, query, clean and materialisation - now runs
+    /// on a thread-pool worker. Signature, gate semantics and returned quotes are unchanged.
+    /// </summary>
+    public Task<IReadOnlyList<MarketQuote>> GetQuotesAsync(
         string server,
         IReadOnlyList<string> itemIds,
         IReadOnlyList<string> locations,
         IReadOnlyList<int> qualities,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => GetQuotesCoreAsync(server, itemIds, locations, qualities, cancellationToken),
+            cancellationToken);
+
+    /// <summary>Offloaded read body; identical to the previous synchronous-on-caller implementation.</summary>
+    private async Task<IReadOnlyList<MarketQuote>> GetQuotesCoreAsync(
+        string server,
+        IReadOnlyList<string> itemIds,
+        IReadOnlyList<string> locations,
+        IReadOnlyList<int> qualities,
+        CancellationToken cancellationToken)
     {
         var wantedItems = itemIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
         var wantedLocations = locations.Where(city => !string.IsNullOrWhiteSpace(city)).Distinct(StringComparer.Ordinal).ToArray();

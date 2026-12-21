@@ -96,6 +96,9 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
 
     public async Task RefreshAsync()
     {
+        // Reuse the Optimizer's cached ranking when the character and weights are
+        // unchanged; both tabs then read the same AllRanked instead of recalculating
+        // twice. The Optimizer's explicit Recalculate button still forces a fresh pass.
         await AppServices.OptimizerViewModel.RecalculateAsync().ConfigureAwait(true);
         var ranked = AppServices.OptimizerViewModel.AllRanked;
         foreach (var module in ranked.Select(entry => entry.Opportunity.Module).Distinct(StringComparer.Ordinal))

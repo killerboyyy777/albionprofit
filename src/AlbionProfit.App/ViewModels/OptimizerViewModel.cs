@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -15,6 +16,10 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
     private bool _activated;
     private bool _weightsLoaded;
     private int _generation;
+    // Signature of the inputs that produced AllRanked. A matching signature means a
+    // previous pass already ranked the same character with the same weights, so the
+    // next RecalculateAsync can reuse it instead of collecting and scoring again.
+    private string? _rankedSignature;
     private string _presetName = "Balanced";
     private string _status = "Recalculate to rank every module.";
     private bool _statusIsError;
@@ -37,7 +42,9 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
                 _ = RecalculateAsync();
             });
         };
-        RecalculateCommand = new RelayCommand(RecalculateAsync);
+        // The explicit Recalculate button always re-collects; the shared/automatic
+        // paths (Dashboard refresh, tab activation, filter toggle) reuse when unchanged.
+        RecalculateCommand = new RelayCommand(() => RecalculateAsync(force: true));
         SaveCommand = new RelayCommand(SaveAsync);
         ToggleHiddenCommand = new RelayCommand(() => { ShowHidden = !ShowHidden; _ = RecalculateAsync(); });
         RowsView = CollectionViewSource.GetDefaultView(Rows);
@@ -168,7 +175,22 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         StatusIsError = true;
     }
 
-    public async Task RecalculateAsync()
+    /// <summary>
+    /// Identity of the ranked result. Only character (generation) and the scoring
+    /// weights affect ranking, so an unchanged signature means the previous AllRanked
+    /// is still valid and can be shared with the Dashboard / reused on activation.
+    /// </summary>
+    internal static string RankingSignature(int generation, OptimizerWeights weights) =>
+        string.Create(CultureInfo.InvariantCulture,
+            $"{generation}|{weights.SilverPerHour}|{weights.Roi}|{weights.AbsoluteProfit}|" +
+            $"{weights.Risk}|{weights.Effort}|{weights.TopN}");
+
+    /// <summary>
+    /// Ranks opportunities once and shares the result with the Dashboard. Pass
+    /// <paramref name="force"/> for an explicit recalculate/refresh so it re-collects
+    /// even when nothing changed; the automatic paths reuse the cached ranking.
+    /// </summary>
+    public async Task RecalculateAsync(bool force = false)
     {
         // The Dashboard reaches ranking before the Optimizer tab is shown; make sure
         // the saved per-character weights are loaded in that path too. Capture the
@@ -176,6 +198,16 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         var generation = _generation;
         if (!_weightsLoaded) await ReloadWeightsAsync().ConfigureAwait(true);
         if (!IsCurrent(generation, _generation, _weightsLoaded)) return;
+
+        var signature = RankingSignature(generation, Weights);
+        if (!force && string.Equals(_rankedSignature, signature, StringComparison.Ordinal))
+        {
+            // Same character and weights as the last successful pass: reuse AllRanked
+            // rather than collecting and scoring a second time.
+            ApplyRowFilter();
+            return;
+        }
+
         Status = "Collecting opportunities…";
         try
         {
@@ -189,6 +221,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
                     return entry with { DoabilityReason = string.Join(", ", verdict.Reasons) };
                 })
                 .ToArray();
+            _rankedSignature = signature;
             var hidden = AllRanked.Count(entry => entry.DoabilityReason.Length > 0);
             var actual = opportunities.Count(entry => entry.ActualProfit is not null);
             ApplyRowFilter();
@@ -198,6 +231,8 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         }
         catch (Exception exception)
         {
+            // A failed pass must not be cached as a valid ranking.
+            _rankedSignature = null;
             SetStatusError(exception.Message);
         }
     }
@@ -234,7 +269,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
             if (preset is null) return;
             CopyWeights(preset.Weights, Weights);
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Weights)));
-            await RecalculateAsync().ConfigureAwait(true);
+            await RecalculateAsync(force: true).ConfigureAwait(true);
             Status = $"Loaded preset {name}";
         }
         catch (Exception exception)
@@ -286,7 +321,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         await AppServices.OptimizerStore.SavePresetAsync(name, Weights).ConfigureAwait(true);
         await RefreshPresetsAsync().ConfigureAwait(true);
         SetPresetNameSilently(name);
-        await RecalculateAsync().ConfigureAwait(true);
+        await RecalculateAsync(force: true).ConfigureAwait(true);
         Status = $"Saved weights and preset {name}";
     }
 

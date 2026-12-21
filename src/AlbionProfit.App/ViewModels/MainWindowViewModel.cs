@@ -13,13 +13,50 @@ namespace AlbionProfit.App.ViewModels;
 
 public sealed class ModuleItem
 {
+    private Func<object>? _viewModelFactory;
+    private Func<object, object>? _viewFactory;
+    private object? _viewModel;
+    private object? _view;
+
+    /// <summary>Kept so callers that only need the metadata can use object initializers.</summary>
+    public ModuleItem()
+    {
+    }
+
+    public ModuleItem(string title, string glyph, string description,
+        Func<object> viewModelFactory, Func<object, object> viewFactory)
+    {
+        Title = title;
+        Glyph = glyph;
+        Description = description;
+        _viewModelFactory = viewModelFactory;
+        _viewFactory = viewFactory;
+    }
+
     public string Title { get; init; } = "";
 
     public string Glyph { get; init; } = "";
 
     public string Description { get; init; } = "";
 
-    public object View { get; init; } = new();
+    /// <summary>The single view-model instance for this module, created on first activation.</summary>
+    public object ViewModel => _viewModel ??= _viewModelFactory?.Invoke() ?? new object();
+
+    /// <summary>Bound by the shell's ContentControl; created once, on first activation only.</summary>
+    public object View => _view ??= _viewFactory?.Invoke(ViewModel) ?? new object();
+
+    public bool IsActivated => _viewModel is not null;
+
+    /// <summary>
+    /// Materializes the module exactly once and activates its view model (never its
+    /// UserControl). Repeated selections reuse the same instances; the IActivatable
+    /// implementations are themselves idempotent, so re-selection stays cheap.
+    /// </summary>
+    public void Activate()
+    {
+        _ = View;
+        (ViewModel as IActivatable)?.Activate();
+    }
 
     /// <summary>UIA fallbacks that inspect Header/DataContext still read the module title.</summary>
     public override string ToString() => Title;
@@ -39,9 +76,19 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private string _walletText = "0 silver";
     private bool _isCaptureActive;
 
-    public MainWindowViewModel()
+    public MainWindowViewModel() : this(connectServices: true)
+    {
+    }
+
+    /// <summary>
+    /// Test seam for navigation/lazy-activation tests: skips the AppServices subscriptions
+    /// so the shell can be exercised without initializing the service locator. Production
+    /// always takes the parameterless constructor and wires the live services.
+    /// </summary>
+    internal MainWindowViewModel(bool connectServices)
     {
         ToggleNavigationCommand = new RelayCommand(() => IsNavigationMenuOpen = !IsNavigationMenuOpen);
+        if (!connectServices) return;
 
         // Bind to the live collection so characters added at runtime appear in the header.
         Characters = AppServices.ProfileViewModel.Characters;
@@ -108,7 +155,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public void RefreshWallet() =>
         WalletText = $"{(AppServices.ActiveCharacter?.WalletSilver ?? 0).ToString("N0", CultureInfo.InvariantCulture)} silver";
 
-    public ObservableCollection<CharacterProfile> Characters { get; }
+    public ObservableCollection<CharacterProfile> Characters { get; } = [];
 
     public CharacterProfile? ActiveCharacter
     {
@@ -200,7 +247,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         set
         {
             if (!SetProperty(ref _selectedModule, value)) return;
-            (value?.View as IActivatable)?.Activate();
+            // Activate the module's view model, not the UserControl (which never
+            // implemented IActivatable, so heavy loads previously never started).
+            value?.Activate();
         }
     }
 

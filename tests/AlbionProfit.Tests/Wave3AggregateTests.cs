@@ -40,10 +40,10 @@ public sealed class Wave3AggregateTests
     {
         var body = RefreshBody("LootLogViewModel.cs", "private void Export()");
         Assert.Contains("QueryLootsAsync", body);
-        Assert.Contains("limit: 0", body);
-        Assert.Contains("Rows.ResetWith(loots.Take(EventStore.GridRowLimit))", body);
-        Assert.Contains("loots.GroupBy(loot => loot.LooterName", body);
-        Assert.Contains("Loot events: {loots.Count}", body);
+        Assert.Contains("GetLootTotalsAsync", body);
+        Assert.Contains("QueryLootPlayerAggregatesAsync", body);
+        Assert.Contains("Rows.ResetWith(loots)", body);
+        Assert.Contains("Loot events: {", body);
         Assert.DoesNotContain("Rows.Count", body);
     }
 
@@ -52,11 +52,11 @@ public sealed class Wave3AggregateTests
     {
         var body = RefreshBody("TradeMonitorViewModel.cs", "private static double SignedNetSilver");
         Assert.Contains("QueryTradesAsync", body);
-        Assert.Contains("limit: 0", body);
-        Assert.Contains("Rows.ResetWith(trades.Take(EventStore.GridRowLimit))", body);
-        Assert.Contains("trades.GroupBy(trade => trade.ItemId", body);
-        Assert.Contains("trades.GroupBy(trade => trade.Timestamp.Hour", body);
-        Assert.Contains("Trades: {trades.Count}", body);
+        Assert.Contains("GetTradeTotalsAsync", body);
+        Assert.Contains("QueryTradeItemAggregatesAsync", body);
+        Assert.Contains("QueryTradeHourAggregatesAsync", body);
+        Assert.Contains("Rows.ResetWith(trades)", body);
+        Assert.Contains("Trades: {", body);
         Assert.DoesNotContain("Rows.Count", body);
     }
 
@@ -65,9 +65,9 @@ public sealed class Wave3AggregateTests
     {
         var body = RefreshBody("StorageHistoryViewModel.cs", "private void Export()");
         Assert.Contains("QueryStorageAsync", body);
-        Assert.Contains("limit: 0", body);
-        Assert.Contains("Rows.ResetWith(rows.Take(HistoryStore.GridRowLimit))", body);
-        Assert.Contains("Changes: {rows.Count}", body);
+        Assert.Contains("GetStorageTotalsAsync", body);
+        Assert.Contains("Rows.ResetWith(rows)", body);
+        Assert.Contains("Changes: {", body);
         Assert.DoesNotContain("Rows.Count", body);
     }
 

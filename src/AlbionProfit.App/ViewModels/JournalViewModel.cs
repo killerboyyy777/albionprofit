@@ -357,8 +357,14 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
         var filter = Filter();
         var period = Period;
         var character = Character;
-        // KPIs must cover every entry, not just the currently loaded page.
-        var (rows, summary) = await LoadPageAsync(AppServices.JournalService, filter, query.Limit, cancellationToken)
+        // KPIs must cover every entry, not just the currently loaded page. Run the
+        // whole read off the dispatcher: with synchronous SQLite reads the row loop
+        // used to materialize 100k JournalDetail rows on the UI thread (~1.25 s on
+        // first open, 0.3–1.05 s on later refreshes). Only the Reset below marshals
+        // back. Paging, filters and the KPI summary are unchanged.
+        var (rows, summary) = await Task.Run(
+                () => LoadPageAsync(AppServices.JournalService, filter, query.Limit, cancellationToken),
+                cancellationToken)
             .ConfigureAwait(true);
         if (!IsCurrentRefresh(query, cancellationToken)) return;
         UiDispatch.Invoke(() =>

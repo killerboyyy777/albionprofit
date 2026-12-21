@@ -35,8 +35,9 @@ public partial class MainWindow : Window
         };
 
         DataContext = viewModel;
-        // Render the shell first; build the module views at background priority so a
-        // slow view cannot keep the window off screen.
+        // Render the shell first; populate the navigation at background priority. The
+        // catalog only creates metadata now — a module's view model and view are built
+        // on first selection, so this step can no longer keep the window off screen.
         Loaded += MainWindow_Loaded;
     }
 

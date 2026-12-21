@@ -100,19 +100,23 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
 
     private async Task RefreshAsync()
     {
-        // One unlimited query feeds both the summary and the grid so the on-screen
-        // totals cannot drift from the full CSV export past the paging limit.
-        var rows = await AppServices.History.QueryStorageAsync(
-            AppServices.Sessions.CurrentCharacter,
-            string.IsNullOrWhiteSpace(Container) ? null : Container.Trim(),
-            CityFilter,
-            string.IsNullOrWhiteSpace(Item) ? null : Item.Trim(),
-            limit: 0).ConfigureAwait(true);
+        var character = AppServices.Sessions.CurrentCharacter;
+        var container = string.IsNullOrWhiteSpace(Container) ? null : Container.Trim();
+        var city = CityFilter;
+        var item = string.IsNullOrWhiteSpace(Item) ? null : Item.Trim();
+
+        // One SQL aggregate covers the whole filtered set (same predicates as the CSV
+        // export); the grid reads only the newest 500 rows. No in-memory grouping and
+        // no unlimited row materialisation on the UI thread.
+        var rows = await AppServices.History.QueryStorageAsync(character, container, city, item)
+            .ConfigureAwait(true);
+        var totals = await AppServices.History.GetStorageTotalsAsync(character, container, city, item)
+            .ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
-            Rows.ResetWith(rows.Take(HistoryStore.GridRowLimit));
+            Rows.ResetWith(rows);
             RowsView.Refresh();
-            Status = $"Changes: {rows.Count} | Balance: {(rows.FirstOrDefault()?.Balance ?? 0):N0} | Period: All time";
+            Status = $"Changes: {totals.Changes} | Balance: {totals.LatestBalance:N0} | Period: All time";
         });
     }
 

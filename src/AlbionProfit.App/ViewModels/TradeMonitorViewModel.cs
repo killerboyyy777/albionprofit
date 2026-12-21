@@ -73,34 +73,36 @@ public sealed class TradeMonitorViewModel : INotifyPropertyChanged, IActivatable
 
     private async Task RefreshAsync()
     {
-        // Aggregate over the full filtered set, matching the CSV export; only the
-        // grid is capped at the store's paging limit.
-        var trades = await AppServices.Events.QueryTradesAsync(
-            MineOnly ? AppServices.Sessions.CurrentCharacter : null,
-            MineOnly ? AppServices.Sessions.CurrentSessionId : null,
-            limit: 0).ConfigureAwait(true);
+        var character = MineOnly ? AppServices.Sessions.CurrentCharacter : null;
+        var session = MineOnly ? AppServices.Sessions.CurrentSessionId : null;
+
+        // Totals, item ranking and hourly buckets are three SQL aggregates over the
+        // full filtered set (same predicates as before). Only the grid is capped at
+        // 500 rows; nothing is grouped on the UI thread any more.
+        var trades = await AppServices.Events.QueryTradesAsync(character, session)
+            .ConfigureAwait(true);
+        var totals = await AppServices.Events.GetTradeTotalsAsync(character, session)
+            .ConfigureAwait(true);
+        var ranking = await AppServices.Events.QueryTradeItemAggregatesAsync(character, session)
+            .ConfigureAwait(true);
+        var hours = await AppServices.Events.QueryTradeHourAggregatesAsync(character, session)
+            .ConfigureAwait(true);
 
         UiDispatch.Invoke(() =>
         {
-            Rows.ResetWith(trades.Take(EventStore.GridRowLimit));
+            Rows.ResetWith(trades);
             RowsView.Refresh();
 
             Ranking.Clear();
-            foreach (var group in trades.GroupBy(trade => trade.ItemId, StringComparer.Ordinal)
-                         .Select(group => new ItemRanking(group.Key, group.Sum(trade => trade.Quantity),
-                             group.Sum(SignedNetSilver)))
-                         .OrderByDescending(row => row.NetSilver))
-                Ranking.Add(group);
+            foreach (var row in ranking)
+                Ranking.Add(new ItemRanking(row.ItemId, row.Quantity, row.NetSilver));
 
             ByHour.Clear();
-            foreach (var bucket in trades.GroupBy(trade => trade.Timestamp.Hour)
-                         .Select(group => new HourBucket(group.Key,
-                             group.Sum(SignedNetSilver), group.Count()))
-                         .OrderBy(row => row.Hour))
-                ByHour.Add(bucket);
+            foreach (var bucket in hours)
+                ByHour.Add(new HourBucket(bucket.Hour, bucket.NetSilver, (int)bucket.Trades));
 
             var period = MineOnly ? "This session" : "All time";
-            Status = $"Trades: {trades.Count} | Items: {Ranking.Count} | Period: {period}";
+            Status = $"Trades: {totals.Trades} | Items: {totals.Items} | Period: {period}";
         });
     }
 
@@ -119,6 +121,10 @@ public sealed class TradeMonitorViewModel : INotifyPropertyChanged, IActivatable
             _ => net
         };
     }
+
+    /// <summary>Oracle for the SQL ranking: lets tests compare the aggregate against
+    /// the same full-set calculation the view used before the SQL split.</summary>
+    internal static double ExpectedNetSilver(TradeEvent trade) => SignedNetSilver(trade);
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {

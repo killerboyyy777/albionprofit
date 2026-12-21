@@ -42,35 +42,53 @@ public sealed class JournalService
         CancellationToken cancellationToken = default) =>
         _store.CloseSessionAsync(characterName, sessionId, closedUtc, cancellationToken);
 
-    public async Task<IReadOnlyList<JournalDetail>> QueryAsync(
-        JournalFilter filter, CancellationToken cancellationToken = default, int limit = 0)
+    /// <summary>
+    /// Translates a UI filter into the store's query parameters. Returns false for an
+    /// invalid month/year key, which callers treat as "no rows" rather than "all rows".
+    /// Shared by the grid query and CSV export so both apply identical rules.
+    /// </summary>
+    private static bool TryResolveQuery(JournalFilter filter,
+        out string? character, out string? session, out int? year, out int? month, out string? kind)
     {
-        int? year = null;
-        int? month = null;
-        var session = filter.Session;
-
+        character = filter.Character;
+        kind = filter.Kind;
+        year = null;
+        month = null;
+        session = filter.Session;
         switch (filter.Period)
         {
             case JournalPeriod.Session:
                 session = filter.Key ?? filter.Session;
-                break;
+                return true;
             case JournalPeriod.Month:
                 if (DateTimeOffset.TryParseExact((filter.Key ?? "") + "-01", "yyyy-MM-dd",
                         CultureInfo.InvariantCulture, DateTimeStyles.None, out var monthStart))
                 {
                     year = monthStart.Year;
                     month = monthStart.Month;
+                    return true;
                 }
-                else return []; // an invalid key must never degrade into "all entries"
-                break;
+                return false;
             case JournalPeriod.Year:
                 if (int.TryParse(filter.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedYear))
+                {
                     year = parsedYear;
-                else return [];
-                break;
+                    return true;
+                }
+                return false;
+            default:
+                return true;
         }
+    }
 
-        return await _store.QueryDetailedAsync(filter.Character, session, year, month, filter.Kind,
+    public async Task<IReadOnlyList<JournalDetail>> QueryAsync(
+        JournalFilter filter, CancellationToken cancellationToken = default, int limit = 0)
+    {
+        if (!TryResolveQuery(filter, out var character, out var session,
+                out var year, out var month, out var kind))
+            return []; // an invalid key must never degrade into "all entries"
+
+        return await _store.QueryDetailedAsync(character, session, year, month, kind,
             limit, cancellationToken).ConfigureAwait(false);
     }
 
@@ -94,23 +112,37 @@ public sealed class JournalService
 
     public async Task<int> ExportCsvAsync(string path, JournalFilter filter, CancellationToken cancellationToken = default)
     {
-        var entries = await QueryAsync(filter, cancellationToken, limit: 0).ConfigureAwait(false);
-        await using var writer = new StreamWriter(path, false, Encoding.UTF8);
-        await writer.WriteLineAsync("group_id,timestamp_utc,character,session,kind,item,qty,realized,projected,notes");
-        foreach (var entry in entries)
+        var valid = TryResolveQuery(filter, out var character, out var session,
+            out var year, out var month, out var kind);
+
+        // Before: QueryAsync buffered all 100k JournalDetail rows, and the synchronous
+        // SQLite reader loop could run on the UI thread — 2.1 s export, 1.07–1.18 s of
+        // it blocking. After: the whole export runs on a worker and rows are streamed
+        // straight from the reader to the writer; header, escaping and count are
+        // byte-for-byte unchanged.
+        return await Task.Run(async () =>
         {
-            await writer.WriteLineAsync(string.Join(",", new[]
+            await using var writer = new StreamWriter(path, false, Encoding.UTF8);
+            await writer.WriteLineAsync("group_id,timestamp_utc,character,session,kind,item,qty,realized,projected,notes");
+            if (!valid) return 0; // same header-only file as the old QueryAsync([]) path
+            var count = 0;
+            await foreach (var entry in _store.StreamDetailedAsync(character, session, year, month, kind,
+                               cancellationToken: cancellationToken).ConfigureAwait(false))
             {
-                CsvOut.Quote(entry.GroupId),
-                entry.Timestamp.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
-                CsvOut.Quote(entry.CharacterId), CsvOut.Quote(entry.SessionId), CsvOut.Quote(entry.Kind), CsvOut.Quote(entry.ItemId),
-                entry.Quantity.ToString("R", CultureInfo.InvariantCulture),
-                entry.RealizedSilver.ToString("R", CultureInfo.InvariantCulture),
-                entry.ProjectedSilver.ToString("R", CultureInfo.InvariantCulture),
-                CsvOut.Quote(entry.Notes)
-            }));
-        }
-        return entries.Count;
+                await writer.WriteLineAsync(string.Join(",", new[]
+                {
+                    CsvOut.Quote(entry.GroupId),
+                    entry.Timestamp.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
+                    CsvOut.Quote(entry.CharacterId), CsvOut.Quote(entry.SessionId), CsvOut.Quote(entry.Kind), CsvOut.Quote(entry.ItemId),
+                    entry.Quantity.ToString("R", CultureInfo.InvariantCulture),
+                    entry.RealizedSilver.ToString("R", CultureInfo.InvariantCulture),
+                    entry.ProjectedSilver.ToString("R", CultureInfo.InvariantCulture),
+                    CsvOut.Quote(entry.Notes)
+                }));
+                count++;
+            }
+            return count;
+        }, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>Rollback task from the most recent failed import, for shutdown to await.</summary>

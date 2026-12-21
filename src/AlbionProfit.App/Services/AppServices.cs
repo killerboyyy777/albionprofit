@@ -53,6 +53,12 @@ public static class AppServices
 
     public static JournalViewModel JournalViewModel { get; private set; } = null!;
 
+    /// <summary>
+    /// One-off bucket rebuild after a schema migration / first open of an older DB.
+    /// It runs on a worker; progress is available through Journal.BucketBuildState.
+    /// </summary>
+    public static Task? JournalBucketRebuild { get; private set; }
+
     public static IJournalFeed JournalFeed { get; private set; } = null!;
 
     public static EventStore Events { get; private set; } = null!;
@@ -252,6 +258,9 @@ public static class AppServices
         Journal = new JournalStore(Path.Combine(StoreDirectory, "journal.db"));
         JournalService = new JournalService(Journal);
         JournalFeed = new DeferredJournalFeed(JournalService);
+        // Publishing the store's worker task here keeps the migration rebuild off the
+        // startup/UI thread and lets callers observe progress without blocking reads.
+        JournalBucketRebuild = Journal.StartBucketRebuildAsync();
 
         // Profile state must exist before anything reads Account (which resolves through it).
         Profiles = new ProfileStore(Path.Combine(StoreDirectory, "profile.db"));

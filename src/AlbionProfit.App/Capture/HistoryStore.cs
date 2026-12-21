@@ -6,6 +6,9 @@ using AlbionProfit.App.Common;
 
 namespace AlbionProfit.App.Capture;
 
+/// <summary>Whole-set storage counts and newest balance computed in SQL.</summary>
+public sealed record StorageTotals(long Changes, long LatestBalance);
+
 /// <summary>SQLite store for storage changes and gathering records.</summary>
 public sealed class HistoryStore : IAsyncDisposable
 {
@@ -68,6 +71,36 @@ public sealed class HistoryStore : IAsyncDisposable
         set => _balanceFallback = value;
     }
 
+    /// <summary>Filters shared by the grid query and the SQL summary so the on-screen
+    /// totals always describe exactly the same filtered set as the visible rows.</summary>
+    private static (List<string> Conditions, List<(string Name, object Value)> Parameters) BuildStorageWhere(
+        string? character, string? container, string? city, string? item)
+    {
+        var conditions = new List<string>();
+        var parameters = new List<(string, object)>();
+        if (character is not null) { conditions.Add("character = $character"); parameters.Add(("$character", character)); }
+        if (container is not null) { conditions.Add("container = $container"); parameters.Add(("$container", container)); }
+        if (city is not null) { conditions.Add("city = $city"); parameters.Add(("$city", city)); }
+        if (item is not null) { conditions.Add("item_id LIKE $item"); parameters.Add(("$item", item + "%")); }
+        return (conditions, parameters);
+    }
+
+    private static (List<string> Conditions, List<(string Name, object Value)> Parameters) BuildGatheringWhere(
+        string? character, string? session, int? tier, string? item, DateTimeOffset? since)
+    {
+        var conditions = new List<string>();
+        var parameters = new List<(string, object)>();
+        if (character is not null) { conditions.Add("character = $character"); parameters.Add(("$character", character)); }
+        if (session is not null) { conditions.Add("session_id = $session"); parameters.Add(("$session", session)); }
+        if (tier.HasValue) { conditions.Add("tier = $tier"); parameters.Add(("$tier", tier.Value)); }
+        if (item is not null) { conditions.Add("item_id LIKE $item"); parameters.Add(("$item", item + "%")); }
+        if (since.HasValue) { conditions.Add("ts_ms >= $since"); parameters.Add(("$since", since.Value.ToUnixTimeMilliseconds())); }
+        return (conditions, parameters);
+    }
+
+    private static string WhereClause(List<string> conditions) =>
+        conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "";
+
     public async Task AddStorageAsync(StorageChange change, CancellationToken cancellationToken = default)
     {
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -127,12 +160,7 @@ public sealed class HistoryStore : IAsyncDisposable
         string? character = null, string? container = null, string? city = null, string? item = null,
         CancellationToken cancellationToken = default, int limit = GridRowLimit)
     {
-        var conditions = new List<string>();
-        var parameters = new List<(string, object)>();
-        if (character is not null) { conditions.Add("character = $character"); parameters.Add(("$character", character)); }
-        if (container is not null) { conditions.Add("container = $container"); parameters.Add(("$container", container)); }
-        if (city is not null) { conditions.Add("city = $city"); parameters.Add(("$city", city)); }
-        if (item is not null) { conditions.Add("item_id LIKE $item"); parameters.Add(("$item", item + "%")); }
+        var (conditions, parameters) = BuildStorageWhere(character, container, city, item);
 
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -140,7 +168,7 @@ public sealed class HistoryStore : IAsyncDisposable
             await using var command = _db.CreateCommand();
             command.CommandText = """
                 SELECT character, session_id, ts_ms, container, city, item_id, delta, balance FROM storage_changes
-                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT " + (limit > 0 ? limit.ToString(CultureInfo.InvariantCulture) : "-1");
+                """ + WhereClause(conditions) + " ORDER BY ts_ms DESC LIMIT " + (limit > 0 ? limit.ToString(CultureInfo.InvariantCulture) : "-1");
             foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
             var result = new List<StorageChange>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -149,6 +177,39 @@ public sealed class HistoryStore : IAsyncDisposable
                     DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)), reader.GetString(3),
                     reader.GetString(4), reader.GetString(5), reader.GetInt64(6), reader.GetInt64(7)));
             return result;
+        }
+        finally
+        {
+            _db.Gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Counts and newest balance for the full filtered set in one SQL query. The
+    /// balance subquery uses the same ORDER BY as the grid so the displayed value
+    /// stays identical to the first row of the unlimited export.
+    /// </summary>
+    public async Task<StorageTotals> GetStorageTotalsAsync(
+        string? character = null, string? container = null, string? city = null, string? item = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (conditions, parameters) = BuildStorageWhere(character, container, city, item);
+        var where = WhereClause(conditions);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _db.CreateCommand();
+            command.CommandText = $"""
+                SELECT COUNT(*),
+                       (SELECT balance FROM storage_changes{where} ORDER BY ts_ms DESC LIMIT 1)
+                FROM storage_changes{where};
+                """;
+            foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return new StorageTotals(0, 0);
+            var balance = await reader.IsDBNullAsync(1, cancellationToken).ConfigureAwait(false)
+                ? 0 : reader.GetInt64(1);
+            return new StorageTotals(reader.GetInt64(0), balance);
         }
         finally
         {
@@ -187,13 +248,7 @@ public sealed class HistoryStore : IAsyncDisposable
         string? character = null, string? session = null, int? tier = null, string? item = null,
         DateTimeOffset? since = null, CancellationToken cancellationToken = default, int limit = GridRowLimit)
     {
-        var conditions = new List<string>();
-        var parameters = new List<(string, object)>();
-        if (character is not null) { conditions.Add("character = $character"); parameters.Add(("$character", character)); }
-        if (session is not null) { conditions.Add("session_id = $session"); parameters.Add(("$session", session)); }
-        if (tier.HasValue) { conditions.Add("tier = $tier"); parameters.Add(("$tier", tier.Value)); }
-        if (item is not null) { conditions.Add("item_id LIKE $item"); parameters.Add(("$item", item + "%")); }
-        if (since.HasValue) { conditions.Add("ts_ms >= $since"); parameters.Add(("$since", since.Value.ToUnixTimeMilliseconds())); }
+        var (conditions, parameters) = BuildGatheringWhere(character, session, tier, item, since);
 
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -201,7 +256,7 @@ public sealed class HistoryStore : IAsyncDisposable
             await using var command = _db.CreateCommand();
             command.CommandText = """
                 SELECT character, session_id, ts_ms, item_id, tier, enchant, qty, zone, value FROM gathering_records
-                """ + (conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "") + " ORDER BY ts_ms DESC LIMIT " + (limit > 0 ? limit.ToString(CultureInfo.InvariantCulture) : "-1");
+                """ + WhereClause(conditions) + " ORDER BY ts_ms DESC LIMIT " + (limit > 0 ? limit.ToString(CultureInfo.InvariantCulture) : "-1");
             foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
             var result = new List<GatheringRecord>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

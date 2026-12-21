@@ -1,10 +1,20 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Data.Sqlite;
 
 using AlbionProfit.App.Common;
 
 namespace AlbionProfit.App.Journal;
+
+/// <summary>Progress of the one-off post-migration bucket rebuild.</summary>
+public enum JournalBucketBuildState
+{
+    UpToDate,
+    Pending,
+    Running,
+    Complete
+}
 
 /// <summary>
 /// Durable journal. Entries carry their own UTC timestamp, character and session;
@@ -14,12 +24,39 @@ namespace AlbionProfit.App.Journal;
 public sealed class JournalStore : IAsyncDisposable
 {
     private readonly SqliteDatabase _db;
+    private readonly string _databasePath;
+
+    // Writes share a second, longer-lived gate. A post-migration rebuild holds it on a
+    // worker while it aggregates through a separate WAL connection; reads need only the
+    // per-connection gate, so the grid stays queryable during the rebuild.
+    private readonly SemaphoreSlim _writeGate = new(1, 1);
+    private readonly object _bucketBuildSync = new();
+    private Task? _bucketBuildTask;
+    private JournalBucketBuildState _bucketBuildState = JournalBucketBuildState.UpToDate;
+
+    /// <summary>
+    /// Test seam: invoked on the rebuild worker just before it commits, with the
+    /// database path so an unrelated store in a parallel test is never paused.
+    /// </summary>
+    internal static Action<string>? RebuildCommitHook;
+
+    private readonly struct WriteLease(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
+    }
+
+    private async Task<WriteLease> EnterWriteAsync(CancellationToken cancellationToken)
+    {
+        await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return new WriteLease(_writeGate);
+    }
 
     public JournalStore(string databasePath)
     {
         if (string.IsNullOrWhiteSpace(databasePath))
             throw new ArgumentException("A database path is required.", nameof(databasePath));
 
+        _databasePath = databasePath;
         _db = new SqliteDatabase(databasePath, SqlitePragmaMode.Wal);
 
         using var create = _db.CreateCommand();
@@ -49,6 +86,12 @@ public sealed class JournalStore : IAsyncDisposable
             CREATE INDEX IF NOT EXISTS ix_journal_session_ts ON journal_entries(session_id, ts_ms);
             CREATE INDEX IF NOT EXISTS ix_journal_month_basis ON journal_entries(year, month, basis);
             CREATE INDEX IF NOT EXISTS ix_journal_basis_ts ON journal_entries(basis, ts_ms);
+            -- A year filter followed by ORDER BY ts_ms used ix_journal_ts (or the
+            -- month/basis index) plus a temp B-tree over ~98k rows: 0.29–0.40 s versus
+            -- 0.016–0.033 s for All. These covering indexes make the filtered page a
+            -- plain backwards index scan; results and ordering are unchanged.
+            CREATE INDEX IF NOT EXISTS ix_journal_year_ts ON journal_entries(year, ts_ms);
+            CREATE INDEX IF NOT EXISTS ix_journal_month_ts ON journal_entries(year, month, ts_ms);
 
             CREATE TABLE IF NOT EXISTS journal_sessions (
                 character_name TEXT NOT NULL,
@@ -80,11 +123,115 @@ public sealed class JournalStore : IAsyncDisposable
                 legacyGroups.CommandText =
                     "UPDATE journal_entries SET group_id = lower(hex(randomblob(16))) WHERE group_id = ''";
                 legacyGroups.ExecuteNonQuery();
-                RebuildBuckets();
-                using var done = _db.CreateCommand();
-                done.CommandText = "UPDATE journal_meta SET value = '1' WHERE name = 'buckets_built'";
-                done.ExecuteNonQuery();
+
+                // Before: RebuildBuckets() here rebuilt every bucket synchronously in
+                // the constructor — 2.6–6.1 s on the UI thread for a 100k-entry DB.
+                // File-backed stores schedule the same rebuild once on a worker and
+                // leave reads open via a separate WAL connection. In-memory stores
+                // are always empty at open, so their rebuild is trivial and immediate.
+                if (string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
+                {
+                    RebuildBuckets();
+                    using var done = _db.CreateCommand();
+                    done.CommandText = "UPDATE journal_meta SET value = '1' WHERE name = 'buckets_built'";
+                    done.ExecuteNonQuery();
+                    _bucketBuildState = JournalBucketBuildState.Complete;
+                }
+                else
+                {
+                    _bucketBuildState = JournalBucketBuildState.Pending;
+                    _ = StartBucketRebuildAsync();
+                }
             }
+        }
+    }
+
+    /// <summary>Progress of the one-off migration rebuild.</summary>
+    public JournalBucketBuildState BucketBuildState
+    {
+        get { lock (_bucketBuildSync) return _bucketBuildState; }
+    }
+
+    public bool IsBucketBuildPending => BucketBuildState == JournalBucketBuildState.Pending;
+
+    /// <summary>The single rebuild task, or null when no rebuild was needed.</summary>
+    public Task? BucketBuildTask
+    {
+        get { lock (_bucketBuildSync) return _bucketBuildTask; }
+    }
+
+    /// <summary>
+    /// Starts (or returns) the one-off post-migration rebuild. Idempotent: every caller,
+    /// including the constructor and startup, gets the same task. The work runs on a
+    /// worker and on a separate connection so this method never blocks the caller.
+    /// </summary>
+    public Task StartBucketRebuildAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_bucketBuildSync)
+        {
+            if (_bucketBuildTask is not null) return _bucketBuildTask;
+            if (_bucketBuildState != JournalBucketBuildState.Pending) return Task.CompletedTask;
+            _bucketBuildState = JournalBucketBuildState.Running;
+            _bucketBuildTask = Task.Run(() => RebuildBucketsOnWorkerAsync(cancellationToken), CancellationToken.None);
+            return _bucketBuildTask;
+        }
+    }
+
+    private async Task RebuildBucketsOnWorkerAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Hold only the write gate: normal reads keep using _db.Gate on the main
+            // connection and see either the old or the committed totals, never a
+            // half-rebuilt table. No write can interleave with the aggregate.
+            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var builder = new SqliteConnectionStringBuilder
+                {
+                    DataSource = _databasePath,
+                    Pooling = false,
+                    DefaultTimeout = 5
+                };
+                await using var connection = new SqliteConnection(builder.ToString());
+                await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                using (var pragma = connection.CreateCommand())
+                {
+                    pragma.CommandText = "PRAGMA busy_timeout=5000;";
+                    pragma.ExecuteNonQuery();
+                }
+
+                using var transaction = connection.BeginTransaction();
+                await using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText = RebuildSql;
+                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
+                RebuildCommitHook?.Invoke(_databasePath);
+                transaction.Commit();
+
+                // Mark complete only after the totals are committed: a reopen never
+                // repeats the rebuild, and no stale total is visible afterwards.
+                await using var marker = connection.CreateCommand();
+                marker.CommandText = "UPDATE journal_meta SET value = '1' WHERE name = 'buckets_built'";
+                await marker.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _writeGate.Release();
+            }
+            lock (_bucketBuildSync) _bucketBuildState = JournalBucketBuildState.Complete;
+        }
+        catch
+        {
+            // A failed/cancelled build stays pending so a later open can retry it.
+            lock (_bucketBuildSync)
+            {
+                _bucketBuildState = JournalBucketBuildState.Pending;
+                _bucketBuildTask = null;
+            }
+            throw;
         }
     }
 
@@ -103,6 +250,7 @@ public sealed class JournalStore : IAsyncDisposable
         var basis = entry.Basis.ToString();
         var actualSession = sessionId ?? entry.SessionId;
 
+        using var writeLease = await EnterWriteAsync(cancellationToken).ConfigureAwait(false);
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -169,6 +317,12 @@ public sealed class JournalStore : IAsyncDisposable
         string? characterName = null,
         CancellationToken cancellationToken = default)
     {
+        // Totals are exactly what the one-off post-migration rebuild computes. A
+        // caller opening an older DB must never observe the pre-rebuild buckets;
+        // grid/detail reads stay open on the main connection while it runs.
+        var rebuild = BucketBuildTask;
+        if (rebuild is not null) await rebuild.ConfigureAwait(false);
+
         var resolved = await ResolveKeyAsync(period, key, cancellationToken).ConfigureAwait(false);
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -361,9 +515,13 @@ public sealed class JournalStore : IAsyncDisposable
                 command.Parameters.AddWithValue("$cutoff", Format(cutoff));
             }, cancellationToken);
 
+    private readonly record struct RemovedEntry(
+        int Year, int Month, string Character, double Realized, double Projected, long TsMs);
+
     /// <summary>Removes expired closed sessions together with their entries and session buckets.</summary>
     public async Task PruneSessionsWithEntriesAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default)
     {
+        using var writeLease = await EnterWriteAsync(cancellationToken).ConfigureAwait(false);
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -405,8 +563,33 @@ public sealed class JournalStore : IAsyncDisposable
             if (sessions.Count == 0) return; // nothing pruned: never rebuild buckets
 
             using var transaction = _db.Connection.BeginTransaction();
+            // Capture the exact rows the deletes remove so their month/year/all
+            // contributions can be subtracted instead of rebuilding every bucket.
+            var removed = new List<RemovedEntry>();
             foreach (var (character, session) in sessions)
             {
+                var orphanClause = ambiguousSessions.Contains(session)
+                    ? ""
+                    : " OR (character_name = '' AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1))) "
+                      + "FROM journal_sessions s WHERE COALESCE(s.session_id, '') = journal_entries.session_id) = 1)";
+                await using (var select = _db.CreateCommand())
+                {
+                    select.Transaction = transaction;
+                    select.CommandText =
+                        "SELECT year, month, character_name, realized_silver, projected_silver, ts_ms "
+                        + "FROM journal_entries WHERE session_id = $session "
+                        + "AND (character_name = $character" + orphanClause + ");";
+                    select.Parameters.AddWithValue("$session", session);
+                    select.Parameters.AddWithValue("$character", character);
+                    await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                    while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                        removed.Add(new RemovedEntry(
+                            reader.GetInt32(0), reader.GetInt32(1), Text(reader, 2),
+                            reader.IsDBNull(3) ? 0 : reader.GetDouble(3),
+                            reader.IsDBNull(4) ? 0 : reader.GetDouble(4),
+                            reader.GetInt64(5)));
+                }
+
                 await using var deleteEntries = _db.CreateCommand();
                 deleteEntries.Transaction = transaction;
                 deleteEntries.CommandText =
@@ -446,14 +629,46 @@ public sealed class JournalStore : IAsyncDisposable
                 deleteSession.Parameters.AddWithValue("$character", character);
                 await deleteSession.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
-            // Buckets must be rebuilt inside the same transaction: otherwise a crash
-            // between Commit and rebuild leaves stale totals with no repair marker.
-            RebuildBuckets(transaction);
+
+            // Before: RebuildBuckets(transaction) rebuilt every bucket on each daily
+            // prune — 12.4–14.6 s holding the journal gate with 100k entries. After:
+            // one upsert per basis per (month/year/all) of the deleted rows only, in
+            // the same transaction, so a crash still cannot leave stale totals.
+            await DeltaPeriodBucketsAsync(transaction, removed, cancellationToken).ConfigureAwait(false);
             transaction.Commit();
         }
         finally
         {
             _db.Gate.Release();
+        }
+    }
+
+    private static IEnumerable<(string Period, string Key)> PeriodKeys(string monthKey, string yearKey)
+    {
+        yield return ("month", monthKey);
+        yield return ("year", yearKey);
+        yield return ("all", "all");
+    }
+
+    /// <summary>Subtracts the deleted rows' contribution from the non-session buckets.</summary>
+    private async Task DeltaPeriodBucketsAsync(SqliteTransaction transaction,
+        IReadOnlyList<RemovedEntry> entries, CancellationToken cancellationToken)
+    {
+        foreach (var entry in entries)
+        {
+            var monthKey = entry.Year.ToString("0000", CultureInfo.InvariantCulture) + "-"
+                           + entry.Month.ToString("00", CultureInfo.InvariantCulture);
+            var yearKey = entry.Year.ToString(CultureInfo.InvariantCulture);
+            if (entry.Realized != 0)
+                foreach (var (period, key) in PeriodKeys(monthKey, yearKey))
+                    await UpsertBucketAsync(transaction, period, key, entry.Character,
+                        nameof(ProfitBasis.Realized), -entry.Realized, -entry.Realized, 0, entry.TsMs,
+                        cancellationToken, -1).ConfigureAwait(false);
+            if (entry.Projected != 0)
+                foreach (var (period, key) in PeriodKeys(monthKey, yearKey))
+                    await UpsertBucketAsync(transaction, period, key, entry.Character,
+                        nameof(ProfitBasis.Projected), -entry.Projected, 0, -entry.Projected, entry.TsMs,
+                        cancellationToken, -1).ConfigureAwait(false);
         }
     }
 
@@ -529,6 +744,7 @@ public sealed class JournalStore : IAsyncDisposable
 
     public async Task<bool> DeleteAsync(long id, CancellationToken cancellationToken = default)
     {
+        using var writeLease = await EnterWriteAsync(cancellationToken).ConfigureAwait(false);
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -580,6 +796,7 @@ public sealed class JournalStore : IAsyncDisposable
 
     public async Task RebuildBucketsAsync(CancellationToken cancellationToken = default)
     {
+        using var writeLease = await EnterWriteAsync(cancellationToken).ConfigureAwait(false);
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -614,6 +831,7 @@ public sealed class JournalStore : IAsyncDisposable
 
     private async Task ExecuteAsync(string sql, Action<SqliteCommand> configure, CancellationToken cancellationToken)
     {
+        using var writeLease = await EnterWriteAsync(cancellationToken).ConfigureAwait(false);
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -664,6 +882,7 @@ public sealed class JournalStore : IAsyncDisposable
         // closed at shutdown; an empty session id is not a valid journal fact.
         if (string.IsNullOrWhiteSpace(entry.SessionId))
             throw new ArgumentException("A journal entry requires a session id.", nameof(entry));
+        using var writeLease = await EnterWriteAsync(cancellationToken).ConfigureAwait(false);
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -726,14 +945,18 @@ public sealed class JournalStore : IAsyncDisposable
         return (long)(await idCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
-    public async Task<IReadOnlyList<JournalDetail>> QueryDetailedAsync(
+    /// <summary>
+    /// Same filter/order as <see cref="QueryDetailedAsync"/> but yields rows one at a
+    /// time so a 100k-row CSV export never materializes a list on the caller's thread.
+    /// </summary>
+    public async IAsyncEnumerable<JournalDetail> StreamDetailedAsync(
         string? character = null,
         string? session = null,
         int? year = null,
         int? month = null,
         string? kind = null,
         int limit = 0,
-        CancellationToken cancellationToken = default)
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -756,22 +979,34 @@ public sealed class JournalStore : IAsyncDisposable
                 + " ORDER BY ts_ms DESC"
                 + (limit > 0 ? " LIMIT $limit" : "");
             if (limit > 0) command.Parameters.AddWithValue("$limit", limit);
-            var result = new List<JournalDetail>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                result.Add(new JournalDetail(
+                yield return new JournalDetail(
                     reader.GetInt64(0), Text(reader, 1),
                     DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)),
                     Text(reader, 4), Text(reader, 3), Text(reader, 5), Text(reader, 6),
-                    reader.GetDouble(7), reader.GetDouble(8), reader.GetDouble(9), Text(reader, 10)));
-            }
-            return result;
+                    reader.GetDouble(7), reader.GetDouble(8), reader.GetDouble(9), Text(reader, 10));
         }
         finally
         {
             _db.Gate.Release();
         }
+    }
+
+    public async Task<IReadOnlyList<JournalDetail>> QueryDetailedAsync(
+        string? character = null,
+        string? session = null,
+        int? year = null,
+        int? month = null,
+        string? kind = null,
+        int limit = 0,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new List<JournalDetail>();
+        await foreach (var entry in StreamDetailedAsync(character, session, year, month, kind, limit,
+                           cancellationToken).ConfigureAwait(false))
+            result.Add(entry);
+        return result;
     }
 
     private async Task<JournalEntryInput?> ReadEntryAsync(long id, SqliteTransaction transaction,
@@ -813,6 +1048,7 @@ public sealed class JournalStore : IAsyncDisposable
     public async Task<bool> UpdateDetailedAsync(long id, JournalEntryInput entry,
         CancellationToken cancellationToken = default)
     {
+        using var writeLease = await EnterWriteAsync(cancellationToken).ConfigureAwait(false);
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -880,6 +1116,7 @@ public sealed class JournalStore : IAsyncDisposable
     {
         if (string.IsNullOrWhiteSpace(groupId))
             throw new ArgumentException("A group id is required; legacy rows must be migrated first.", nameof(groupId));
+        using var writeLease = await EnterWriteAsync(cancellationToken).ConfigureAwait(false);
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -1179,5 +1416,17 @@ public sealed class JournalStore : IAsyncDisposable
         GROUP BY COALESCE(character_name, ''), b.basis;
         """;
 
-    public ValueTask DisposeAsync() => _db.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        var rebuild = BucketBuildTask;
+        if (rebuild is not null)
+        {
+            // The worker owns its own connection; give it a bounded chance to finish
+            // before this store's file is released. Failure/cancellation is shutdown-only.
+            try { await rebuild.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+            catch (Exception) { }
+        }
+        _writeGate.Dispose();
+        await _db.DisposeAsync().ConfigureAwait(false);
+    }
 }
