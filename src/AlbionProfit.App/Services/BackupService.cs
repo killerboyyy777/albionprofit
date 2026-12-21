@@ -46,6 +46,19 @@ public static class BackupService
     internal static Action? AfterInitialSnapshotHook;
 
     /// <summary>
+    /// Test seam invoked after the second <c>SnapshotAll</c> and immediately before the
+    /// FINAL snapshot pass (which runs just before the archive is opened). Lets a test
+    /// register a store at the point that used to be the last chance to enter the zip.
+    /// </summary>
+    internal static Action? BeforeFinalSnapshotHook;
+
+    /// <summary>
+    /// Test seam invoked on the validation command just before <c>PRAGMA quick_check</c>
+    /// runs. Lets a test inject a transient (busy/locked) failure into restore validation.
+    /// </summary>
+    internal static Action<SqliteCommand>? BeforeValidationCheckHook;
+
+    /// <summary>
     /// Test seam invoked after the first directory rename (root -&gt; previous) and
     /// before the second (staging -&gt; root). A failure here deliberately leaves the
     /// recovery marker and both directories in place for <see cref="RecoverPendingSwap"/>.
@@ -212,39 +225,91 @@ public static class BackupService
 
     // ---- Staged database validation ------------------------------------------------------
 
+    private const long TenMiB = 10L * 1024 * 1024;
+    private const int MinValidationTimeoutSeconds = 30;
+    private const int MaxValidationTimeoutSeconds = 300;
+    private const int ValidationMaxAttempts = 3;
+    private const int ValidationRetryDelayMs = 25;
+
+    /// <summary>
+    /// Bounded, size-scaled timeout for staged validation: at least 30 s, plus 5 s for
+    /// every 10 MiB of database, capped at 300 s. A hard-coded 5 s limit aborted
+    /// <c>quick_check</c> on a large-but-valid DB (1 GiB is allowed) on a slow disk.
+    /// </summary>
+    internal static int ValidationTimeoutSeconds(long byteCount)
+    {
+        var scaled = Math.Max(MinValidationTimeoutSeconds, (byteCount / TenMiB) * 5);
+        return (int)Math.Min(scaled, MaxValidationTimeoutSeconds);
+    }
+
+    /// <summary>
+    /// Only a genuinely corrupt (11) or non-database (26) file is a format rejection.
+    /// BUSY/LOCKED/timeouts and other operational failures are transient: treating them
+    /// as corruption rejected a good backup. Mirrors AppServices.IsCorruption.
+    /// </summary>
+    internal static bool IsValidationCorruption(Exception ex) =>
+        ex is SqliteException sqlite && sqlite.SqliteErrorCode is 11 or 26;
+
+    /// <summary>True for a transient validation failure (not cancellation, not corruption).</summary>
+    internal static bool IsTransientValidationFailure(Exception ex) =>
+        ex is not OperationCanceledException && !IsValidationCorruption(ex);
+
     /// <summary>
     /// Opens a staged database read-only and runs <c>PRAGMA quick_check</c> under a
-    /// bounded command timeout. A CRC-valid zip can still carry a corrupt database, so
-    /// checking that some *.db exists is not enough.
+    /// bounded, size-scaled command timeout. A CRC-valid zip can still carry a corrupt
+    /// database, so checking that some *.db exists is not enough. Transient read failures
+    /// (busy/locked/timeout) are retried then reported as transient, never as corruption.
     /// </summary>
     private static void ValidateStagedDatabase(string path)
     {
-        string? result;
-        try
-        {
-            var builder = new SqliteConnectionStringBuilder
-            {
-                DataSource = path,
-                Mode = SqliteOpenMode.ReadOnly,
-                Pooling = false,
-                DefaultTimeout = 5
-            };
-            using var connection = new SqliteConnection(builder.ToString());
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "PRAGMA quick_check;";
-            command.CommandTimeout = 5;
-            result = Convert.ToString(command.ExecuteScalar());
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            throw new InvalidDataException(
-                $"Backup database '{Path.GetFileName(path)}' is not a valid SQLite database.", ex);
-        }
+        long bytes;
+        try { bytes = new FileInfo(path).Length; }
+        catch (Exception) { bytes = 0; }
 
-        if (!string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException(
-                $"Backup database '{Path.GetFileName(path)}' failed quick_check: {result ?? "(no result)"}");
+        var timeout = ValidationTimeoutSeconds(bytes);
+        var name = Path.GetFileName(path);
+
+        for (var attempt = 1; attempt <= ValidationMaxAttempts; attempt++)
+        {
+            string? result;
+            try
+            {
+                var builder = new SqliteConnectionStringBuilder
+                {
+                    DataSource = path,
+                    Mode = SqliteOpenMode.ReadOnly,
+                    Pooling = false,
+                    DefaultTimeout = timeout
+                };
+                using var connection = new SqliteConnection(builder.ToString());
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "PRAGMA quick_check;";
+                command.CommandTimeout = timeout;
+                BeforeValidationCheckHook?.Invoke(command);
+                result = Convert.ToString(command.ExecuteScalar());
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && IsTransientValidationFailure(ex))
+            {
+                if (attempt == ValidationMaxAttempts)
+                    throw new InvalidDataException(
+                        $"Backup database '{name}' could not be validated because it was temporarily " +
+                        "unavailable (busy, locked or the check timed out). This is a transient failure, " +
+                        "not a database-format rejection.", ex);
+                Thread.Sleep(ValidationRetryDelayMs * attempt);
+                continue;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new InvalidDataException(
+                    $"Backup database '{name}' is not a valid SQLite database.", ex);
+            }
+
+            if (!string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(
+                    $"Backup database '{name}' failed quick_check: {result ?? "(no result)"}");
+            return;
+        }
     }
 
     /// <summary>
@@ -319,6 +384,16 @@ public static class BackupService
 
             // Re-enumerate the registry: a store opened while staging ran is now snapshotted
             // under its own gate. VacuumInto overwrites any raw copy that raced the check.
+            cancellationToken.ThrowIfCancellationRequested();
+            SqliteDatabase.SnapshotAll(snapshotRoot, source);
+
+            // LAST CHANCE: a store registered after the pass above (Backup runs under
+            // Task.Run while the UI can open stores) would otherwise be missing from the
+            // zip: its file was either raw-copied during staging with its WAL skipped, or
+            // did not exist yet. Take one final snapshot immediately before opening the
+            // archive to close that window; VacuumInto replaces any earlier raw copy with
+            // a consistent snapshot that includes the committed WAL rows.
+            BeforeFinalSnapshotHook?.Invoke();
             cancellationToken.ThrowIfCancellationRequested();
             SqliteDatabase.SnapshotAll(snapshotRoot, source);
 

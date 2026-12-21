@@ -112,7 +112,7 @@ public sealed class ConfirmBackfillMarkerTests
         // never touches the one-time silver_healed repair marker.
         var source = File.ReadAllText(Path.Combine(
             RepoRoot, "src", "AlbionProfit.App", "Journal", "JournalStore.cs"));
-        var start = source.IndexOf("public Task StartSessionAsync", StringComparison.Ordinal);
+        var start = source.IndexOf("public async Task StartSessionAsync", StringComparison.Ordinal);
         var end = source.IndexOf("public Task CloseSessionAsync", start, StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start);
         var method = source[start..end];

@@ -63,6 +63,14 @@ public sealed class JournalStore : IAsyncDisposable
     /// </summary>
     internal static Action<string>? RebuildCommitHook;
 
+    /// <summary>
+    /// Test seam: invoked inside the StartSessionAsync transaction after the session
+    /// INSERT but before the backfill marker reset. A test can throw here to verify the
+    /// insert and marker reset roll back together. Receives the database path so an
+    /// unrelated store is never affected.
+    /// </summary>
+    internal static Action<string>? SessionInsertHook;
+
     private readonly struct WriteLease(SemaphoreSlim gate) : IDisposable
     {
         public void Dispose() => gate.Release();
@@ -658,19 +666,45 @@ public sealed class JournalStore : IAsyncDisposable
     /// is ensured with INSERT OR IGNORE in case a legacy database does not carry it yet; no
     /// other meta marker is touched by this reset.
     /// </summary>
-    public Task StartSessionAsync(string characterName, string sessionId, DateTimeOffset startedUtc,
-        CancellationToken cancellationToken = default) =>
-        ExecuteAsync("""
-            INSERT OR IGNORE INTO journal_sessions(character_name, session_id, started_utc)
-            VALUES ($character, $session, $started);
-            INSERT OR IGNORE INTO journal_meta(name, value) VALUES ('backfill_scanned', '0');
-            UPDATE journal_meta SET value = '0' WHERE name = 'backfill_scanned';
-            """, command =>
-            {
-                command.Parameters.AddWithValue("$character", characterName);
-                command.Parameters.AddWithValue("$session", sessionId);
-                command.Parameters.AddWithValue("$started", Format(startedUtc));
-            }, cancellationToken);
+    public async Task StartSessionAsync(string characterName, string sessionId, DateTimeOffset startedUtc,
+        CancellationToken cancellationToken = default)
+    {
+        // The session INSERT and the backfill-marker reset must be all-or-nothing: a crash
+        // between two autocommit statements would leave the session durable but the marker
+        // stuck at '1', so late-resolvable rows would never be healed. Both run inside ONE
+        // transaction; disposing an uncommitted transaction rolls back every statement.
+        using var writeLease = await EnterWriteAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var transaction = _db.Connection.BeginTransaction();
+            await using var command = _db.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT OR IGNORE INTO journal_sessions(character_name, session_id, started_utc)
+                VALUES ($character, $session, $started);
+                """;
+            command.Parameters.AddWithValue("$character", characterName);
+            command.Parameters.AddWithValue("$session", sessionId);
+            command.Parameters.AddWithValue("$started", Format(startedUtc));
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            // Test seam: a throw here simulates a crash after the insert and before the
+            // marker reset; the transaction must roll the insert back with it.
+            SessionInsertHook?.Invoke(_databasePath);
+
+            command.CommandText = """
+                INSERT OR IGNORE INTO journal_meta(name, value) VALUES ('backfill_scanned', '0');
+                UPDATE journal_meta SET value = '0' WHERE name = 'backfill_scanned';
+                """;
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            transaction.Commit();
+        }
+        finally
+        {
+            _db.Gate.Release();
+        }
+    }
 
     public Task CloseSessionAsync(string characterName, string sessionId, DateTimeOffset closedUtc,
         CancellationToken cancellationToken = default) =>

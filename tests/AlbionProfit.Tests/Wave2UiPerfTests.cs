@@ -211,7 +211,7 @@ public sealed class Wave2UiPerfTests
                 Assert.True(ready, $"rows={vm.Rows.Count}/{expectedRows.Count}, status={vm.Status}");
                 Assert.Equal(expectedRows, vm.Rows);
                 Assert.Equal(
-                    $"Changes: {expectedTotals.Changes} | Balance: {expectedTotals.LatestBalance:N0} | Period: All time",
+                    $"Changes: {expectedTotals.Changes} | Balance: {StorageHistoryViewModel.FormatBalance(expectedTotals.LatestBalance)} | Period: All time",
                     vm.Status);
             }
             finally
