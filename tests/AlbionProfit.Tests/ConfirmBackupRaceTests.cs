@@ -189,7 +189,9 @@ public sealed class ConfirmBackupRaceTests
             BackupService.BeforeValidationCheckHook = _ =>
                 throw new SqliteException("database is locked", 5);
 
-            var thrown = Assert.Throws<InvalidDataException>(() => BackupService.Restore(zip, target));
+            // Exhausted transient failures are IOException; InvalidDataException is reserved
+            // for genuine format corruption so the UI can tell the two apart.
+            var thrown = Assert.Throws<IOException>(() => BackupService.Restore(zip, target));
             Assert.DoesNotContain("not a valid SQLite database", thrown.Message, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("transient", thrown.Message, StringComparison.OrdinalIgnoreCase);
 

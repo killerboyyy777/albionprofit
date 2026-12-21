@@ -38,6 +38,16 @@ public sealed class SqliteDatabase : IAsyncDisposable
 
     private static readonly ConcurrentDictionary<SqliteDatabase, byte> Registry = new();
 
+    /// <summary>
+    /// Process-wide gate for registry membership. Registration (in the constructor),
+    /// removal (in <see cref="DisposeAsync"/>) and the final snapshot + archive phase of a
+    /// backup all take this gate. It closes the window where a store could register after
+    /// Backup enumerated <see cref="SnapshotAll"/>'s registry keys but before the zip was
+    /// sealed: such a store now waits for the gate instead of being omitted from the
+    /// archive or captured as a torn raw copy.
+    /// </summary>
+    internal static readonly object RegistrationGate = new();
+
     private readonly string _path;
     private readonly bool _registered;
 
@@ -96,8 +106,11 @@ public sealed class SqliteDatabase : IAsyncDisposable
 
         if (!isMemory)
         {
-            Registry.TryAdd(this, 0);
-            _registered = true;
+            lock (RegistrationGate)
+            {
+                Registry.TryAdd(this, 0);
+                _registered = true;
+            }
         }
     }
 
@@ -283,7 +296,11 @@ public sealed class SqliteDatabase : IAsyncDisposable
 
     public ValueTask DisposeAsync()
     {
-        if (_registered) Registry.TryRemove(this, out _);
+        if (_registered)
+        {
+            lock (RegistrationGate)
+                Registry.TryRemove(this, out _);
+        }
         Connection.Dispose();
         Gate.Dispose();
         return ValueTask.CompletedTask;

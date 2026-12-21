@@ -53,6 +53,15 @@ public static class BackupService
     internal static Action? BeforeFinalSnapshotHook;
 
     /// <summary>
+    /// Test seam invoked inside the archive phase, after the final <c>SnapshotAll</c> but
+    /// before the zip is sealed, while <see cref="SqliteDatabase.RegistrationGate"/> is
+    /// held by the backup. Lets a test attempt to register a store from another thread and
+    /// prove that registration waits until the archive completes instead of being missed or
+    /// captured as a torn raw copy. Must not block on a store that is waiting for the gate.
+    /// </summary>
+    internal static Action? InsideArchiveHook;
+
+    /// <summary>
     /// Test seam invoked on the validation command just before <c>PRAGMA quick_check</c>
     /// runs. Lets a test inject a transient (busy/locked) failure into restore validation.
     /// </summary>
@@ -292,9 +301,13 @@ public static class BackupService
             catch (Exception ex) when (ex is not OperationCanceledException && IsTransientValidationFailure(ex))
             {
                 if (attempt == ValidationMaxAttempts)
-                    throw new InvalidDataException(
+                    // A transient busy/locked/timeout is NOT a format rejection. Use IOException
+                    // so the UI can distinguish "temporarily unavailable" (retryable) from the
+                    // InvalidDataException raised below for genuine corruption/bad format.
+                    throw new IOException(
                         $"Backup database '{name}' could not be validated because it was temporarily " +
-                        "unavailable (busy, locked or the check timed out). This is a transient failure, " +
+                        "unavailable (busy, locked or the check timed out) after " +
+                        $"{ValidationMaxAttempts} attempts. This is a transient failure, " +
                         "not a database-format rejection.", ex);
                 Thread.Sleep(ValidationRetryDelayMs * attempt);
                 continue;
@@ -395,18 +408,32 @@ public static class BackupService
             // a consistent snapshot that includes the committed WAL rows.
             BeforeFinalSnapshotHook?.Invoke();
             cancellationToken.ThrowIfCancellationRequested();
-            SqliteDatabase.SnapshotAll(snapshotRoot, source);
 
-            using (var archive = ZipFile.Open(temporary, ZipArchiveMode.Create))
+            // Close the registry race: hold the SAME gate that store registration and
+            // disposal take across BOTH the final SnapshotAll and the whole archive phase.
+            // Without this, a store could register after SnapshotAll enumerated the
+            // moment-in-time Registry.Keys but before the zip was sealed, leaving it
+            // missing from the archive or present only as a torn raw copy. Now a store
+            // opening during this window waits until the archive is complete. The gate is
+            // a plain monitor held only across synchronous work - no await, and Backup is
+            // never invoked from within it - so the UI cannot be blocked on it and there
+            // is no lock-order inversion with a store's own Gate.
+            lock (SqliteDatabase.RegistrationGate)
             {
-                foreach (var file in Directory.EnumerateFiles(snapshotRoot, "*", SearchOption.AllDirectories))
+                SqliteDatabase.SnapshotAll(snapshotRoot, source);
+
+                using (var archive = ZipFile.Open(temporary, ZipArchiveMode.Create))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var full = Path.GetFullPath(file);
-                    var relative = Path.GetRelativePath(snapshotRoot, full);
-                    if (IsSidecar(relative)) continue; // defensive: no sidecars in a backup
-                    archive.CreateEntryFromFile(full, relative, CompressionLevel.Optimal);
-                    archived++;
+                    InsideArchiveHook?.Invoke();
+                    foreach (var file in Directory.EnumerateFiles(snapshotRoot, "*", SearchOption.AllDirectories))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var full = Path.GetFullPath(file);
+                        var relative = Path.GetRelativePath(snapshotRoot, full);
+                        if (IsSidecar(relative)) continue; // defensive: no sidecars in a backup
+                        archive.CreateEntryFromFile(full, relative, CompressionLevel.Optimal);
+                        archived++;
+                    }
                 }
             }
 
