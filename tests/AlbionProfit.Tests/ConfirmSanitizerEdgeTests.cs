@@ -4,7 +4,7 @@ using Xunit;
 
 namespace AlbionProfit.Tests;
 
-/// <summary>URL and path-boundary edges of CaptureLog.SanitizePaths.</summary>
+/// <summary>Exact-output regression tests for URL and path-boundary sanitization.</summary>
 public sealed class ConfirmSanitizerEdgeTests
 {
     private static string Sanitize(string message) =>
@@ -15,9 +15,7 @@ public sealed class ConfirmSanitizerEdgeTests
     public void UrlStopsAtCommaSoGluedPathIsRedacted()
     {
         var output = Sanitize(@"http://example.com/x,C:\a\b failed");
-        Assert.Contains("http://example.com/x,", output, StringComparison.Ordinal);
-        Assert.DoesNotContain("C:\\", output, StringComparison.Ordinal);
-        Assert.Contains("b", output, StringComparison.Ordinal);
+        Assert.Equal("http://example.com/x,b failed", output);
     }
 
     [Fact]
@@ -29,27 +27,38 @@ public sealed class ConfirmSanitizerEdgeTests
     [Fact]
     public void DriveRelativePathKeepsOnlyFinalSegment()
     {
-        var output = Sanitize(@"C:relative\path failed");
-        Assert.DoesNotContain("relative\\", output, StringComparison.Ordinal);
-        Assert.Contains("path", output, StringComparison.Ordinal);
+        Assert.Equal("foo", Sanitize(@"C:foo"));
+        Assert.Equal("path failed", Sanitize(@"C:relative\path failed"));
     }
 
     [Fact]
     public void DoubledSeparatorInsideUncKeepsFinalSegment()
     {
-        var output = Sanitize(@"\\server\share\\double\slash\file");
-        Assert.DoesNotContain("server", output, StringComparison.Ordinal);
-        Assert.DoesNotContain("double", output, StringComparison.Ordinal);
-        Assert.Contains("file", output, StringComparison.Ordinal);
+        Assert.Equal("file", Sanitize(@"\\server\share\\double\slash\file"));
+        Assert.Equal(string.Empty, Sanitize(@"\\srv\share\\"));
     }
 
     [Fact]
-    public void DriveSlashUncKeepsDriveSegmentAndSlash()
+    public void DriveThenUncKeepsProseAndDropsBothPaths()
     {
-        var output = Sanitize(@"C:\one\ / \\server\share\two\");
-        Assert.Contains("one", output, StringComparison.Ordinal);
-        Assert.Contains("/", output, StringComparison.Ordinal);
-        Assert.DoesNotContain("server", output, StringComparison.Ordinal);
-        Assert.Contains("two", output, StringComparison.Ordinal);
+        Assert.Equal("  two", Sanitize(@"C:\one\ / \\server\share\two\"));
+    }
+
+    [Fact]
+    public void UncRootsAreDroppedWhileProseSurvives()
+    {
+        Assert.Equal(string.Empty, Sanitize(@"\\server\share"));
+        Assert.Equal(string.Empty, Sanitize(@"\\server\share\"));
+        Assert.Equal(string.Empty, Sanitize(@"\\server"));
+        Assert.Equal(" failed", Sanitize(@"\\server\share failed"));
+    }
+
+    [Fact]
+    public void DirectoryBeforeProseIsDropped()
+    {
+        Assert.Equal(" file", Sanitize(@"C:\dir\ file"));
+        Assert.Equal(" file", Sanitize(@"\\server\share\ file"));
+        Assert.Equal(" file", Sanitize(@"C:\Users\Jona\ file"));
+        Assert.Equal(" failed", Sanitize(@"C:\one \ failed"));
     }
 }

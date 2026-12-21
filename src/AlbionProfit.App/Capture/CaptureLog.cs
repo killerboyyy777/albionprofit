@@ -53,7 +53,7 @@ public static class CaptureLog
     // remaining unquoted path-like tokens. A match is always replaced by its final path
     // segment only.
     private static readonly Regex AbsolutePathToken = new(
-        @"(?<url>(?:https?|ftp|file)://[^\s'""<>,;]+)|(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<unquoted>[A-Za-z]:[\\/][^'""\r\n,;)]+?\.[A-Za-z0-9]{1,8}\b(?!\\))|(?<noext>(?:[A-Za-z]:[\\/]|\\\\)(?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?=\S)(?:(?![A-Za-z]:[\\/])[^'""\r\n,;)\\])+[\\/]?(?!\\))|(?<dir>[A-Za-z]:[\\/](?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*(?<!\s)[\\/](?!\\))|(?<rel>[A-Za-z]:(?![\\/])[^'""\r\n,;\s]*[\\/][^'""\r\n,;)\\s]+)|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)|(?<root>[A-Za-z]:[\\/]+)",
+        @"(?<url>(?:https?|ftp|file)://[^\s'""<>,;]+)|(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<unquoted>[A-Za-z]:[\\/][^'""\r\n,;)]+?\.[A-Za-z0-9]{1,8}\b(?!\\))|(?<noextd>[A-Za-z]:[\\/](?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?:(?![A-Za-z]:[\\/])[^""\r\n,;)\\])+[\\/]?(?!\\))|(?<noextu>\\\\[^\\/\s]+[\\/][^\\/\s]+(?:(?:\\\\[\\/]?)|(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?:(?![A-Za-z]:[\\/])[^""\r\n,;)\\])+[\\/]?(?!\\))|(?<dir>[A-Za-z]:[\\/](?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?!\\))|(?<rel>[A-Za-z]:(?![\\/])[^""\r\n,;\s]+[\\/]?[^""\r\n,;)\s]*)|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)|(?<root>[A-Za-z]:[\\/]+)",
         RegexOptions.Compiled);
 
     private static ICaptureErrorSink _errorSink = new CaptureErrorSink();
@@ -112,8 +112,14 @@ public static class CaptureLog
             // A root-only path ("C:\", "\\server\share") has no file name: drop the whole
             // token rather than echoing the drive/share, and never leave a trailing separator.
             if (string.IsNullOrEmpty(fileName)
-                || (fileName.Length == 2 && fileName[1] == ':' && char.IsLetter(fileName[0])))
+                || (fileName.Length == 2 && fileName[1] == ':' && char.IsLetter(fileName[0]))
+                // A UNC root has no file: \\server or \\server\share must be dropped whole.
+                || (trimmed.StartsWith(@"\\", StringComparison.Ordinal)
+                    && trimmed[2..].Split('\\', '/').Length <= 2))
                 return string.Empty;
+            // A drive-relative token has no separator: strip the drive prefix itself.
+            if (match.Groups["rel"].Success && fileName.Length > 2 && fileName[1] == ':')
+                return fileName[2..];
             return fileName;
         });
     }
