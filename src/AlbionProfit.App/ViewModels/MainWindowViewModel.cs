@@ -66,7 +66,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 {
     private bool _isNavigationMenuOpen = true;
     private ModuleItem? _selectedModule;
-    private string _serverStatusText = "europe";
+    private string _serverStatusText = "Europe";
     private string _characterStatusText = "No character";
     private string _captureStatusText = "Capture offline";
     private string _locationStatusText = "Location unknown";

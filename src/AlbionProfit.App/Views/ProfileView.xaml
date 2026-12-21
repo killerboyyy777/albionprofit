@@ -4,8 +4,8 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="28">
             <TextBlock Text="Profile" Style="{StaticResource ModuleTitleStyle}" />
-            <TextBlock Margin="0,10,0,0" Style="{StaticResource ModuleDescriptionStyle}"
-                       Text="Account settings are shared; each character keeps its own caps, Spec levels and preferences. Changes are saved locally." />
+            <TextBlock Margin="0,4,0,0" Style="{StaticResource ModuleDescriptionStyle}"
+                       Text="Account settings and per-character caps, saved locally." />
 
             <Grid Margin="0,18,0,0">
                 <Grid.ColumnDefinitions>
@@ -241,9 +241,9 @@
                     <TextBlock Margin="0,8,0,0"
                                Text="Enter an item id and add a trade to see recent entries here.">
                         <TextBlock.Style>
-                            <Style TargetType="TextBlock">
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource EmptyStateTextStyle}">
                                 <Setter Property="Visibility" Value="Collapsed" />
-                                <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.3}" />
+                                <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.4}" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding Items.Count, ElementName=RecentTradesList}" Value="0">
                                         <Setter Property="Visibility" Value="Visible" />
@@ -306,9 +306,9 @@
                 <TextBlock Margin="0,8,0,0"
                            Text="Add a character above to set its category caps.">
                     <TextBlock.Style>
-                        <Style TargetType="TextBlock">
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource EmptyStateTextStyle}">
                             <Setter Property="Visibility" Value="Collapsed" />
-                            <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.3}" />
+                            <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.4}" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding Items.Count, ElementName=CategoriesList}" Value="0">
                                     <Setter Property="Visibility" Value="Visible" />

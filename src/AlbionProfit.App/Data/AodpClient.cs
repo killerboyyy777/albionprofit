@@ -4,10 +4,49 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AlbionProfit.App.Data;
+
+/// <summary>
+/// Gold prices in the documented AODP ingest shape (albiondata-client lib/gold.go:
+/// GoldPricesUpload has Prices []int and Timestamps []int64 Unix seconds). The
+/// documented GET endpoint /api/v2/stats/gold returns an array of
+/// {price, timestamp} objects instead, so GetGoldAsync projects each point into
+/// these parallel arrays.
+/// </summary>
+public sealed class AodpGold
+{
+    [JsonPropertyName("Prices")]
+    public List<int> Prices { get; init; } = [];
+
+    [JsonPropertyName("Timestamps")]
+    public List<long> Timestamps { get; init; } = [];
+}
+
+internal sealed record AodpGoldPoint
+{
+    [JsonPropertyName("price")]
+    public long Price { get; init; }
+
+    [JsonPropertyName("timestamp")]
+    public string Timestamp { get; init; } = "";
+
+    public bool TryProject(out int price, out long unixSeconds)
+    {
+        price = 0;
+        unixSeconds = 0;
+        if (Price <= 0 || Price > int.MaxValue) return false;
+        if (!DateTimeOffset.TryParse(Timestamp, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
+            return false;
+        price = (int) Price;
+        unixSeconds = parsed.ToUnixTimeSeconds();
+        return true;
+    }
+}
 
 /// <summary>
 /// AODP stats client: batches ids into URLs under the limit, enforces both rate limits,
@@ -76,6 +115,29 @@ public sealed class AodpClient
         CancellationToken cancellationToken = default,
         string? server = null) =>
         GetAsync<AodpPrice>("prices", itemIds, query, _options.PriceCacheTtl, cancellationToken, server);
+
+    /// <summary>
+    /// Documented AODP gold endpoint: GET /api/v2/stats/gold. It takes no item ids,
+    /// so an empty query keeps the URL clean. Points are projected into the
+    /// ingest-style <see cref="AodpGold"/> model (Prices + Unix-second Timestamps).
+    /// </summary>
+    public async Task<AodpGold> GetGoldAsync(
+        CancellationToken cancellationToken = default, string? server = null)
+    {
+        var points = await GetAsync<AodpGoldPoint>("gold", [], new AodpQuery(),
+                _options.GoldCacheTtl, cancellationToken, server)
+            .ConfigureAwait(false);
+        var gold = new AodpGold();
+        foreach (var point in points)
+        {
+            if (point.TryProject(out var price, out var timestamp))
+            {
+                gold.Prices.Add(price);
+                gold.Timestamps.Add(timestamp);
+            }
+        }
+        return gold;
+    }
 
     public Task<IReadOnlyList<AodpOrderbook>> GetOrderbooksAsync(
         IReadOnlyList<string> itemIds,
@@ -182,6 +244,12 @@ public sealed class AodpClient
     {
         var prefixLength = BuildUrl(endpoint, [], queryString, baseUrl).Length + 1; // the '/' before the id list
         var batches = new List<List<string>>();
+        if (itemIds.Count == 0)
+        {
+            // Endpoints without an id path segment (e.g. gold) still need one request.
+            batches.Add([]);
+            return batches;
+        }
         var current = new List<string>();
         var length = prefixLength;
 

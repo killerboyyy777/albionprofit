@@ -69,8 +69,11 @@ public sealed class AodpIngest : IAodpIngest
             .ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            CaptureLog.WriteWarn(typeof(AodpIngest),
-                $"AODP ingest {topic} returned {(int)response.StatusCode}; batch dropped.");
+            // A non-2xx POST is a failed batch, not a published one. Throw so the
+            // uploader can account for it in FailedCount instead of PublishedCount.
+            var message = $"AODP ingest {topic} returned {(int)response.StatusCode}; batch dropped.";
+            CaptureLog.WriteWarn(typeof(AodpIngest), message);
+            throw new HttpRequestException(message);
         }
     }
 

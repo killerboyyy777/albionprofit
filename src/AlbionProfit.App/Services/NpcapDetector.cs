@@ -31,8 +31,8 @@ public static class NpcapDetector
 
     /// <summary>Testable overload; the probe returns the DisplayName or null.</summary>
     public static string Describe(Func<string, string?> probe) => IsInstalled(probe)
-        ? "Npcap detected — capture works without admin."
-        : $"Npcap not detected — capture needs the (admin-once) official install: {OfficialPage}";
+        ? "Npcap detected. Capture works without admin."
+        : $"Npcap not detected. Capture needs the official install once with admin rights: {OfficialPage}";
 
     private static string? Probe(string path)
     {

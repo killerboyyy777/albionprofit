@@ -36,7 +36,7 @@ public sealed record CraftInput
 
     public double TaxRate { get; init; } = 0.08;
 
-    /// <summary>How each leg trades: an Order sell pays the 2.5% posting fee in addition to tax.</summary>
+    /// <summary>How each leg trades: an Order on either side pays the 2.5% posting fee.</summary>
     public MarketChannelPair Channels { get; init; } = MarketChannelPair.Default;
 
     public bool Refining { get; init; }
@@ -65,7 +65,9 @@ public sealed record CraftResult(
     int Batch,
     bool FeeKnown,
     string? MissingMaterial,
-    IReadOnlyList<MaterialLine> Materials);
+    IReadOnlyList<MaterialLine> Materials,
+    /// <summary>ceil(material spend × 2.5%) when materials are bought via a posted bid.</summary>
+    double BuySetupFee = 0);
 
 /// <summary>
 /// Craft/refining math shared by both calculators. Formulas cross-checked against
@@ -146,8 +148,10 @@ public static class CraftingCalculator
             : 0d;
         var focusCost = input.Focus ? FocusCost(data, input) : 0d;
         var journalProfit = JournalProfit(data, input, materials);
+        // A posted buy order pays 2.5% on the material spend as well as the sell-side fee.
+        var buySetupFee = Math.Ceiling(materialCost * ChannelPricing.SetupFeeRate(input.Channels.Buy));
         // One silver rounding on the final order, not per material or per unit.
-        var total = Math.Ceiling(materialCost + stationFee - journalProfit);
+        var total = Math.Ceiling(materialCost + stationFee + buySetupFee - journalProfit);
         var perUnit = total / batch;
 
         var taxRate = EffectiveTaxRate(input);
@@ -168,7 +172,7 @@ public static class CraftingCalculator
 
         return new CraftResult(
             input.ItemId, productionBonus, rrr, materialCost, stationFee, focusCost, journalProfit,
-            total, perUnit, marginBm, marginCity, batch, feeKnown, missing, materials);
+            total, perUnit, marginBm, marginCity, batch, feeKnown, missing, materials, buySetupFee);
     }
 
     private static int BatchOf(CraftCatalog data, string itemId)

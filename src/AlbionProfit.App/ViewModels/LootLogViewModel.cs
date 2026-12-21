@@ -13,6 +13,9 @@ public sealed record PlayerTotal(string Player, int Items, double Value);
 
 public sealed class LootLogViewModel : INotifyPropertyChanged, IActivatable
 {
+    // Held across the grid read and every aggregate so one refresh's rows and totals
+    // always come from the same snapshot instead of a concurrent refresh interleaving.
+    private readonly SemaphoreSlim _snapshotGate = new(1, 1);
     private bool _activated;
     private string _tierFilter = "";
     private string _status = "Loot events are deduplicated for 120 seconds.";
@@ -74,17 +77,15 @@ public sealed class LootLogViewModel : INotifyPropertyChanged, IActivatable
 
     private async Task RefreshAsync()
     {
+        // Resolve the filters once; all reads below use the same character and prefix.
         var character = AppServices.Sessions.CurrentCharacter;
         var prefix = string.IsNullOrWhiteSpace(TierFilter) ? null : TierFilter.Trim().ToUpperInvariant() + "_";
 
         // Summary and per-player ranking are two SQL aggregates over the full filtered
         // set (identical predicates to the CSV export); the grid is capped at 500 rows.
-        // This keeps the previous totals without reading or grouping every row in memory.
-        var loots = await AppServices.Events.QueryLootsAsync(character, null, prefix)
-            .ConfigureAwait(true);
-        var totals = await AppServices.Events.GetLootTotalsAsync(character, prefix)
-            .ConfigureAwait(true);
-        var players = await AppServices.Events.QueryLootPlayerAggregatesAsync(character, prefix)
+        // Read all three under one gate so the visible rows and their totals cannot
+        // describe different snapshots when a filter changes or a refresh overlaps.
+        var (loots, totals, players) = await ReadLootSnapshotAsync(character, prefix)
             .ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
@@ -96,6 +97,27 @@ public sealed class LootLogViewModel : INotifyPropertyChanged, IActivatable
                 Players.Add(new PlayerTotal(player.Player, (int)player.Items, player.Value));
             Status = $"Loot events: {totals.Events} | Players: {totals.Players} | Period: All time";
         });
+    }
+
+    private async Task<(IReadOnlyList<LootEvent> Loots, LootTotals Totals,
+        IReadOnlyList<LootPlayerAggregate> Players)> ReadLootSnapshotAsync(
+        string? character, string? prefix)
+    {
+        await _snapshotGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var loots = await AppServices.Events.QueryLootsAsync(character, null, prefix)
+                .ConfigureAwait(false);
+            var totals = await AppServices.Events.GetLootTotalsAsync(character, prefix)
+                .ConfigureAwait(false);
+            var players = await AppServices.Events.QueryLootPlayerAggregatesAsync(character, prefix)
+                .ConfigureAwait(false);
+            return (loots, totals, players);
+        }
+        finally
+        {
+            _snapshotGate.Release();
+        }
     }
 
     private void Export()

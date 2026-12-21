@@ -14,6 +14,36 @@ public partial class MainWindow : Window
 {
     private readonly WindowChromeController _chrome;
 
+    /// <summary>
+    /// One icon family for the shell: Segoe MDL2 Assets private-use glyphs. Keyed by the
+    /// module title so the same character is reused by the navigation tab and any other
+    /// place that points at the module. No per-view icon fonts and no fallback "?".
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> ModuleGlyphs = new Dictionary<string, string>
+    {
+        ["Alerts"] = "\uEB50",        // reminder bell
+        ["Watchlist"] = "\uE734",     // star
+        ["Dashboard"] = "\uE80F",     // home
+        ["Flipper"] = "\uE8AB",       // switch
+        ["Black Market"] = "\uE719",  // shop
+        ["Sniper"] = "\uE721",        // search
+        ["Crafting"] = "\uE90F",      // repair
+        ["Refining"] = "\uE71C",      // filter
+        ["Cooking"] = "\uE8EF",       // calculator
+        ["Enchanting"] = "\uE945",    // lightning
+        ["Laborers"] = "\uE716",      // people
+        ["Island"] = "\uE8BE",        // leaf
+        ["Transport"] = "\uE804",     // car
+        ["Optimizer"] = "\uE9D2",     // area chart
+        ["Journal"] = "\uE8A5",       // document
+        ["Trades"] = "\uE71B",        // link
+        ["Storage"] = "\uE8B7",       // folder
+        ["Gathering"] = "\uE8B5",     // import
+        ["Loot"] = "\uF133",          // open gift box
+        ["Profile"] = "\uE77B",       // contact
+        ["Settings"] = "\uE713"       // gear
+    };
+
     public MainWindow()
     {
         InitializeComponent();
@@ -50,7 +80,26 @@ public partial class MainWindow : Window
         }), DispatcherPriority.Background);
     }
 
-    private static void AddModules(MainWindowViewModel viewModel) => ModuleCatalog.ApplyTo(viewModel);
+    /// <summary>
+    /// Builds the ordered shell navigation with one shared glyph family. Factories come
+    /// from the catalog and stay lazy; only the title-to-glyph mapping lives in the shell.
+    /// </summary>
+    private static void AddModules(MainWindowViewModel viewModel)
+    {
+        foreach (var definition in ModuleCatalog.GetModules())
+        {
+            var glyph = ModuleGlyphs.TryGetValue(definition.Title, out var mapped)
+                ? mapped
+                : definition.Glyph;
+            viewModel.Modules.Add(new ModuleItem(
+                definition.Title,
+                glyph,
+                definition.Description,
+                definition.ViewModelFactory,
+                definition.ViewFactory));
+        }
+        viewModel.SelectedModule = viewModel.Modules[0];
+    }
 
     private void Header_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e) =>
         _chrome.HandleHeaderMouseDown(e);

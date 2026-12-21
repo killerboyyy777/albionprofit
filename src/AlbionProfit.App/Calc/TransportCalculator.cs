@@ -46,7 +46,9 @@ public sealed record TransportResult(
     /// <summary>Profit before rounding the fees up - the estimate the snapshot basis gives.</summary>
     double EstimatedNetProfit = 0,
     /// <summary>"snapshot estimate" or "actual cost basis" when captured trades were used.</summary>
-    string Basis = "snapshot estimate");
+    string Basis = "snapshot estimate",
+    /// <summary>ceil(quantity × buy price × 2.5%) when the buy leg is a posted bid.</summary>
+    double BuySetupFee = 0);
 
 /// <summary>
 /// Sales tax is a fixed 8% (4% with Premium); a free-form or zero rate is never
@@ -185,6 +187,9 @@ public static class TransportCalculator
             ? MarketChannel.Order
             : MarketChannel.Instant;
         var feeRate = ChannelPricing.SetupFeeRate(sellChannel);
+        // A posted buy order pays the same 2.5% on the purchase, so it widens the
+        // break-even price just like the posted sell side does.
+        var buyFeeRate = ChannelPricing.SetupFeeRate(route.BuyChannel);
         var reason = "";
         var quantity = 0;
 
@@ -192,7 +197,7 @@ public static class TransportCalculator
             reason = "Missing price";
         else if (route.WeightPerUnit <= 0)
             reason = "Unknown weight";
-        else if (route.BuyPrice >= route.SellPrice * (1d - taxRate - feeRate))
+        else if (route.BuyPrice * (1d + buyFeeRate) >= route.SellPrice * (1d - taxRate - feeRate))
             reason = "No net margin";
         else
         {
@@ -205,7 +210,8 @@ public static class TransportCalculator
         // Each fee is rounded UP once for the whole order, not once per unit.
         var tax = Math.Ceiling(quantity * route.SellPrice * taxRate);
         var fee = Math.Ceiling(quantity * route.SellPrice * feeRate);
-        var net = gross - tax - fee;
+        var buyFee = Math.Ceiling(quantity * route.BuyPrice * buyFeeRate);
+        var net = gross - tax - fee - buyFee;
         var hours = Math.Max(route.TripTime.TotalHours, 1d / 3600d);
         var budgetOk = quantity > 0 && (route.Budget <= 0 || quantity * route.BuyPrice <= route.Budget);
         var requiredWeight = quantity * route.WeightPerUnit;
@@ -213,6 +219,6 @@ public static class TransportCalculator
         return new TransportResult(route.From, route.To, route.ItemId, quantity, gross, tax, fee, net,
             net / hours, Math.Max(0, route.RiskWeight), net - route.TeleportFee, budgetOk, reason,
             requiredWeight, route.WeightPerUnit, route.BuyPrice, route.SellPrice,
-            route.BuyChannel, sellChannel, gross, "snapshot estimate");
+            route.BuyChannel, sellChannel, gross, "snapshot estimate", buyFee);
     }
 }

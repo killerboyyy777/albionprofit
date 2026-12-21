@@ -12,19 +12,19 @@ public sealed class WaveSourcedTradeTests
     private const string ItemId = "T4_CLOTH";
     private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
 
-    // --- Correction 9: fee rounding and multiplicative setup fee -------------------
+    // --- Correction 9: fee rounding and additive setup fee -------------------------
 
     [Fact]
-    public void FeesRoundUpOnceAndSetupUsesAfterTaxProceeds()
+    public void FeesRoundUpOnceAndSetupIsAdditiveOnGross()
     {
         var (tax, setup) = FlipCalculator.Fees(1003, 0.08, FlipCalculator.SetupFeeRate);
 
         Assert.Equal(81, tax); // ceil(1003 * 0.08) = 81, not 80.24
-        Assert.Equal(24, setup); // ceil((1003 - 81) * 0.025) = 24, not ceil(1003 * .025) = 26
+        Assert.Equal(26, setup); // ceil(1003 * 0.025) = 26
     }
 
     [Fact]
-    public void PostedOrderRevenueIsPriceTimesOneMinusTaxTimesOneMinusSetup()
+    public void PostedOrderRevenueSubtractsTaxAndSetupFromGross()
     {
         var input = new FlipInput
         {
@@ -38,9 +38,9 @@ public sealed class WaveSourcedTradeTests
         var result = FlipCalculator.Calculate(input, Now);
 
         Assert.Equal(81, result.Tax);
-        Assert.Equal(24, result.SetupFee);
-        Assert.Equal(898, result.NetRevenue);
-        Assert.Equal(-102, result.NetProfit); // a loss, so "IsAllowed" is false but math is exact
+        Assert.Equal(26, result.SetupFee);
+        Assert.Equal(896, result.NetRevenue);
+        Assert.Equal(-104, result.NetProfit); // a loss, so "IsAllowed" is false but math is exact
     }
 
     // --- Correction 11: BM-specific cap and documented tax assumption -------------
@@ -123,7 +123,7 @@ public sealed class WaveSourcedTradeTests
     }
 
     [Fact]
-    public async Task EnchantSetupFeeGestureIsAppliedToAfterTaxProceeds()
+    public async Task EnchantSetupFeeGestureIsAdditiveOnGross()
     {
         var data = await LoadCraftCatalogAsync();
         var prices = new Dictionary<string, long>
@@ -136,7 +136,7 @@ public sealed class WaveSourcedTradeTests
             options: new EnchantTradeOptions(MarketChannel.Instant, MarketChannel.Order));
 
         Assert.Equal(680, instant.Profit); // 6000 - 480 tax - 1000 base - 3840 runes
-        Assert.Equal(138, instant.Profit - posted.Profit); // ceil((6000-480)*0.025) = 138
+        Assert.Equal(150, instant.Profit - posted.Profit); // ceil(6000 * 0.025) = 150
     }
 
     // --- Per-calculator channels/cities and live-vs-snapshot pricing ---------------

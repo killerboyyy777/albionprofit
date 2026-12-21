@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Threading.Channels;
 using AlbionProfit.App.Capture;
@@ -6,9 +7,11 @@ namespace AlbionProfit.App.Services.AodpUpload;
 
 /// <summary>
 /// Bridges captured market orders to AODP with strict data minimisation. Only
-/// ItemId / City / Quality / Sell* / Buy* are read from a MarketOrderEvent; the
-/// Character field is discarded. A bounded queue and a background pump keep the
-/// capture bus and the UI responsive, and a failed batch is dropped, not retried.
+/// ItemId / City / Quality / Sell* / Buy* / Id / Expires are read from a
+/// MarketOrderEvent; the Character field is discarded. Unknown cities and orders
+/// without a real auction expiry are skipped rather than sent as bogus data.
+/// A bounded queue and a background pump keep the capture bus and the UI
+/// responsive, and a failed batch is dropped, not retried.
 /// </summary>
 public sealed class AodpMarketUploader : IAsyncDisposable
 {
@@ -25,6 +28,7 @@ public sealed class AodpMarketUploader : IAsyncDisposable
     private readonly Task _pump;
     private long _dropped;
     private long _published;
+    private long _failed;
 
     public AodpMarketUploader(IAodpIngest ingest, Func<bool> isEnabled,
         int capacity = DefaultCapacity, int maxBatch = DefaultMaxBatch,
@@ -55,6 +59,9 @@ public sealed class AodpMarketUploader : IAsyncDisposable
 
     /// <summary>Batches successfully handed to the ingester.</summary>
     public long PublishedCount => Interlocked.Read(ref _published);
+
+    /// <summary>Batches the ingester refused (non-2xx POST or transport failure).</summary>
+    public long FailedCount => Interlocked.Read(ref _failed);
 
     /// <summary>Subscribes to the capture bus; every other captured event stays on the bus.</summary>
     public void Subscribe(IEventBus bus)
@@ -115,7 +122,9 @@ public sealed class AodpMarketUploader : IAsyncDisposable
                 }
                 catch (Exception exception)
                 {
-                    // No retry storm: log at debug level, drop the batch, keep pumping.
+                    // No retry storm: account for the failure, drop the batch, keep
+                    // pumping. A refused POST must never be counted as published.
+                    Interlocked.Increment(ref _failed);
                     CaptureLog.WriteWarn(typeof(AodpMarketUploader),
                         $"AODP upload failed; batch dropped: {exception.Message}");
                 }
@@ -136,43 +145,48 @@ public sealed class AodpMarketUploader : IAsyncDisposable
         var orders = new List<MarketOrderEntry>(batch.Count * 2);
         foreach (var domainEvent in batch)
         {
-            // Only market fields are read. `domainEvent.Character` is not touched.
-            var expires = domainEvent.Timestamp.ToString("O");
+            // Only market fields are read. `domainEvent.Character` is never touched.
+            // An unknown city must not be uploaded as a display name, and a packet
+            // without a real auction expiry must not be uploaded with the capture
+            // time as a bogus expiry.
+            if (!AodpLocations.TryGetLocationId(domainEvent.City, out var locationId)
+                || domainEvent.Expires is not { } expires)
+                continue;
+
+            var (baseId, enchantment) = AodpItemId.Split(domainEvent.ItemId);
+            var id = domainEvent.EffectiveId;
+            var expiresText = expires.ToString("O", CultureInfo.InvariantCulture);
+            var location = locationId.ToString(CultureInfo.InvariantCulture);
+
             if (domainEvent.SellPrice > 0 && domainEvent.SellAmount > 0)
-            {
-                orders.Add(new MarketOrderEntry
-                {
-                    ItemTypeId = domainEvent.ItemId,
-                    ItemGroupTypeId = domainEvent.ItemId,
-                    LocationId = domainEvent.City,
-                    QualityLevel = domainEvent.Quality,
-                    EnchantmentLevel = 0,
-                    UnitPriceSilver = domainEvent.SellPrice,
-                    Amount = domainEvent.SellAmount,
-                    AuctionType = "offer",
-                    Expires = expires
-                });
-            }
+                orders.Add(CreateEntry(id, domainEvent.ItemId, baseId, enchantment, location,
+                    domainEvent.Quality, domainEvent.SellPrice, domainEvent.SellAmount,
+                    "offer", expiresText));
 
             if (domainEvent.BuyPrice > 0 && domainEvent.BuyAmount > 0)
-            {
-                orders.Add(new MarketOrderEntry
-                {
-                    ItemTypeId = domainEvent.ItemId,
-                    ItemGroupTypeId = domainEvent.ItemId,
-                    LocationId = domainEvent.City,
-                    QualityLevel = domainEvent.Quality,
-                    EnchantmentLevel = 0,
-                    UnitPriceSilver = domainEvent.BuyPrice,
-                    Amount = domainEvent.BuyAmount,
-                    AuctionType = "request",
-                    Expires = expires
-                });
-            }
+                orders.Add(CreateEntry(id, domainEvent.ItemId, baseId, enchantment, location,
+                    domainEvent.Quality, domainEvent.BuyPrice, domainEvent.BuyAmount,
+                    "request", expiresText));
         }
 
         return JsonSerializer.Serialize(new MarketOrderUpload { Orders = orders });
     }
+
+    private static MarketOrderEntry CreateEntry(long id, string itemId, string baseId, int enchantment,
+        string location, int quality, long price, long amount, string auctionType, string expires) =>
+        new()
+        {
+            Id = id,
+            ItemTypeId = itemId,
+            ItemGroupTypeId = baseId,
+            LocationId = location,
+            QualityLevel = quality,
+            EnchantmentLevel = enchantment,
+            UnitPriceSilver = price,
+            Amount = amount,
+            AuctionType = auctionType,
+            Expires = expires
+        };
 
     public async ValueTask DisposeAsync()
     {

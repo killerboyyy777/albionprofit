@@ -29,6 +29,15 @@ public static class ChannelPricing
             ? (channel == MarketChannel.Instant ? ask : bid)
             : (channel == MarketChannel.Instant ? bid : ask);
 
+    /// <summary>
+    /// A posted order costs 2.5% on whichever leg is posted. The wiki lists the charge
+    /// for "Create a Buy Order" as well as "Create a Sell Order", so a posted buy leg
+    /// pays the same rate as a posted sell leg (each rounded up once on its own gross).
+    /// </summary>
     public static double SetupFeeRate(MarketChannel channel) =>
         channel == MarketChannel.Order ? FlipCalculator.SetupFeeRate : 0d;
+
+    /// <summary>Combined rate across both legs, for callers that price one order total.</summary>
+    public static double SetupFeeRate(MarketChannelPair pair) =>
+        SetupFeeRate(pair.Buy) + SetupFeeRate(pair.Sell);
 }

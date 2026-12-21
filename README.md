@@ -1,18 +1,20 @@
 # AlbionProfit
 
-A local Windows tool that answers one question for a single Albion Online character on the Europe server: **what is the most profitable thing I can do right now?** It combines daily AODP market snapshots with an optional live feed from `albiondata-client`, and reproduces the useful parts of paid market tools for free.
+A local Windows tool that answers one question for a single Albion Online character on the Europe server: what is the most profitable thing I can do right now? It combines daily AODP market snapshots with an optional live feed from `albiondata-client`, and reproduces the useful parts of paid market tools for free.
 
 ## Scope
 
 - Europe server by default; the server stays a configuration value.
 - One local app: a C# core with a native WPF UI on .NET 8, all in one language.
-- All processing is local. Alerts are in-app only.
-- Live market data starts with albiondata-client; a later phase ports a Photon packet-capture stack that replaces it and does not upload to AODP.
+- Processing is local apart from the AODP market-data upload. Alerts are in-app only.
+- Live market data starts with albiondata-client. The Photon capture stack feeds the same pipeline and uploads captured market prices and orders to AODP by default. The `UploadToAodp` setting turns that off; only market data is ever sent, never character, wallet, storage, loot, journal or session data.
 - Out of scope for now: build/equipment stats and tips, kill data, other servers, desktop toast notifications.
 
 ## Current status
 
-The AODP data layer, snapshot pipeline, item catalogue, native WPF shell, capture foundation, all item calculators, the combined Optimizer/Dashboard, Journal, deal scanner and alert center, and the captured trade/loot/storage/gathering handlers are in place. The shell is native WPF: `MainWindow.xaml`, `Styles/Colors.xaml`, `MainWindowStyles.xaml`, `TabControlStyles.xaml`, the window-button style and the window-chrome controller were ported or adapted from Statistics Analysis (GPL-3.0), keeping its borderless chrome, status header, collapsible left navigation, footer and dark blue-gray palette.
+The AODP data layer, snapshot pipeline, item catalogue and native WPF shell are in place. All item calculators, the combined Optimizer and Dashboard, the Journal, deal scanner and alert center, and the captured trade, loot, storage and gathering handlers are in place too.
+
+The shell is native WPF: `MainWindow.xaml`, `Styles/Colors.xaml`, `MainWindowStyles.xaml`, `TabControlStyles.xaml`, the window-button style and the window-chrome controller were ported or adapted from Statistics Analysis (GPL-3.0). It keeps its borderless chrome, status header, collapsible left navigation, footer and dark blue-gray palette.
 
 Tabs: Alerts, Watchlist, Dashboard, Flipper, Black Market, Sniper, Crafting, Refining, Cooking, Enchanting, Laborers, Island, Transport, Optimizer, Journal, Trades, Storage, Gathering, Loot, Profile, Settings. Each tab has a short Title Case label; the full module description lives in its tooltip.
 
@@ -33,13 +35,13 @@ store/                   durable user data: journal, profile (SQLite, gitignored
 
 ## Install
 
-AlbionProfit installs **per user, without admin rights**. Both artifacts are self-contained: no .NET runtime is needed.
+AlbionProfit installs per user, without admin rights. Both artifacts are self-contained: no .NET runtime is needed.
 
 ### installer (recommended)
 
 1. Download `AlbionProfitSetup.msi` and `Install-AlbionProfit.ps1` from a release into the same folder.
 2. Run `powershell -ExecutionPolicy Bypass -File Install-AlbionProfit.ps1`. It asks about a desktop shortcut and start-at-login (both optional, both off by default) and runs the MSI silently.
-3. The app is installed to `%LOCALAPPDATA%\Programs\AlbionProfit`, gets a Start Menu shortcut, and is registered under `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<ProductId>` with display name/version, publisher, icon, size, install location and quiet/unquiet uninstall commands. It appears under **Settings → Apps → Installed apps** like any other program. Repair and uninstall use the standard Windows entry. (Windows may also mirror an entry under `HKLM\...\Uninstall`; both point at the same product code, so uninstalling from either removes both.) Uninstall removes the program, shortcuts and the optional Run key; your journal, profile and settings under `store\/*.db` are left in place.
+3. The app is installed to `%LOCALAPPDATA%\Programs\AlbionProfit`, gets a Start Menu shortcut, and is registered under `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<ProductId>` with display name/version, publisher, icon, size, install location and quiet/unquiet uninstall commands. It appears under Settings → Apps → Installed apps like any other program. Repair and uninstall use the standard Windows entry. (Windows may also mirror an entry under `HKLM\...\Uninstall`; both point at the same product code, so uninstalling from either removes both.) Uninstall removes the program, shortcuts and the optional Run key; your journal, profile and settings under `store\/*.db` are left in place.
 
 You can also run the MSI directly and set `INSTALLDESKTOP_SHORTCUT=1` / `RUNATLOGIN=1` as public properties, or remove it with `msiexec /x` / the Settings entry.
 
@@ -49,9 +51,9 @@ Download `AlbionProfit-win-x64.zip`, unzip it anywhere in your user profile and 
 
 ### what needs admin, exactly once
 
-Only the **Npcap** packet-capture driver needs elevation, and only if it is not already installed. The installer never bundles it. After the per-user install, `Install-Npcap.ps1` checks for Npcap and:
+Only the Npcap packet-capture driver needs elevation, and only if it is not already installed. The installer never bundles it. After the per-user install, `Install-Npcap.ps1` checks for Npcap and:
 
-- if Npcap is already present: does nothing — Npcap's default install permits non-admin capture.
+- if Npcap is already present: does nothing. Npcap's default install permits non-admin capture.
 - if absent: explains that capture needs the [official Npcap download](https://npcap.com/#download), offers to download and launch the signed installer (the UAC prompt comes from Npcap itself), and verifies the Authenticode signature before launching. Declining still leaves AlbionProfit fully installed; the app then reports that live capture needs Npcap.
 
 If the game itself is run elevated, its traffic is not visible to a non-admin capture client, so capture needs elevation too. The app never requests elevation on its own and captures without admin when Npcap's default "restrict to admins" option was left unchecked.
@@ -88,10 +90,10 @@ The publish profile produces a self-contained, compressed single-file Windows ex
 
 Artifacts attached by the `v0.1.0` tag:
 
-- `AlbionProfitSetup.msi` — per-user installer, no admin; listed in Settings → Apps, with a Start Menu shortcut and optional desktop shortcut / run-at-login.
-- `Install-AlbionProfit.ps1` — optional helper that prompts for those two choices and runs the MSI silently, then checks Npcap.
-- `Install-Npcap.ps1` — optional, admin-once Npcap check/helper; Npcap is never bundled.
-- `AlbionProfit-win-x64.zip` — portable self-contained single-file build.
+- `AlbionProfitSetup.msi`: per-user installer, no admin; listed in Settings → Apps, with a Start Menu shortcut and optional desktop shortcut / run-at-login.
+- `Install-AlbionProfit.ps1`: optional helper that prompts for those two choices and runs the MSI silently, then checks Npcap.
+- `Install-Npcap.ps1`: optional, admin-once Npcap check/helper; Npcap is never bundled.
+- `AlbionProfit-win-x64.zip`: portable self-contained single-file build.
 
 The app captures without admin when Npcap is installed with its default settings; all REST-driven features work with no admin and no Npcap. Live operation codes still need the in-game validation listed in Current status.
 
@@ -112,23 +114,25 @@ AODP prices are aggregated orders and can be stale or manipulated. The app shows
 
 `SnapshotService` owns the rhythm: a full baseline of every marketable item across the eight European locations twice a day (06:00 and 18:00 UTC), a hot-set refresh every five minutes for profile-relevant items, the watchlist and open views, and coalesced on-demand reads. `AodpClient` handles batching, compression, rate limits and retries; `ItemCatalog` supplies the marketable universe, item values and recipes.
 
-Quotes are stored in SQLite with a separate freshness index. A live observation marks its item/location/quality key fresh and the REST layer skips that key until the window expires. The ported Photon capture will feed the same `ObserveLiveOrderAsync` seam; it does not upload AODP data.
+Quotes are stored in SQLite with a separate freshness index. A live observation marks its item/location/quality key fresh and the REST layer skips that key until the window expires. The ported Photon capture feeds the same `ObserveLiveOrderAsync` seam. It also uploads captured market prices and orders to AODP while the `UploadToAodp` setting is on, which is the default. The upload payload carries no character, wallet, storage, loot, journal or session data.
 
 ## Flip math
 
-A flip buys at a city's lowest standing sell order and exits either by filling a buy order (sales tax only: 8%, or 4% with premium) or by posting a sell order (sales tax plus a 2.5% setup fee). Results show net profit, ROI and silver/hour from a configurable round-trip time. Filters use 7-day volume, order age, the active character's tier/enchant caps and a troll-order cutoff at a configurable multiple of the 7-day median. Black Market instant flips fall back to the orderbook endpoint when the snapshot is old.
+A flip buys at a city's lowest standing sell order and exits either by filling a buy order (sales tax only: 8%, or 4% with premium) or by posting a sell order (sales tax plus a 2.5% setup fee). Results show net profit, ROI and silver/hour from a configurable round-trip time. Filters use 7-day volume, order age (2 h maximum by default), the active character's tier/enchant caps and a troll-order cutoff at a configurable multiple of the 7-day median. Black Market instant flips fall back to the orderbook endpoint when the snapshot is old.
 
 ## Craft math
 
-`CraftingCalculator` resolves the full recipe tree, prices materials from the snapshot (refundable refined resources are multiplied by `1 - RRR`), and applies the production bonus `PB = 18 (or hideout) + daily + 59 focus + 15 specialty (40 refining)`, `RRR = PB / (100 + PB)`. Station fee is `item value × 0.1125 × fee-per-100-nutrition / 100`; focus cost halves every 10,000 efficiency points; journal profit comes from fame divided by journal capacity and the empty/full journal spread. `RefiningCalculator` uses the same engine with the refining specialty. `CookingCalculator` divides batch cost and nutrition per unit; `EnchantCalculator` prices rune/soul/relic steps and the @0→@3 chain; `LaborerCalculator` turns resources and fame per resource into filled journals and profit per labourer and house. Crafting, Refining, Cooking/Alchemy, Enchanting and Laborers views show the recipe or cost breakdown, margins against Black Market and city sell, and the cheapest city.
+`CraftingCalculator` resolves the full recipe tree, prices materials from the snapshot (refundable refined resources are multiplied by `1 - RRR`), and applies the production bonus `PB = 18 (or hideout) + daily + 59 focus + 15 specialty (40 refining)`, `RRR = PB / (100 + PB)`. Station fee is `item value × 0.1125 × fee-per-100-nutrition / 100 × batch`, rounded up once per order; focus cost halves every 10,000 efficiency points; journal profit comes from fame divided by journal capacity and the empty/full journal spread. `RefiningCalculator` uses the same engine with the refining specialty. `CookingCalculator` divides batch cost and nutrition per unit; `EnchantCalculator` prices rune/soul/relic steps and the @0→@3 chain; `LaborerCalculator` turns resources and fame per resource into filled journals and profit per labourer and house. Crafting, Refining, Cooking/Alchemy, Enchanting and Laborers views show the recipe or cost breakdown, margins against Black Market and city sell, and the cheapest city.
 
-## Deferred list closed
+## Price cleaning and quality value
 
-All price reads now pass through `PriceCleaner` at the SQLite boundary, so no view or calculator sees a raw ask. The snapshot pipeline stores a monthly normal per item/quality (daily city averages → median across cities per day → median of the last 30 daily medians, minimum 3 days). `QualityValue` applies the 0.689/0.25/0.05/0.01/0.001 distribution with spec-point rolls and nearest-lower fallback; `StabilityReplay` shows how often today's trade worked over recent days; `BestChannel` picks Black Market versus the best city automatically. The Flipper detail shows the stability hit rate.
+All price reads now pass through `PriceCleaner` at the SQLite boundary, so no view or calculator sees a raw ask. The snapshot pipeline stores a monthly normal per item and quality. It takes the daily city averages, then the median across cities per day, then the median of the last 30 daily medians, with a minimum of 3 days. `QualityValue` applies the 0.689/0.25/0.05/0.01/0.001 distribution with spec-point rolls and nearest-lower fallback. `StabilityReplay` shows how often today's trade worked over recent days. `BestChannel` picks Black Market versus the best city automatically. The Flipper detail shows the stability hit rate.
 
 ## Price and doability filters
 
-`PriceCleaner` computes one monthly normal price per item/quality (city medians → material medians → BM median → current asks), caps asks at 1.4× normal, flags sub-0.5× prices and ignores orders older than 24 h (72 h for artifacts; BM history is not age-checked). Manual overrides win. Capture silver events update the active wallet and the Journal. Per character, the filter panel enables each doability criterion separately (affordability, craft/refine mastery, materials vs money, carry weight, island size, labourer slots) with a master switch; hidden rows keep their reason and can be revealed again in the Optimizer. Daily bonus is 10/20% (reset 10:00 UTC) added to production bonus before RRR. Premium defaults off per character: 4% tax with premium, 8% otherwise, 2.5% setup fee only on posted orders.
+`PriceCleaner` computes one monthly normal price per item and quality from city medians, then material medians, then the BM median, then current asks. It caps asks at 1.4× normal, flags sub-0.5× prices and ignores orders older than 24 h (72 h for artifacts; BM history is not age-checked). Manual overrides win. Capture silver events update the active wallet and the Journal.
+
+Per character, the filter panel enables each doability criterion separately (affordability, craft/refine mastery, materials vs money, carry weight, island size, labourer slots) with a master switch; hidden rows keep their reason and can be revealed again in the Optimizer. The daily bonus defaults to 0. A featured item's 10% or 20% is an explicit per-character override, reset at 10:00 UTC, added to the production bonus before RRR. Premium defaults off per character: 4% tax with premium, 8% otherwise, 2.5% setup fee only on posted orders.
 
 ## Game lifecycle (opt-in)
 

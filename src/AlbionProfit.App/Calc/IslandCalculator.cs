@@ -39,7 +39,17 @@ public sealed record IslandResult(
     double ByproductRevenue = 0,
     double AnimalProductYield = 0,
     double MeatYield = 0,
-    double OffspringYield = 0);
+    double OffspringYield = 0,
+    /// <summary>Revenue from selling animal products (eggs/milk), priced separately.</summary>
+    double AnimalProductRevenue = 0,
+    /// <summary>Revenue from selling the offspring (baby animals) of one cycle.</summary>
+    double OffspringRevenue = 0,
+    /// <summary>Revenue from butchering one grown animal into raw meat.</summary>
+    double MeatRevenue = 0,
+    /// <summary>ceil(gross sale value × setup rate), charged once when the sell leg is posted.</summary>
+    double SellSetupFee = 0,
+    /// <summary>ceil(purchase cost × setup rate), charged once when the buy leg is posted.</summary>
+    double BuySetupFee = 0);
 
 /// <summary>Plot and pasture cycles: buy at the island city, sell there with tax and setup fee.</summary>
 public static class IslandCalculator
@@ -55,6 +65,13 @@ public static class IslandCalculator
 
     /// <summary>Farming specialization level at which watering reaches its minimum focus cost.</summary>
     public const int FullFarmingSpec = 100;
+
+    /// <summary>
+    /// Premium regenerates 10,000 focus per 24 h (wiki Focus page). It is added to the
+    /// character's stored focus pool to form the daily watering budget; without Premium
+    /// the budget is just the stored pool.
+    /// </summary>
+    public const double PremiumFocusIncomePer24h = 10_000d;
 
     /// <summary>Brecilien's island bonus covers every crop plot, not herbs or pastures.</summary>
     public const string BrecilienCity = IslandCatalog.BrecilienCity;
@@ -87,7 +104,9 @@ public static class IslandCalculator
         // Watering is charged for every plant in every plot, so the whole island must fit the focus pool.
         var focusPerPlot = input.Watered ? WaterFocusPerPlant(input.FarmingSpec) * plants : 0;
         var focusCost = focusPerPlot * plots;
-        var focusAvailable = focusCost <= Math.Max(0, input.FocusPool);
+        var focusBudget = Math.Max(0, input.FocusPool)
+                          + (input.Premium ? PremiumFocusIncomePer24h : 0d);
+        var focusAvailable = focusCost <= focusBudget;
         if (!focusAvailable) focusCost = 0;
 
         // A matching city gives +10%. BonusCities is a list because Teasel and Mullein each
@@ -98,8 +117,9 @@ public static class IslandCalculator
                               && string.Equals(input.IslandCity, BrecilienCity, StringComparison.OrdinalIgnoreCase));
         var planting = activity.PlantingBonus > 0 && cityMatches ? activity.PlantingBonus : 0;
 
-        // Produce is 3-6 per harvested seed (4.5 average). Premium doubles it; a matching
-        // city adds +10%. Farming spec no longer multiplies produce - it only drives focus.
+        // A plot yields 3-6 harvests per seed (4.5 average) or ONE grown animal per
+        // pasture cycle. Premium doubles crop produce only; a matching city adds +10%.
+        // Farming spec drives watering focus, not produce count.
         var yield = activity.BaseYield * plants * (1d + planting);
         if (input.Premium && !activity.IsPasture)
             yield *= IslandCatalog.PremiumProduceMultiplier;
@@ -109,13 +129,17 @@ public static class IslandCalculator
             activity.SeedReturn + (focusAvailable && input.Watered ? activity.WateredSeedBonus : 0));
 
         // Byproducts. Earthworms come from every crop/herb seed; Premium doubling is a
-        // separate, default-off toggle. Animal goods/meat/offspring are wiki totals.
+        // separate, default-off toggle. Animal products, offspring and meat are separate
+        // sales on top of the one grown animal, each booked only at a known price.
         string byproductId = "";
         double byproductYield = 0;
         double byproductRevenue = 0;
         double animalProductYield = 0;
         double meatYield = 0;
         double offspringYield = 0;
+        double animalProductRevenue = 0;
+        double offspringRevenue = 0;
+        double meatRevenue = 0;
         if (!activity.IsPasture)
         {
             byproductId = IslandCatalog.EarthwormItemId;
@@ -134,26 +158,39 @@ public static class IslandCalculator
             animalProductYield = IslandCatalog.AnimalProductPerCycle * (1d + productBonus);
             meatYield = IslandCatalog.MeatPerAnimal;
             offspringYield = activity.OffspringYield;
+            if (!string.IsNullOrEmpty(activity.ProductItemId)
+                && input.Prices.TryGetValue(activity.ProductItemId, out var productPrice) && productPrice > 0)
+                animalProductRevenue = animalProductYield * productPrice;
+            // Offspring are baby animals, so their price is the seed/baby price of this row.
+            if (input.Prices.TryGetValue(activity.Id, out var babyPrice) && babyPrice > 0)
+                offspringRevenue = offspringYield * babyPrice;
+            if (!string.IsNullOrEmpty(activity.MeatItemId)
+                && input.Prices.TryGetValue(activity.MeatItemId, out var meatPrice) && meatPrice > 0)
+                meatRevenue = meatYield * meatPrice;
         }
 
         // Premium halves an animal's growth time, so a pasture runs twice as many cycles/day.
         var cyclesPerDay = activity.CyclesPerDay;
         if (input.Premium && activity.IsPasture) cyclesPerDay *= 2d;
 
-        var tax = input.Premium ? 0.04 : 0.08;
-        // A caller that supplies a channel pair pays the posting fee through ChannelPricing;
-        // the legacy PostSell flag keeps older callers' behaviour unchanged.
-        var fee = input.SellChannel is { } sell
-            ? ChannelPricing.SetupFeeRate(sell)
-            : input.PostSell ? FlipCalculator.SetupFeeRate : 0d;
-        var net = 1d - tax - fee;
+        var taxRate = input.Premium ? 0.04 : 0.08;
+        // Both legs pay the 2.5% setup fee when posted (wiki lists "Create a Buy Order" too).
+        // Each fee is additive on its own gross and rounded up once, like FlipCalculator.Fees.
+        var sellChannel = input.SellChannel
+                          ?? (input.PostSell ? MarketChannel.Order : MarketChannel.Instant);
+        var sellFeeRate = ChannelPricing.SetupFeeRate(sellChannel);
+        var buyFeeRate = ChannelPricing.SetupFeeRate(input.BuyChannel ?? MarketChannel.Instant);
 
         var inputCost = activity.IsPasture
             ? seedPrice + activity.FeedCost * (input.FavouriteFeed ? 0.5 : 1)
             : plants * seedPrice * (1d - seedReturn);
+        var grossRevenue = yield * outputPrice + byproductRevenue
+                           + animalProductRevenue + offspringRevenue + meatRevenue;
+        var sellFee = Math.Ceiling(grossRevenue * sellFeeRate);
+        var buyFee = Math.Ceiling(inputCost * buyFeeRate);
         var pricesKnown = seedKnown && outputKnown && seedPrice > 0 && outputPrice > 0;
         var profitCycle = pricesKnown
-            ? yield * outputPrice * net - inputCost + byproductRevenue * net
+            ? grossRevenue * (1d - taxRate) - sellFee - inputCost - buyFee
             : 0;
         var perDay = profitCycle * cyclesPerDay;
 
@@ -163,6 +200,7 @@ public static class IslandCalculator
             profitCycle, cyclesPerDay, perDay,
             perDay * plots, pricesKnown, focusAvailable,
             byproductId, byproductYield, byproductRevenue,
-            animalProductYield, meatYield, offspringYield);
+            animalProductYield, meatYield, offspringYield,
+            animalProductRevenue, offspringRevenue, meatRevenue, sellFee, buyFee);
     }
 }

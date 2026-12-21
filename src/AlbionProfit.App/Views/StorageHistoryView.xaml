@@ -2,9 +2,12 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <DockPanel Margin="20">
-        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-            <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Storage History" />
-            <Label Content="Container" Margin="18,0,0,0" Style="{StaticResource FormLabelStyle}" />
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Storage" />
+            <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                       Text="Container changes, running balances and materials on hand." />
+            <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
+            <Label Content="Container" Style="{StaticResource FormLabelStyle}" />
             <TextBox Width="130" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Container}" />
             <Label Content="City" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
             <ComboBox Width="120" Style="{StaticResource FormComboBoxStyle}"
@@ -15,27 +18,26 @@
                     Command="{Binding ExportCommand}" />
             <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
                        Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
-        </WrapPanel>
+            </WrapPanel>
+        </StackPanel>
         <Grid>
             <DataGrid x:Name="StorageGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
-                      CanUserSortColumns="True"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}"
-                      GridLinesVisibility="Horizontal"
-                      HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}">
+                      CanUserSortColumns="True">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="160" />
                     <DataGridTextColumn Header="Container" Binding="{Binding Container}" Width="170" />
                     <DataGridTextColumn Header="City" Binding="{Binding City}" Width="130" />
                     <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="180" />
-                    <DataGridTextColumn Header="Delta" Binding="{Binding Delta, StringFormat=N0}" Width="100" />
-                    <DataGridTextColumn Header="Balance" Binding="{Binding Balance, StringFormat=N0}" Width="100" />
+                    <DataGridTextColumn Header="Delta" Binding="{Binding Delta, StringFormat=N0}" Width="100"
+                                        ElementStyle="{StaticResource NumericCellStyle}" />
+                    <DataGridTextColumn Header="Balance" Binding="{Binding Balance, StringFormat=N0}" Width="100"
+                                        ElementStyle="{StaticResource NumericCellStyle}" />
                 </DataGrid.Columns>
             </DataGrid>
             <TextBlock Text="No storage changes yet. Capture a container, or adjust the filters to see history."
-                       Foreground="{StaticResource SolidColorBrush.Text.4}" TextWrapping="Wrap"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                       IsHitTestVisible="False">
                 <TextBlock.Style>
-                    <Style TargetType="TextBlock">
+                    <Style TargetType="TextBlock" BasedOn="{StaticResource EmptyStateTextStyle}">
                         <Setter Property="Visibility" Value="Collapsed" />
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding Items.Count, ElementName=StorageGrid}" Value="0">

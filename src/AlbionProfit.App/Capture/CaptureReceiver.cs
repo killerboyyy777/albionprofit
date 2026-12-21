@@ -40,8 +40,51 @@ public sealed class MarketOrderEventDecoder
             || sellPrice < 0 || sellAmount < 0 || buyPrice < 0 || buyAmount < 0)
             return false;
 
+        // Parameter 7 is the real auction id (albiondata-client lib.MarketOrder.Id).
+        // A missing/zero id is left at 0 and the event derives a stable one; the
+        // uploader never sends Id=0. Parameter 8 is the real auction expiry; when
+        // absent the event carries null and the uploader skips that order instead
+        // of substituting the capture time.
+        var id = TryNumber(parameters, 7, out var realId) && realId > 0 ? realId : 0;
+        var expires = TryExpires(parameters, 8, out var parsedExpires) ? parsedExpires : (DateTimeOffset?)null;
+
         domainEvent = new MarketOrderEvent(itemId, city, (int)quality, (long)sellPrice, (long)sellAmount,
-            (long)buyPrice, (long)buyAmount, timestamp, character);
+            (long)buyPrice, (long)buyAmount, timestamp, character, id, expires);
+        return true;
+    }
+
+    /// <summary>
+    /// Market packet expiry is an RFC3339 string (lib.MarketOrder.Expires). Recorded
+    /// synthetic layouts also use C# ticks or Unix seconds, both accepted here.
+    /// </summary>
+    private static bool TryExpires(IReadOnlyDictionary<byte, object> parameters, byte key,
+        out DateTimeOffset value)
+    {
+        value = default;
+        if (!parameters.TryGetValue(key, out var raw) || raw is null) return false;
+
+        if (TryText(parameters, key, out var text)
+            && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out value))
+            return true;
+
+        if (!TryNumber(parameters, key, out var number)) return false;
+        // C# ticks are at least 621355968000000000 (year 0001); anything smaller
+        // and positive is treated as Unix seconds.
+        if (number >= 621_355_968_000_000_000L)
+        {
+            try
+            {
+                value = new DateTimeOffset(number, TimeSpan.Zero);
+                return true;
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return false;
+            }
+        }
+        if (number <= 0 || number > DateTimeOffset.MaxValue.ToUnixTimeSeconds()) return false;
+        value = DateTimeOffset.FromUnixTimeSeconds(number);
         return true;
     }
 

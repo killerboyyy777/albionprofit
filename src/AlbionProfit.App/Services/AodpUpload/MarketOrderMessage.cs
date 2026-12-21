@@ -26,6 +26,7 @@ public sealed class MarketOrderEntry
     [JsonPropertyName("ItemGroupTypeId")]
     public string ItemGroupTypeId { get; set; } = "";
 
+    /// <summary>Numeric AODP location id as a string (e.g. Bridgewatch = "2004"), not a city name.</summary>
     [JsonPropertyName("LocationId")]
     public string LocationId { get; set; } = "";
 

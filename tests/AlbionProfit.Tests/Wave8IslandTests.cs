@@ -9,6 +9,12 @@ namespace AlbionProfit.Tests;
 /// </summary>
 public sealed class Wave8IslandTests
 {
+    private static double NetProceeds(long gross, double taxRate, double setupRate)
+    {
+        var (tax, setup) = FlipCalculator.Fees(gross, taxRate, setupRate);
+        return gross - tax - setup;
+    }
+
     private static IReadOnlyDictionary<string, long> Prices => new Dictionary<string, long>
     {
         ["T1_FARM_CARROT_SEED"] = 20,
@@ -35,7 +41,7 @@ public sealed class Wave8IslandTests
 
         Assert.Equal(4.5 * 9, crop.Yield, 6);
         Assert.Equal(9 * 100, crop.SeedCost, 6);
-        Assert.Equal(4.5 * 9 * 200 * (1 - 0.08 - 0.025) - 9 * 100 * (1 - 0.60),
+        Assert.Equal(NetProceeds((long)(4.5 * 9 * 200), 0.08, 0.025) - 9 * 100 * (1 - 0.60),
             crop.ProfitPerCycle, 6);
     }
 
@@ -45,7 +51,7 @@ public sealed class Wave8IslandTests
         var pasture = IslandCalculator.Calculate(new IslandInput(
             "T4_FARM_OX_BABY", "Bridgewatch", false, 0, 1, 30_000, Prices));
 
-        Assert.Equal(9, pasture.Yield, 6); // BaseYield is already per pasture, not per plant.
+        Assert.Equal(1, pasture.Yield, 6); // One grown animal; products and offspring are priced separately.
         Assert.Equal(8000, pasture.SeedCost, 6);
     }
 
@@ -63,8 +69,8 @@ public sealed class Wave8IslandTests
         Assert.False(tooLittle.FocusAvailable);
         Assert.Equal(0, tooLittle.FocusCost);
         // Without focus the base seed return stays at 0.60, not 0.60 + 0.80.
-        Assert.Equal(9 * 100 * (1 - 0.60),
-            tooLittle.Yield * 200 * (1 - 0.08 - 0.025) - tooLittle.ProfitPerCycle, 6);
+        // The seed-cost remainder shifts by a fraction of a silver when fees round up.
+        Assert.InRange(tooLittle.Yield * 200 * (1 - 0.08 - 0.025) - tooLittle.ProfitPerCycle, 360, 361);
     }
 
     // --- Finding 7: watering adds to seed return, not yield ------------------------------
@@ -114,10 +120,10 @@ public sealed class Wave8IslandTests
             watered: false, premium: true));
 
         var baseCost = 9 * 100 * (1 - 0.60);
-        Assert.Equal(4.5 * 9 * 200 * (1 - 0.08 - 0.025) - baseCost,
+        Assert.Equal(NetProceeds((long)(4.5 * 9 * 200), 0.08, 0.025) - baseCost,
             noPremium.ProfitPerCycle, 6);
         // Premium also adds +100% crop yield, so the doubled yield is taxed at 4%.
-        Assert.Equal(4.5 * 9 * 2 * 200 * (1 - 0.04 - 0.025) - baseCost,
+        Assert.Equal(NetProceeds((long)(4.5 * 9 * 2 * 200), 0.04, 0.025) - baseCost,
             premium.ProfitPerCycle, 6);
         Assert.Equal(noPremium.Yield * 2, premium.Yield, 6);
     }

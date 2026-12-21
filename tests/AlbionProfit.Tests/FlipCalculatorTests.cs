@@ -65,11 +65,11 @@ public sealed class FlipCalculatorTests
         var result = FlipCalculator.Calculate(input, Now);
 
         Assert.Equal(160, result.Tax);
-        // Setup fee is multiplicative on after-tax proceeds and rounded up once.
-        Assert.Equal(46, result.SetupFee);
-        Assert.Equal(794, result.NetProfit);
-        Assert.Equal(79.4, result.RoiPercent, 1);
-        Assert.Equal(1794, result.NetRevenue);
+        // Both fees are additive on gross and rounded up once each.
+        Assert.Equal(50, result.SetupFee);
+        Assert.Equal(790, result.NetProfit);
+        Assert.Equal(79, result.RoiPercent);
+        Assert.Equal(1790, result.NetRevenue);
     }
 
     [Fact]

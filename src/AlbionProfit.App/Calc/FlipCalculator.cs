@@ -5,9 +5,9 @@ namespace AlbionProfit.App.Calc;
 /// (sales tax only) or by posting a sell order (sales tax plus the 2.5% setup fee).
 ///
 /// Fee model (sourced correction 9): both fees are whole-silver charges, so each is
-/// rounded UP once on the value it is charged against. When an order is posted the
-/// setup fee is taken from the after-tax proceeds, giving net revenue
-/// price × (1 − tax) × (1 − setup) rather than price × (1 − tax − setup).
+/// rounded UP once. They are ADDITIVE on the order's gross value: a 100,000 sale with
+/// 4% tax and a posted order pays 4,000 tax + 2,500 setup and nets 93,500. The earlier
+/// multiplicative model (setup on after-tax proceeds) overstated proceeds and is gone.
 /// </summary>
 public static class FlipCalculator
 {
@@ -44,14 +44,14 @@ public static class FlipCalculator
     }
 
     /// <summary>
-    /// Rounds each fee up once on the order value (no fractional per-unit doubles).
-    /// The setup fee applies to the after-tax proceeds, so the two are multiplicative.
+    /// Rounds each fee up once on the GROSS order value (no fractional per-unit doubles).
+    /// The setup fee is additive: 100,000 × 4% = 4,000 tax and 100,000 × 2.5% = 2,500
+    /// setup, for 93,500 net. It is never charged on after-tax proceeds.
     /// </summary>
     public static (double Tax, double SetupFee) Fees(long price, double taxRate, double setupRate)
     {
         var tax = Math.Ceiling(price * Math.Clamp(taxRate, 0d, 1d));
-        var afterTax = price - tax;
-        var setup = setupRate > 0 ? Math.Ceiling(afterTax * Math.Clamp(setupRate, 0d, 1d)) : 0d;
+        var setup = setupRate > 0 ? Math.Ceiling(price * Math.Clamp(setupRate, 0d, 1d)) : 0d;
         return (tax, setup);
     }
 

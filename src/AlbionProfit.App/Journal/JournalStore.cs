@@ -32,7 +32,15 @@ public sealed class JournalStore : IAsyncDisposable
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly object _bucketBuildSync = new();
     private Task? _bucketBuildTask;
+    private CancellationTokenSource? _rebuildCts;
     private JournalBucketBuildState _bucketBuildState = JournalBucketBuildState.UpToDate;
+
+    /// <summary>
+    /// Shutdown wait for the post-migration rebuild. A 100k-entry rebuild measures
+    /// 2.6-6.1 s, so the old 5 s budget could expire while the worker was still
+    /// writing on its own connection. Bounded, but long enough to cover a slow disk.
+    /// </summary>
+    internal TimeSpan RebuildDisposeTimeout { get; set; } = TimeSpan.FromSeconds(15);
 
     /// <summary>
     /// Test seam: invoked on the rebuild worker just before it commits, with the
@@ -172,7 +180,10 @@ public sealed class JournalStore : IAsyncDisposable
             if (_bucketBuildTask is not null) return _bucketBuildTask;
             if (_bucketBuildState != JournalBucketBuildState.Pending) return Task.CompletedTask;
             _bucketBuildState = JournalBucketBuildState.Running;
-            _bucketBuildTask = Task.Run(() => RebuildBucketsOnWorkerAsync(cancellationToken), CancellationToken.None);
+            // Keep a handle to the worker's token so shutdown can ask it to stop
+            // instead of disposing the gate/connection out from under a live rebuild.
+            _rebuildCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _bucketBuildTask = Task.Run(() => RebuildBucketsOnWorkerAsync(_rebuildCts.Token), CancellationToken.None);
             return _bucketBuildTask;
         }
     }
@@ -1419,14 +1430,38 @@ public sealed class JournalStore : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         var rebuild = BucketBuildTask;
-        if (rebuild is not null)
+        if (rebuild is not null && !rebuild.IsCompleted)
         {
-            // The worker owns its own connection; give it a bounded chance to finish
-            // before this store's file is released. Failure/cancellation is shutdown-only.
-            try { await rebuild.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
-            catch (Exception) { }
+            // The worker owns its own WAL connection and can take 2.6-6.1 s for a
+            // 100k-entry rebuild. Wait with a bounded but sufficient budget: the old
+            // 5 s wait expired while the worker was still running, then disposed the
+            // gate and connection underneath it.
+            try { await rebuild.WaitAsync(RebuildDisposeTimeout).ConfigureAwait(false); }
+            catch (Exception) { /* a failed/cancelled shutdown rebuild is not fatal */ }
+
+            if (!rebuild.IsCompleted)
+            {
+                // Still running after the grace period: ask the worker to stop via its
+                // linked token and give it a second, shorter chance to unwind and
+                // release the write gate. Abandon disposal rather than free the file
+                // while a worker can still write to it.
+                CancellationTokenSource? cts;
+                lock (_bucketBuildSync) cts = _rebuildCts;
+                cts?.Cancel();
+                try { await rebuild.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+                catch (Exception) { }
+            }
         }
+        if (rebuild is not null && !rebuild.IsCompleted) return; // never dispose under a live worker
+
         _writeGate.Dispose();
         await _db.DisposeAsync().ConfigureAwait(false);
+        CancellationTokenSource? rebuildCts;
+        lock (_bucketBuildSync)
+        {
+            rebuildCts = _rebuildCts;
+            _rebuildCts = null;
+        }
+        rebuildCts?.Dispose();
     }
 }

@@ -68,6 +68,8 @@ public sealed class AodpOptions
 
     public TimeSpan HistoryCacheTtl { get; set; } = TimeSpan.FromHours(1);
 
+    public TimeSpan GoldCacheTtl { get; set; } = TimeSpan.FromMinutes(5);
+
     public string UserAgent { get; set; } = "AlbionProfit/0.1 (local market tool)";
 
     /// <summary>Non-compressed requests hit a much lower AODP rate limit.</summary>

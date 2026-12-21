@@ -211,7 +211,7 @@ public sealed class WaveSourcedCraftTests
         {
             Channels = new MarketChannelPair(MarketChannel.Order, MarketChannel.Order)
         }, craft);
-        Assert.Equal(3485d, posted.JournalProfit, 6); // (5000 - 400 - 115) - 1000
+        Assert.Equal(3475d, posted.JournalProfit, 6); // (5000 - 400 - 125) - 1000
 
         var expensiveNpc = await LoadAsync(NewDir(), emptyMin: 3000);
         var npc = CraftingCalculator.Calculate(Input("T4_CLOTH"), expensiveNpc);
@@ -219,7 +219,7 @@ public sealed class WaveSourcedCraftTests
     }
 
     [Fact]
-    public async Task PostedSetupFeeIsMultiplicativeAfterTaxAndRoundedUp()
+    public async Task PostedSetupFeeIsAdditiveOnGrossAndRoundedUp()
     {
         var craft = await LoadAsync(NewDir());
         var instant = CraftingCalculator.Calculate(Input("T4_2H_BOW"), craft);
@@ -228,10 +228,10 @@ public sealed class WaveSourcedCraftTests
             Channels = new MarketChannelPair(MarketChannel.Instant, MarketChannel.Order)
         }, craft);
 
-        // City 3500: 8% = 280, then 2.5% of 3220 = 80.5 -> 81 (not 87.5 additive).
-        // BM 4000: 8% = 320, then 2.5% of 3680 = 92.
-        Assert.Equal(81d, instant.MarginCity - posted.MarginCity, 6);
-        Assert.Equal(92d, instant.MarginBm - posted.MarginBm, 6);
+        // Both fees are additive on gross. City 3500: ceil(3500 * 0.025) = 88.
+        // BM 4000: ceil(4000 * 0.025) = 100.
+        Assert.Equal(88d, instant.MarginCity - posted.MarginCity, 6);
+        Assert.Equal(100d, instant.MarginBm - posted.MarginBm, 6);
     }
 
     [Fact]

@@ -62,9 +62,9 @@ public sealed class UiInvariantTests
         Assert.DoesNotContain("NO_CHARACTER", xaml);
         Assert.DoesNotContain("CAPTURE__OFFLINE", xaml);
         Assert.DoesNotContain("ALBION PROFIT", xaml);
-        Assert.Contains("Visibility=\"Collapsed\"", xaml); // no location source
+        Assert.DoesNotContain("LocationStatusText", xaml); // the dead location row is gone
         Assert.Contains("AutomationProperties.Name=\"{Binding AlertCount, StringFormat=", xaml);
-        Assert.Contains("ToolTip=\"{Binding Text, RelativeSource={RelativeSource Self}}\"", xaml);
+        Assert.Contains("AutomationProperties.Name=\"{Binding Text, RelativeSource={RelativeSource Self}}\"", xaml);
     }
 
     [Fact]

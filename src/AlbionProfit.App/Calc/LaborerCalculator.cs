@@ -183,14 +183,22 @@ public static class LaborerCalculator
         // Fees are rounded UP once per order (the whole batch), never per unit.
         var sourcedTax = Math.Ceiling(fractionalBooks * full * taxRate);
         var sourcedFee = Math.Ceiling(fractionalBooks * full * feeRate);
-        var fullNet = known ? full * (1d - taxRate - feeRate) : 0d;
+        // Fee model is additive on gross: each leg is rounded up on its own before
+        // being subtracted (wiki example 100,000 - 4,000 - 2,500 = 93,500). The old
+        // full * (1 - tax - fee) multiplied the rates together and lost that rounding.
+        var fullNet = known
+            ? full - Math.Ceiling(full * taxRate) - Math.Ceiling(full * feeRate)
+            : 0d;
         var perBook = known ? Math.Max(0, fullNet - empty) : 0d;
         var sourcedTotal = known
             ? Math.Max(0, fractionalBooks * full - sourcedTax - sourcedFee - fractionalBooks * empty)
             : 0d;
         var workerCount = Math.Max(1, laborers * houses);
         var sourcedPerLaborer = sourcedTotal / workerCount;
-        var sourcedPerHouse = laborers > 0 ? sourcedTotal / houses : 0d;
+        // No houses means no house-level figure. Dividing by zero here produced NaN
+        // (0/0) or Infinity whenever a caller cleared the house count, which then
+        // poisoned any view that formatted or compared the result.
+        var sourcedPerHouse = houses > 0 && laborers > 0 ? sourcedTotal / houses : 0d;
 
         return new LaborerResult(
             input.BranchId, input.Tier, legacyFame, legacyDailyFame, books,

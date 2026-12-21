@@ -40,62 +40,74 @@
                           ItemsSource="{Binding Characters}"
                           SelectedItem="{Binding ActiveCharacter}"
                           IsEnabled="{Binding CanSwitchCharacter}"
-                          ToolTip="Active character (manual switch; locked while capture is active)">
+                          AutomationProperties.Name="Active character"
+                          ToolTip="Choose the active character. Manual switching is locked while capture is active.">
                     <ComboBox.ItemTemplate>
                         <DataTemplate>
                             <TextBlock Text="{Binding Name}" />
                         </DataTemplate>
                     </ComboBox.ItemTemplate>
                 </ComboBox>
-                <Label Margin="14,0,0,0" VerticalAlignment="Center"
-                       Content="{Binding CharacterStatusText, FallbackValue=None}"
-                       Style="{StaticResource HeaderStyle.Tracking.Content}" />
             </StackPanel>
 
             <Grid Grid.Column="1" Style="{StaticResource MainHeader.StatusContainer}">
                 <StackPanel>
-                    <TextBlock Text="STATUS" Style="{StaticResource MainHeaderStatus.Title}" />
+                    <TextBlock Text="Status" Style="{StaticResource MainHeaderStatus.Title}" />
                     <StackPanel Style="{StaticResource MainHeaderStatus.Row}" Tag="{Binding IsCaptureDetected}">
                         <Ellipse Style="{StaticResource MainHeaderStatus.Dot}" />
-                        <TextBlock Text="{Binding CaptureStatusText, FallbackValue=Offline}"
-                                   Style="{StaticResource MainHeaderStatus.Text}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                        <TextBlock Style="{StaticResource MainHeaderStatus.Text}"
+                                   AutomationProperties.Name="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                   ToolTip="Capture state from the local packet source.">
+                            <Run Text="Capture: " />
+                            <Run Text="{Binding CaptureStatusText, FallbackValue=Offline}" />
+                        </TextBlock>
                     </StackPanel>
                     <StackPanel Style="{StaticResource MainHeaderStatus.Row}" Tag="{Binding IsServerDetected}">
                         <Ellipse Style="{StaticResource MainHeaderStatus.Dot}" />
-                        <TextBlock Text="{Binding ServerStatusText, FallbackValue=Europe}"
-                                   Style="{StaticResource MainHeaderStatus.Text}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                        <TextBlock Style="{StaticResource MainHeaderStatus.Text}"
+                                   AutomationProperties.Name="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                   ToolTip="Market data server in use.">
+                            <Run Text="Server: " />
+                            <Run Text="{Binding ServerStatusText, FallbackValue=Europe}" />
+                        </TextBlock>
                     </StackPanel>
                     <StackPanel Style="{StaticResource MainHeaderStatus.Row}" Tag="{Binding IsCharacterDetected}">
                         <Ellipse Style="{StaticResource MainHeaderStatus.Dot}" />
-                        <TextBlock Text="{Binding CharacterStatusText, FallbackValue=NotDetected}"
-                                   Style="{StaticResource MainHeaderStatus.Text}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                        <TextBlock Style="{StaticResource MainHeaderStatus.Text}"
+                                   AutomationProperties.Name="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                   ToolTip="Character active for this session.">
+                            <Run Text="Character: " />
+                            <Run Text="{Binding CharacterStatusText, FallbackValue=None}" />
+                        </TextBlock>
                     </StackPanel>
                     <StackPanel Style="{StaticResource MainHeaderStatus.Row}">
-                        <TextBlock Text="Wallet" Style="{StaticResource MainHeaderStatus.Title}" Margin="0,0,5,0" />
+                        <TextBlock Text="Wallet: " Style="{StaticResource MainHeaderStatus.Title}" Margin="0,0,5,0" />
                         <TextBlock Text="{Binding WalletText}" VerticalAlignment="Center"
                                    Foreground="{StaticResource SolidColorBrush.Accent.Yellow.1}"
-                                   FontSize="11" />
-                    </StackPanel>
-                    <StackPanel Style="{StaticResource MainHeaderStatus.Row}" Tag="{Binding IsLocationDetected}" Visibility="Collapsed">
-                        <Ellipse Style="{StaticResource MainHeaderStatus.Dot}" />
-                        <TextBlock Text="{Binding LocationStatusText, FallbackValue=Unknown}"
-                                   Style="{StaticResource MainHeaderStatus.Text}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                   Style="{StaticResource CaptionTextStyle}" />
                     </StackPanel>
                 </StackPanel>
             </Grid>
 
             <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right"
                         VerticalAlignment="Top" Margin="0,4,8,0">
-                <Button Content="{Binding AlertCount}" ContentStringFormat="Alerts: {0}" Margin="0,0,6,0"
-                        Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ShowAlertsCommand}"
-                        AutomationProperties.Name="{Binding AlertCount, StringFormat='Alerts: {0}'}" />
-                <Button x:Name="MinimizeButton" Content="0" Style="{StaticResource WindowButtonStyle}"
+                <Button Margin="0,0,6,0" Style="{StaticResource AlertsBadgeStyle}"
+                        Command="{Binding ShowAlertsCommand}"
+                        AutomationProperties.Name="{Binding AlertCount, StringFormat='Alerts: {0}'}"
+                        ToolTip="Open the in-app alert center.">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xEB50;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                   Margin="0,0,6,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding AlertCount}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="MinimizeButton" Content="&#xE921;" Style="{StaticResource WindowButtonStyle}"
                         Click="MinimizeButton_Click" ToolTip="Minimize (Alt+M)"
                         AutomationProperties.Name="Minimize" />
                 <Button x:Name="MaximizedButton" Style="{StaticResource MaximizeButtonStyle}"
                         Click="MaximizeButton_Click" ToolTip="Maximize or restore (Alt+X)"
                         AutomationProperties.Name="Maximize or restore" />
-                <Button Content="r" Style="{StaticResource CloseButtonStyle}"
+                <Button Content="&#xE8BB;" Style="{StaticResource CloseButtonStyle}"
                         Click="CloseButton_Click" ToolTip="Close (Alt+C)"
                         AutomationProperties.Name="Close" />
             </StackPanel>
@@ -113,7 +125,7 @@
 
         <Border Grid.Row="2" Style="{StaticResource FooterStyle}">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Left" Text="AlbionProfit - GPL-3.0"
+                <TextBlock DockPanel.Dock="Left" Text="AlbionProfit, GPL-3.0"
                            Style="{StaticResource FooterTextStyle}" />
                 <TextBlock DockPanel.Dock="Left"
                            Text="{Binding ServerStatusText, StringFormat='Server: {0}'}"

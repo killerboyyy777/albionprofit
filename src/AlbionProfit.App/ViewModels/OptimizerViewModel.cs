@@ -176,14 +176,57 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
     }
 
     /// <summary>
-    /// Identity of the ranked result. Only character (generation) and the scoring
-    /// weights affect ranking, so an unchanged signature means the previous AllRanked
-    /// is still valid and can be shared with the Dashboard / reused on activation.
+    /// Identity of the ranked result. Besides the character (generation) and the
+    /// scoring weights, ranking depends on the active profile's tier/enchant caps
+    /// (they filter items before scoring), the doability switches (they decide each
+    /// row's DoabilityReason) and the market data revision (prices feed every score).
+    /// An unchanged signature means the previous AllRanked is still valid and can be
+    /// shared with the Dashboard / reused on activation.
     /// </summary>
-    internal static string RankingSignature(int generation, OptimizerWeights weights) =>
+    internal static string RankingSignature(
+        int generation, OptimizerWeights weights,
+        string profileCaps = "", string doabilityFilters = "", string marketRevision = "") =>
         string.Create(CultureInfo.InvariantCulture,
             $"{generation}|{weights.SilverPerHour}|{weights.Roi}|{weights.AbsoluteProfit}|" +
-            $"{weights.Risk}|{weights.Effort}|{weights.TopN}");
+            $"{weights.Risk}|{weights.Effort}|{weights.TopN}|" +
+            $"{profileCaps}|{doabilityFilters}|{marketRevision}");
+
+    /// <summary>Stable, order-independent key over the per-category caps that filter items.</summary>
+    internal static string ProfileCapsKey(CharacterProfile profile) => ProfileStateAccess.Read(() =>
+        string.Join(";", CharacterProfile.Categories.Select(category =>
+            string.Create(CultureInfo.InvariantCulture,
+                $"{category}:{profile.TierCaps.GetValueOrDefault(category, 8)}/" +
+                $"{profile.EnchantCaps.GetValueOrDefault(category, 3)}"))));
+
+    /// <summary>Key over the switches that decide a ranked row's DoabilityReason.</summary>
+    internal static string DoabilityFiltersKey(DoabilityFilters filters) =>
+        string.Concat(new[]
+        {
+            filters.Master, filters.Affordability, filters.CraftMastery, filters.RefineMastery,
+            filters.MaterialsVsMoney, filters.CarryWeight, filters.IslandSize, filters.LaborerSlots
+        }.Select(flag => flag ? '1' : '0'));
+
+    /// <summary>
+    /// The market data this pass priced against. A snapshot refresh changes the
+    /// baseline/hotset timestamps and must invalidate an otherwise unchanged ranking.
+    /// </summary>
+    private static async Task<string> MarketRevisionAsync()
+    {
+        var market = AppServices.Market;
+        if (market is null) return "";
+        try
+        {
+            var server = AppServices.Account.Server;
+            var baseline = await market.GetLastRefreshAsync(server, "baseline").ConfigureAwait(true);
+            var hotSet = await market.GetLastRefreshAsync(server, "hotset").ConfigureAwait(true);
+            return string.Create(CultureInfo.InvariantCulture, $"{baseline:O}|{hotSet:O}");
+        }
+        catch (Exception)
+        {
+            // A failed market read must not block ranking; the next pass retries.
+            return "";
+        }
+    }
 
     /// <summary>
     /// Ranks opportunities once and shares the result with the Dashboard. Pass
@@ -199,7 +242,14 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         if (!_weightsLoaded) await ReloadWeightsAsync().ConfigureAwait(true);
         if (!IsCurrent(generation, _generation, _weightsLoaded)) return;
 
-        var signature = RankingSignature(generation, Weights);
+        var profile = AppServices.ActiveCharacter ?? new CharacterProfile();
+        var caps = ProfileCapsKey(profile);
+        var filters = DoabilityFiltersKey(profile.Filters);
+        var marketRevision = await MarketRevisionAsync().ConfigureAwait(true);
+        // The market read awaited above; a switch during it supersedes this pass.
+        if (generation != _generation) return;
+
+        var signature = RankingSignature(generation, Weights, caps, filters, marketRevision);
         if (!force && string.Equals(_rankedSignature, signature, StringComparison.Ordinal))
         {
             // Same character and weights as the last successful pass: reuse AllRanked
@@ -213,7 +263,6 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         {
             var opportunities = await AppServices.Collector.CollectAsync().ConfigureAwait(true);
             if (generation != _generation) return; // a newer character switch superseded this pass
-            var profile = AppServices.ActiveCharacter ?? new CharacterProfile();
             AllRanked = AppServices.Optimizer.Rank(opportunities, Weights, DateTimeOffset.UtcNow)
                 .Select(entry =>
                 {

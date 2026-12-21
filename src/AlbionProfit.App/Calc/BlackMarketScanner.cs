@@ -183,13 +183,13 @@ public sealed class BlackMarketScanner
         return results.OrderByDescending(result => result.NetProfit).ToArray();
     }
 
-    /// <summary>BM-specific replacement for the global 1.4× normal cap on bids.</summary>
-    private static long CleanBid(long bid, long normal)
-    {
-        if (bid <= 0) return 0;
-        var cap = normal > 0 ? (long)Math.Floor(normal * BlackMarketCapMultiple) : long.MaxValue;
-        return Math.Min(bid, cap);
-    }
+    /// <summary>
+    /// BM-specific replacement for the global 1.4× normal cap on bids. Snapshot quotes
+    /// now survive the store's read cleaning with the same 2× rule, so this cap is no
+    /// longer applied to an already-truncated value.
+    /// </summary>
+    private long CleanBid(long bid, long normal) =>
+        bid <= 0 ? 0 : (long)_cleaner.BlackMarket(bid, null, null, normal).Value;
 
     private static FreshPrice Pick(MarketQuote quote, long price, DateTimeOffset? at,
         DateTimeOffset now, TimeSpan maxAge)

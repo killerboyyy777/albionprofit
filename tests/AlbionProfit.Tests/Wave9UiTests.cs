@@ -22,12 +22,18 @@ namespace AlbionProfit.Tests;
 /// </summary>
 public sealed class Wave9UiTests
 {
-    private static readonly PropertyInfo LastErrorProperty =
-        typeof(CaptureLog).GetProperty(nameof(CaptureLog.LastError))!;
+    /// <summary>
+    /// Per-test sink: parallel classes can no longer overwrite this test's LastError
+    /// through the global CaptureLog sink (the source of the old flake).
+    /// </summary>
+    private sealed class TestErrorSink : ICaptureErrorSink
+    {
+        private string? _lastError;
 
-    private static string? LastError => (string?)LastErrorProperty.GetValue(null);
+        public string? LastError => Volatile.Read(ref _lastError);
 
-    private static void ClearLastError() => LastErrorProperty.GetSetMethod(true)!.Invoke(null, [null]);
+        public void SetLastError(string? message) => Volatile.Write(ref _lastError, message);
+    }
 
     private static void SetService(string name, object? value) =>
         typeof(AppServices).GetProperty(name)!.GetSetMethod(true)!.Invoke(null, [value]);
@@ -115,7 +121,9 @@ public sealed class Wave9UiTests
             var previousState = AppServices.ProfileState;
             var previousSessions = AppServices.Sessions;
             var previousJournal = AppServices.JournalService;
-            ClearLastError();
+            var sink = new TestErrorSink();
+            var previousSink = CaptureLog.ErrorSink;
+            CaptureLog.ErrorSink = sink;
             SetService(nameof(AppServices.ProfileState), state);
             SetService(nameof(AppServices.Sessions), tracker);
             SetService(nameof(AppServices.JournalService), failing);
@@ -125,7 +133,7 @@ public sealed class Wave9UiTests
                 var load = vm.ActivateInitialLoadAsync();
 
                 Assert.True(await WaitUntilAsync(
-                    () => LastError?.Contains("JournalViewModel:", StringComparison.Ordinal) == true, 3000));
+                    () => sink.LastError?.Contains("JournalViewModel:", StringComparison.Ordinal) == true, 3000));
                 Assert.False(vm.ShowEmptyState); // failure must not show the "no entries" invitation
                 Assert.Empty(vm.Rows);
 
@@ -145,6 +153,7 @@ public sealed class Wave9UiTests
                 SetService(nameof(AppServices.ProfileState), previousState);
                 SetService(nameof(AppServices.Sessions), previousSessions);
                 SetService(nameof(AppServices.JournalService), previousJournal);
+                CaptureLog.ErrorSink = previousSink;
             }
         }
         finally
@@ -176,7 +185,9 @@ public sealed class Wave9UiTests
             var previousState = AppServices.ProfileState;
             var previousSessions = AppServices.Sessions;
             var previousJournal = AppServices.JournalService;
-            ClearLastError();
+            var sink = new TestErrorSink();
+            var previousSink = CaptureLog.ErrorSink;
+            CaptureLog.ErrorSink = sink;
             SetService(nameof(AppServices.ProfileState), state);
             SetService(nameof(AppServices.Sessions), tracker);
             SetService(nameof(AppServices.JournalService), failing);
@@ -186,7 +197,7 @@ public sealed class Wave9UiTests
                 await vm.ActivateInitialLoadAsync().WaitAsync(TimeSpan.FromSeconds(5));
 
                 Assert.False(vm.IsInitialLoadPending);
-                Assert.Contains("JournalViewModel:", LastError); // CaptureLog.WriteError was used
+                Assert.Contains("JournalViewModel:", sink.LastError); // CaptureLog.WriteError used our sink
                 Assert.True(vm.StatusIsError);
                 Assert.Contains("Could not load journal entries", vm.Status);
                 Assert.Contains("Refresh", vm.Status);
@@ -198,6 +209,7 @@ public sealed class Wave9UiTests
                 SetService(nameof(AppServices.ProfileState), previousState);
                 SetService(nameof(AppServices.Sessions), previousSessions);
                 SetService(nameof(AppServices.JournalService), previousJournal);
+                CaptureLog.ErrorSink = previousSink;
             }
         }
         finally
@@ -360,5 +372,249 @@ public sealed class Wave9UiTests
         var source = Read("src/AlbionProfit.App/ViewModels/WatchlistViewModel.cs");
         Assert.Contains("$\"{RuleCount(Rules.Count)} for {character}\"", source);
         Assert.DoesNotContain("$\"{Rules.Count} rules for {character}\"", source);
+    }
+
+    // ---- 12: Houses=0 must not produce NaN in the per-house figure ----
+
+    [Fact]
+    public void LaborerWithNoHousesHasFiniteFigures()
+    {
+        var result = LaborerCalculator.Calculate(
+            new LaborerInput("WARRIOR", 4, 500, 1, 0, 100, "Bridgewatch"),
+            CraftCatalog.Empty());
+
+        Assert.Equal(0, result.SourcedProfitPerHouse);
+        Assert.Equal(0, result.TotalProfit);
+        Assert.False(double.IsNaN(result.SourcedProfitPerLaborer));
+        Assert.False(double.IsInfinity(result.SourcedProfitPerLaborer));
+        Assert.False(double.IsNaN(result.SourcedDailyFame));
+        Assert.False(double.IsNaN(result.Yield));
+    }
+
+    // ---- Follow-up: additive fee model on gross for a full-journal sale ----
+
+    [Fact]
+    public void FullJournalSaleUsesAdditiveFeesOnGross()
+    {
+        var data = CraftCatalog.Empty();
+        typeof(CraftCatalog)
+            .GetField("<JournalMin>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(data, new Dictionary<string, double>(StringComparer.Ordinal)
+            {
+                ["T4_JOURNAL_WARRIOR_FULL"] = 100_000d
+            });
+
+        var result = LaborerCalculator.Calculate(
+            new LaborerInput("WARRIOR", 4, 500, 1, 1, 0, "Bridgewatch",
+                PostJournal: true, Premium: true), data);
+
+        // Wiki example: 100,000 - 4,000 premium tax - 2,500 setup fee = 93,500.
+        Assert.True(result.PricesKnown);
+        Assert.Equal(93_500d, result.FullPriceNet, 6);
+        Assert.Equal(100_000d, result.FullPriceNet
+            + Math.Ceiling(100_000d * LaborerModel.PremiumTaxRate)
+            + Math.Ceiling(100_000d * LaborerModel.SetupFeeRate), 6);
+    }
+
+    // ---- 13: widen UnitPrice before multiplying long quantities ----
+
+    [Fact]
+    public void ActualBasisWidensBeforeMultiplyingLargeLots()
+    {
+        const long price = 3_000_000_000_000_000_000L; // × 4 exceeds long.MaxValue
+        const long quantity = 4;
+        var trades = new[]
+        {
+            new ActualTrade(0, DateTimeOffset.UtcNow, "Alice", "T4_CLOTH", "buy",
+                quantity, price, "Bridgewatch", MarketChannel.Instant, "manual"),
+            new ActualTrade(0, DateTimeOffset.UtcNow, "Alice", "T4_CLOTH", "sell",
+                quantity, price, "Bridgewatch", MarketChannel.Instant, "manual")
+        };
+
+        var basis = ActualCostBasis.From(trades);
+
+        Assert.True(basis.HasBuy);
+        Assert.True(basis.HasSell);
+        Assert.Equal((double)price, basis.BuyPrice!.Value);
+        Assert.Equal((double)price, basis.SellPrice!.Value);
+    }
+
+    // ---- 14: profile trade rows refresh on CharacterUpdated and keep other tabs' overrides ----
+
+    [Fact]
+    public async Task ProfileTradeRowsRefreshOnCharacterUpdatedAndNeverClobberOtherTabs()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"albionprofit-wave9-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await using var profiles = new ProfileStore(Path.Combine(root, "profile.db"));
+            var character = new CharacterProfile { Name = "Alice", City = "Martlock" };
+            var state = new ProfileState(new AccountSettings(),
+                new ObservableCollection<CharacterProfile> { character }, character);
+            var vm = new ProfileViewModel(profiles, state);
+
+            // Another tab saves overrides for this same character after this tab loaded.
+            var externalChannels = new MarketChannelPair(MarketChannel.Order, MarketChannel.Order);
+            var externalCities = new CityPair("Caerleon", "Caerleon");
+            character.CalculatorChannels["Flipper"] = externalChannels;
+            character.CalculatorCities["Flipper"] = externalCities;
+
+            await using var journal = new JournalStore(":memory:");
+            using var tracker = new CharacterSessionTracker(profiles, vm, journal, () => { });
+            var previousSessions = AppServices.Sessions;
+            SetService(nameof(AppServices.Sessions), tracker);
+            vm.AttachCharacterUpdates();
+            try
+            {
+                tracker.NotifyCharacterUpdated();
+                var flipper = vm.CalculatorTrades.Single(row => row.Calculator == "Flipper");
+                Assert.Equal(MarketChannel.Order, flipper.BuyChannel);
+                Assert.Equal(MarketChannel.Order, flipper.SellChannel);
+                Assert.Equal("Caerleon", flipper.BuyCity);
+                Assert.Equal("Caerleon", flipper.SellCity);
+
+                // A save with no edits on this tab must not write stale rows back.
+                vm.ApplyTradePreferenceOverrides(character);
+                Assert.Equal(externalChannels, character.CalculatorChannels["Flipper"]);
+                Assert.Equal(externalCities, character.CalculatorCities["Flipper"]);
+            }
+            finally
+            {
+                SetService(nameof(AppServices.Sessions), previousSessions);
+                vm.AttachCharacterUpdates();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    // ---- 15: grid and aggregates are read inside one snapshot gate ----
+
+    [Fact]
+    public void GridAndAggregatesShareOneSnapshotGate()
+    {
+        var cases = new (string File, string[] Queries)[]
+        {
+            ("LootLogViewModel.cs",
+                ["QueryLootsAsync", "GetLootTotalsAsync", "QueryLootPlayerAggregatesAsync"]),
+            ("TradeMonitorViewModel.cs",
+                ["QueryTradesAsync", "GetTradeTotalsAsync", "QueryTradeItemAggregatesAsync",
+                 "QueryTradeHourAggregatesAsync"]),
+            ("StorageHistoryViewModel.cs",
+                ["QueryStorageAsync", "GetStorageTotalsAsync"])
+        };
+
+        foreach (var (file, queries) in cases)
+        {
+            var source = Read(Path.Combine("src", "AlbionProfit.App", "ViewModels", file));
+            var gate = source.IndexOf("await _snapshotGate.WaitAsync()", StringComparison.Ordinal);
+            Assert.True(gate > 0, $"{file}: snapshot gate not acquired");
+            var release = source.IndexOf("_snapshotGate.Release()", gate, StringComparison.Ordinal);
+            Assert.True(release > gate, $"{file}: snapshot gate not released");
+            var reader = source[gate..release];
+            foreach (var query in queries)
+                Assert.Contains(query, reader);
+        }
+    }
+
+    // ---- 16: shutdown waits for the bucket rebuild instead of disposing under it ----
+
+    [Fact]
+    public async Task DisposeWaitsForBucketRebuildAndNeverDisposesUnderIt()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"albionprofit-wave9-{Guid.NewGuid():N}.db");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var priorHook = JournalStore.RebuildCommitHook;
+        JournalStore.RebuildCommitHook = dbPath =>
+        {
+            if (!string.Equals(dbPath, path, StringComparison.Ordinal)) return;
+            entered.TrySetResult();
+            release.Task.GetAwaiter().GetResult();
+        };
+        try
+        {
+            var store = new JournalStore(path) { RebuildDisposeTimeout = TimeSpan.FromMilliseconds(100) };
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var rebuild = store.BucketBuildTask;
+            Assert.NotNull(rebuild);
+            Assert.False(rebuild!.IsCompleted);
+
+            var dispose = store.DisposeAsync().AsTask();
+            await Task.Delay(250);
+            Assert.False(dispose.IsCompleted); // must not dispose while the worker owns its connection
+            Assert.Equal(JournalBucketBuildState.Running, store.BucketBuildState);
+
+            release.TrySetResult();
+            await dispose.WaitAsync(TimeSpan.FromSeconds(15));
+            // A worker that outlived the grace period is left alive rather than freed
+            // underneath; once it stops, a further dispose completes normally.
+            await store.DisposeAsync();
+        }
+        finally
+        {
+            JournalStore.RebuildCommitHook = priorHook;
+            release.TrySetResult();
+        }
+    }
+
+    // ---- 17: ranking signature reflects caps, doability filters and market revision ----
+
+    [Fact]
+    public void RankingSignatureIncludesCapsFiltersAndMarketRevision()
+    {
+        var weights = new OptimizerWeights();
+        var baseline = OptimizerViewModel.RankingSignature(1, weights, "caps", "00000000", "market");
+
+        Assert.Equal(baseline,
+            OptimizerViewModel.RankingSignature(1, weights, "caps", "00000000", "market"));
+        Assert.NotEqual(baseline,
+            OptimizerViewModel.RankingSignature(1, weights, "caps-2", "00000000", "market"));
+        Assert.NotEqual(baseline,
+            OptimizerViewModel.RankingSignature(1, weights, "caps", "10000000", "market"));
+        Assert.NotEqual(baseline,
+            OptimizerViewModel.RankingSignature(1, weights, "caps", "00000000", "market-2"));
+        Assert.NotEqual(baseline, OptimizerViewModel.RankingSignature(1, weights));
+
+        var profile = new CharacterProfile();
+        profile.TierCaps["weapons"] = 4;
+        var lowered = OptimizerViewModel.ProfileCapsKey(profile);
+        profile.TierCaps["weapons"] = 8;
+        Assert.NotEqual(lowered, OptimizerViewModel.ProfileCapsKey(profile));
+
+        var filters = new DoabilityFilters();
+        var off = OptimizerViewModel.DoabilityFiltersKey(filters);
+        Assert.Equal(8, off.Length);
+        filters.Affordability = true;
+        Assert.NotEqual(off, OptimizerViewModel.DoabilityFiltersKey(filters));
+    }
+
+    // ---- 18: LastError is scoped to an injected sink, not the global one ----
+
+    [Fact]
+    public void LastErrorIsScopedToTheInjectedSink()
+    {
+        var first = new TestErrorSink();
+        var second = new TestErrorSink();
+        var previous = CaptureLog.ErrorSink;
+        try
+        {
+            CaptureLog.ErrorSink = first;
+            CaptureLog.WriteError(typeof(Wave9UiTests), new InvalidOperationException("first failure"));
+            Assert.Equal("Wave9UiTests: first failure", first.LastError);
+
+            CaptureLog.ErrorSink = second;
+            Assert.Null(CaptureLog.LastError); // an unrelated class's sink cannot leak in
+            CaptureLog.WriteError(typeof(Wave9UiTests), new InvalidOperationException("second failure"));
+            Assert.Equal("Wave9UiTests: second failure", second.LastError);
+            Assert.Equal("Wave9UiTests: first failure", first.LastError);
+        }
+        finally
+        {
+            CaptureLog.ErrorSink = previous;
+        }
     }
 }

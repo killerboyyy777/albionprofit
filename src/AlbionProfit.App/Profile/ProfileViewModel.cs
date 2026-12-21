@@ -49,34 +49,40 @@ public sealed class CalculatorTradeSetting : INotifyPropertyChanged
     public MarketChannel BuyChannel
     {
         get => _buyChannel;
-        set => Set(ref _buyChannel, value);
+        set { if (Set(ref _buyChannel, value)) IsDirty = true; }
     }
 
     public MarketChannel SellChannel
     {
         get => _sellChannel;
-        set => Set(ref _sellChannel, value);
+        set { if (Set(ref _sellChannel, value)) IsDirty = true; }
     }
 
     public string BuyCity
     {
         get => _buyCity;
-        set => Set(ref _buyCity, value);
+        set { if (Set(ref _buyCity, value)) IsDirty = true; }
     }
 
     public string SellCity
     {
         get => _sellCity;
-        set => Set(ref _sellCity, value);
+        set { if (Set(ref _sellCity, value)) IsDirty = true; }
     }
+
+    /// <summary>True when this row was edited on the Profile tab since it was loaded.</summary>
+    internal bool IsDirty { get; private set; }
+
+    internal void ClearDirty() => IsDirty = false;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    private bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {
-        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        if (EqualityComparer<T>.Default.Equals(field, value)) return false;
         field = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        return true;
     }
 }
 
@@ -307,8 +313,49 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
 
     public ICommand RefreshActualTradesCommand { get; }
 
+    private CharacterSessionTracker? _updatesSource;
+
+    /// <summary>
+    /// Subscribes to the profile-save notification. This view model is constructed
+    /// before the session tracker in startup, so the hook is (re)attached whenever a
+    /// character becomes active and again before a save.
+    /// </summary>
+    internal void AttachCharacterUpdates()
+    {
+        var tracker = AppServices.Sessions;
+        if (ReferenceEquals(tracker, _updatesSource)) return;
+        if (_updatesSource is not null) _updatesSource.CharacterUpdated -= OnCharacterUpdated;
+        _updatesSource = tracker;
+        if (tracker is not null) tracker.CharacterUpdated += OnCharacterUpdated;
+    }
+
+    private void OnCharacterUpdated(object? sender, EventArgs e)
+    {
+        // A save from another tab may have changed this character's overrides. Re-read
+        // them so this tab's next Save cannot write stale rows over them, while
+        // keeping rows the user is editing right now.
+        var character = _activeCharacter;
+        if (character is null) return;
+        UiDispatch.Invoke(() =>
+        {
+            if (!ReferenceEquals(_activeCharacter, character)) return;
+            var edited = CalculatorTrades.Where(row => row.IsDirty)
+                .ToDictionary(row => row.Calculator, StringComparer.Ordinal);
+            RefreshCalculatorTrades();
+            foreach (var row in CalculatorTrades)
+            {
+                if (!edited.TryGetValue(row.Calculator, out var previous)) continue;
+                row.BuyChannel = previous.BuyChannel;
+                row.SellChannel = previous.SellChannel;
+                row.BuyCity = previous.BuyCity;
+                row.SellCity = previous.SellCity;
+            }
+        });
+    }
+
     private void SetActiveCharacter(CharacterProfile? character, bool persist)
     {
+        AttachCharacterUpdates();
         if (ReferenceEquals(_activeCharacter, character)) return;
         _activeCharacter = character;
         UiDispatch.Invoke(() =>
@@ -354,7 +401,7 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
             var cities = key == "Island"
                 ? TradePreferences.IslandCities(character, key, character.City)
                 : TradePreferences.Cities(character, key);
-            CalculatorTrades.Add(new CalculatorTradeSetting
+            var row = new CalculatorTradeSetting
             {
                 Calculator = key,
                 BuyChannel = channels.Buy,
@@ -364,7 +411,11 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
                 Hint = key == "Island"
                     ? "The island starts from its own city by default."
                     : $"Defaults to {character.City}."
-            });
+            };
+            // Loading a row is not an edit: Save must not write a stale row back over
+            // an override another tab made after this one was last refreshed.
+            row.ClearDirty();
+            CalculatorTrades.Add(row);
         }
     }
 
@@ -399,7 +450,10 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
         var global = Account.Channels;
         // Island reaches its own city; here that is the character's island city field.
         var defaultCities = CityPair.Default(character.City);
-        foreach (var row in CalculatorTrades)
+        // Only rows edited on this tab may change the character. Untouched rows are
+        // stale views of whatever another tab last saved, and writing them back would
+        // silently undo that tab's overrides.
+        foreach (var row in CalculatorTrades.Where(row => row.IsDirty))
         {
             var channels = new MarketChannelPair(row.BuyChannel, row.SellChannel);
             if (channels == global) character.CalculatorChannels.Remove(row.Calculator);
@@ -497,6 +551,7 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
 
     private async Task SaveAsync()
     {
+        AttachCharacterUpdates();
         var character = _activeCharacter;
         if (character is null) return;
         // Apply every edit under the shared profile gate, then persist a detached copy.
@@ -534,6 +589,9 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
             await _store.SaveAccountAsync(Account).ConfigureAwait(true);
             await _store.SaveCharacterAsync(snapshot).ConfigureAwait(true);
         }).ConfigureAwait(true);
+        // Persisted edits are no longer pending: a later save from another tab must
+        // be able to change the same override without this tab writing it back.
+        foreach (var row in CalculatorTrades) row.ClearDirty();
         await AppServices.RebindServerAsync(Account.Server).ConfigureAwait(true);
         AppServices.RefreshHotSet();
         AppServices.Sessions?.NotifyCharacterUpdated();

@@ -67,16 +67,21 @@ public sealed class PriceCleaner
         return new CleanPrice(value, normal, spike, asOf, suspicious, capped, kind.ToString());
     }
 
-    /// <summary>Live buy order beats last daily average, then 7-day average; always capped.</summary>
+    /// <summary>
+    /// Live buy order beats last daily average, then 7-day average. Black Market bids are
+    /// legitimately above city normals, so they get the wider BM multiple (2×) rather than
+    /// the global 1.4× CityAsk cap. Without this, snapshots were truncated at write/read
+    /// time and the scanner's 2× cap had nothing left to recover.
+    /// </summary>
     public CleanPrice BlackMarket(long? liveBuy, long? lastDaily, long? avg7, long normal)
     {
         var (value, source) = liveBuy is > 0 ? (liveBuy.Value, "live")
             : lastDaily is > 0 ? (lastDaily.Value, "daily")
             : avg7 is > 0 ? (avg7.Value, "7d")
             : (0L, "missing");
-        // Black Market bids are legitimately above city normals; the scanner applies a
-        // BM-specific cap when reading orderbooks, so do not truncate them here.
-        var cap = long.MaxValue;
+        var cap = normal > 0
+            ? (long)Math.Floor(normal * SourcedAssumptions.BlackMarketCapMultiple)
+            : long.MaxValue;
         var capped = value > cap;
         return new CleanPrice(Math.Min(value, cap), normal, Spike(value, normal), null, false, capped, $"bm-{source}");
     }

@@ -10,9 +10,12 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <WrapPanel Grid.Row="0" Margin="0,0,0,10">
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
             <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Journal" />
-            <Label Content="Period" Margin="18,0,0,0" Style="{StaticResource FormLabelStyle}" />
+            <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                       Text="Session, month, year and all-time profit and loss." />
+            <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
+            <Label Content="Period" Style="{StaticResource FormLabelStyle}" />
             <ComboBox Width="130" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Periods}" SelectedItem="{Binding Period}">
                 <ComboBox.ItemTemplate>
@@ -44,7 +47,8 @@
                     ToolTipService.ShowOnDisabled="True" />
             <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
                        Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
-        </WrapPanel>
+            </WrapPanel>
+        </StackPanel>
 
         <WrapPanel Grid.Row="1" Margin="0,0,0,10">
             <TextBlock Foreground="{StaticResource SolidColorBrush.Accent.Green.3}"
@@ -59,19 +63,18 @@
 
         <Grid Grid.Row="2">
             <DataGrid x:Name="EntriesGrid" ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
-                      AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="True"
-                      Foreground="{StaticResource SolidColorBrush.Text.1}"
-                      GridLinesVisibility="Horizontal"
-                      HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}"
-                      BorderBrush="{StaticResource SolidColorBrush.Text.7}">
+                      AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="True">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="170" />
                     <DataGridTextColumn Header="Character" Binding="{Binding CharacterId}" Width="130" />
                     <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="100" />
                     <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="170" />
-                    <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="70" />
-                    <DataGridTextColumn Header="Realized" Binding="{Binding RealizedSilver, StringFormat=N0}" Width="110" />
-                    <DataGridTextColumn Header="Projected" Binding="{Binding ProjectedSilver, StringFormat=N0}" Width="110" />
+                    <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="70"
+                                        ElementStyle="{StaticResource NumericCellStyle}" />
+                    <DataGridTextColumn Header="Realized" Binding="{Binding RealizedSilver, StringFormat=N0}" Width="110"
+                                        ElementStyle="{StaticResource NumericCellStyle}" />
+                    <DataGridTextColumn Header="Projected" Binding="{Binding ProjectedSilver, StringFormat=N0}" Width="110"
+                                        ElementStyle="{StaticResource NumericCellStyle}" />
                     <DataGridTextColumn Header="Notes" Binding="{Binding Notes}" Width="*" />
                 </DataGrid.Columns>
             </DataGrid>
@@ -79,9 +82,9 @@
             <TextBlock IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center"
                        Margin="16">
                 <TextBlock.Style>
-                    <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource ModuleDescriptionStyle}">
+                    <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource EmptyStateTextStyle}">
                         <Setter Property="Visibility" Value="Collapsed" />
-                        <Setter Property="Text" Value="No journal entries yet - record a trade or capture one." />
+                        <Setter Property="Text" Value="No journal entries yet. Record a trade or capture one." />
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding ShowEmptyState}" Value="True">
                                 <Setter Property="Visibility" Value="Visible" />

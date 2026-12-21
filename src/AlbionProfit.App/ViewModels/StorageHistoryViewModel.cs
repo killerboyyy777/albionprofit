@@ -15,6 +15,8 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
 {
     private const string AllCities = "All";
     private readonly DispatcherTimer _queryTimer;
+    // Held across the grid read and the summary so both describe one snapshot.
+    private readonly SemaphoreSlim _snapshotGate = new(1, 1);
 
     private bool _activated;
     private string _container = "";
@@ -100,6 +102,7 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
 
     private async Task RefreshAsync()
     {
+        // Resolve every filter once; the grid and the aggregate use identical values.
         var character = AppServices.Sessions.CurrentCharacter;
         var container = string.IsNullOrWhiteSpace(Container) ? null : Container.Trim();
         var city = CityFilter;
@@ -107,10 +110,9 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
 
         // One SQL aggregate covers the whole filtered set (same predicates as the CSV
         // export); the grid reads only the newest 500 rows. No in-memory grouping and
-        // no unlimited row materialisation on the UI thread.
-        var rows = await AppServices.History.QueryStorageAsync(character, container, city, item)
-            .ConfigureAwait(true);
-        var totals = await AppServices.History.GetStorageTotalsAsync(character, container, city, item)
+        // no unlimited row materialisation on the UI thread. Both reads share one gate
+        // so the visible rows and their totals cannot describe different snapshots.
+        var (rows, totals) = await ReadStorageSnapshotAsync(character, container, city, item)
             .ConfigureAwait(true);
         UiDispatch.Invoke(() =>
         {
@@ -118,6 +120,24 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
             RowsView.Refresh();
             Status = $"Changes: {totals.Changes} | Balance: {totals.LatestBalance:N0} | Period: All time";
         });
+    }
+
+    private async Task<(IReadOnlyList<StorageChange> Rows, StorageTotals Totals)>
+        ReadStorageSnapshotAsync(string? character, string? container, string? city, string? item)
+    {
+        await _snapshotGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var rows = await AppServices.History.QueryStorageAsync(character, container, city, item)
+                .ConfigureAwait(false);
+            var totals = await AppServices.History.GetStorageTotalsAsync(character, container, city, item)
+                .ConfigureAwait(false);
+            return (rows, totals);
+        }
+        finally
+        {
+            _snapshotGate.Release();
+        }
     }
 
     private void Export()

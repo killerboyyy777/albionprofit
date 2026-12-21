@@ -19,13 +19,16 @@ public static class ActualCostBasis
         {
             if (string.Equals(trade.Side, "buy", StringComparison.OrdinalIgnoreCase))
             {
-                buyTotal += trade.UnitPrice * trade.Quantity;
+                // UnitPrice and Quantity are longs; multiplying them first wraps in
+                // 64-bit arithmetic before the double accumulator can widen the value.
+                // Widen the price first so large real trades keep their true weight.
+                buyTotal += (double)trade.UnitPrice * trade.Quantity;
                 buyQty += trade.Quantity;
                 buyLegs++;
             }
             else if (string.Equals(trade.Side, "sell", StringComparison.OrdinalIgnoreCase))
             {
-                sellTotal += trade.UnitPrice * trade.Quantity;
+                sellTotal += (double)trade.UnitPrice * trade.Quantity;
                 sellQty += trade.Quantity;
                 sellLegs++;
             }

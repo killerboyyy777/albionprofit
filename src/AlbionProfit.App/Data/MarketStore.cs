@@ -436,8 +436,13 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                     PriceKind.CityAsk, artifact).Value;
                 var rawBuy = reader.GetInt64(5);
                 var buyAt = ParseOptional(reader, 6);
+                // Black Market bids are legitimately above city normals. Reading them
+                // through the 1.4× CityAsk cap truncated them to 1.4× at read time and
+                // made the scanner's wider BM cap inert; clean them with the BM rule.
                 var buy = rawBuy > 0
-                    ? cleaner.CleanAsk(rawBuy, normal, buyAt, now, PriceKind.CityAsk, artifact).Value
+                    ? IsBlackMarket(location)
+                        ? cleaner.BlackMarket(rawBuy, null, null, normal).Value
+                        : cleaner.CleanAsk(rawBuy, normal, buyAt, now, PriceKind.CityAsk, artifact).Value
                     : 0;
 
                 quotes.Add(new MarketQuote(
@@ -456,6 +461,9 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
             _db.Gate.Release();
         }
     }
+
+    private static bool IsBlackMarket(string location) =>
+        string.Equals(location, CraftingCalculator.BlackMarketCity, StringComparison.OrdinalIgnoreCase);
 
     public async Task<HashSet<string>> GetFreshKeysAsync(
         string server, long nowMs, CancellationToken cancellationToken = default)

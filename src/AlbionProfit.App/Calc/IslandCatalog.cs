@@ -24,7 +24,11 @@ public sealed record IslandActivity(
     IReadOnlyList<string> BonusCities,
     bool IsHerb = false,
     bool IsLivestock = false,
-    double OffspringYield = 0);
+    double OffspringYield = 0,
+    /// <summary>Market item for the animal's product (eggs or milk); empty when it has none.</summary>
+    string ProductItemId = "",
+    /// <summary>Market item for the animal's butchered meat; empty for mounts.</summary>
+    string MeatItemId = "");
 
 public static class IslandCatalog
 {
@@ -55,9 +59,29 @@ public static class IslandCatalog
     /// <summary>Wiki: butchering yield reduced to 18 meat per grown animal.</summary>
     public const double MeatPerAnimal = 18d;
 
-    /// <summary>Wiki: animals grow in 44h; Premium halves growth to 22h.</summary>
+    /// <summary>One pasture plot grows one animal per cycle; the 9 products are a SEPARATE sale.</summary>
+    public const double GrownAnimalsPerCycle = 1d;
+
+    /// <summary>
+    /// Wiki animal growth hours by tier, T3 through T8: 44, 92, 140, 188, 236, 284.
+    /// The old universal 44 h understated every tier above T3.
+    /// </summary>
+    private static readonly double[] AnimalGrowthHoursByTier = [44d, 92d, 140d, 188d, 236d, 284d];
+
+    /// <summary>Product item ids by tier (T3 hen eggs, T4 goat milk, T5 goose eggs, T6 sheep milk,
+    /// T7 pigs have no product, T8 cow milk). Wiki farming-products ids.</summary>
+    private static readonly string[] LivestockProductItems =
+        ["T3_EGG", "T4_MILK", "T5_EGG", "T6_MILK", "", "T8_MILK"];
+
+    /// <summary>Tier-3 aliases kept for callers that document the base case.</summary>
     public const double AnimalGrowthHours = 44d;
     public const double PremiumAnimalGrowthHours = 22d;
+
+    /// <summary>Wiki growth hours for a tier; Premium halves them.</summary>
+    public static double GrowthHoursFor(int tier) =>
+        tier >= 3 && tier <= 8 ? AnimalGrowthHoursByTier[tier - 3] : AnimalGrowthHours;
+
+    public static double PremiumGrowthHoursFor(int tier) => GrowthHoursFor(tier) / 2d;
 
     /// <summary>Brecilien's island bonus covers every crop but no herb and no pasture.</summary>
     public const string BrecilienCity = "Brecilien";
@@ -102,14 +126,20 @@ public static class IslandCatalog
     }
 
     private static IslandActivity Livestock(string baby, string grown, int tier, double feed,
-        string productBonusCity) =>
-        new(baby, grown, true, tier, AnimalProductPerCycle, 24d / AnimalGrowthHours, AnimalGrowthHours,
+        string productBonusCity)
+    {
+        var hours = GrowthHoursFor(tier);
+        return new IslandActivity(baby, grown, true, tier, GrownAnimalsPerCycle, 24d / hours, hours,
             0.01, 0, 0, feed, false, 0, "", [productBonusCity], false, true,
-            LivestockOffspringByTier[tier - 3]);
+            LivestockOffspringByTier[tier - 3], LivestockProductItems[tier - 3], $"T{tier}_MEAT");
+    }
 
-    private static IslandActivity Mount(string baby, string grown, int tier, double feed) =>
-        new(baby, grown, true, tier, AnimalProductPerCycle, 24d / AnimalGrowthHours, AnimalGrowthHours,
+    private static IslandActivity Mount(string baby, string grown, int tier, double feed)
+    {
+        var hours = GrowthHoursFor(tier);
+        return new IslandActivity(baby, grown, true, tier, GrownAnimalsPerCycle, 24d / hours, hours,
             0.01, 0, 0, feed, true, 0, "", [], false, false, MountOffspringByTier[tier - 3]);
+    }
 
     /// <summary>
     /// Expected seeds returned per planted seed. min(1,p) keeps the replant and max(0,p-1)

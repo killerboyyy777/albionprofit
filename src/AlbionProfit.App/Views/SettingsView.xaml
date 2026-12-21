@@ -4,8 +4,10 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="28">
             <TextBlock Text="Settings" Style="{StaticResource ModuleTitleStyle}" />
-            <TextBlock Margin="0,10,0,0" Style="{StaticResource ModuleDescriptionStyle}"
-                       Text="AlbionProfit reads market prices from the official Albion Online API, so every tool works right away. Live in-game capture is optional: Npcap is only needed if you want orders and wallet updates streamed straight from the game." />
+            <TextBlock Margin="0,4,0,0" Style="{StaticResource ModuleDescriptionStyle}"
+                       Text="Market data, capture, lifecycle and scanner settings." />
+            <TextBlock Margin="0,8,0,0" Style="{StaticResource ModuleDescriptionStyle}" TextWrapping="Wrap"
+                       Text="AlbionProfit reads market prices from the official Albion Online API, so every tool works right away. Live in-game capture is optional. Npcap is only needed if you want orders and wallet updates streamed straight from the game." />
 
             <TextBlock Margin="0,6,0,0" Style="{StaticResource ModuleDescriptionStyle}"
                        Text="{Binding BackendStatus}" TextWrapping="Wrap" />
@@ -29,7 +31,7 @@
                         Command="{Binding StopCommand}" />
             </StackPanel>
 
-            <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
+            <TextBlock Margin="0,20,0,6" Style="{StaticResource SectionHeadingStyle}"
                        Text="Game lifecycle (all off by default)" />
             <CheckBox Content="Start AlbionProfit with Albion" IsChecked="{Binding StartWithGame}"
                       Foreground="{StaticResource SolidColorBrush.Text.1}" />
@@ -40,7 +42,7 @@
                       IsChecked="{Binding StartAtLogin}"
                       Foreground="{StaticResource SolidColorBrush.Text.1}" />
 
-            <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
+            <TextBlock Margin="0,20,0,6" Style="{StaticResource SectionHeadingStyle}"
                        Text="Retention (on by default)" />
             <StackPanel Orientation="Horizontal">
                 <Label Content="Keep days" Style="{StaticResource FormLabelStyle}" />
@@ -48,10 +50,10 @@
                 <CheckBox Margin="14,0,0,0" Content="Keep forever" IsChecked="{Binding KeepForever}"
                           Foreground="{StaticResource SolidColorBrush.Text.1}" />
             </StackPanel>
-            <TextBlock Margin="0,20,0,6" Foreground="{StaticResource SolidColorBrush.Text.3}"
+            <TextBlock Margin="0,20,0,6" Style="{StaticResource SectionHeadingStyle}"
                        Text="Deal scanner (per account)" />
             <StackPanel Orientation="Horizontal">
-                <Label Content="Interval s" Style="{StaticResource FormLabelStyle}" />
+                <Label Content="Scan every (s)" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Alerts.ScanIntervalSeconds}" />
                 <Label Content="Min profit" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="90" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Alerts.MinProfit}" />

@@ -6,6 +6,26 @@ using System.Reflection;
 namespace AlbionProfit.App.Capture;
 
 /// <summary>
+/// Storage for the most recent diagnostic error. A test can inject a fresh sink so
+/// a class running in parallel cannot overwrite another class's LastError assertion.
+/// </summary>
+public interface ICaptureErrorSink
+{
+    string? LastError { get; }
+
+    void SetLastError(string? message);
+}
+
+internal sealed class CaptureErrorSink : ICaptureErrorSink
+{
+    private string? _lastError;
+
+    public string? LastError => Volatile.Read(ref _lastError);
+
+    public void SetLastError(string? message) => Volatile.Write(ref _lastError, message);
+}
+
+/// <summary>
 /// Diagnostic sink: a rolling file under %LOCALAPPDATA% so Release builds keep
 /// background failures, plus the debugger output when one is attached.
 /// </summary>
@@ -15,11 +35,23 @@ public static class CaptureLog
     private const int RetainedFiles = 3;
     private static readonly object Gate = new();
     private static readonly bool IsTestHost = DetectTestHost();
+    private static ICaptureErrorSink _errorSink = new CaptureErrorSink();
 
     public static bool IsAttached => Debugger.IsAttached;
 
+    /// <summary>
+    /// The sink behind <see cref="LastError"/>. Tests replace it for the duration of
+    /// a test and restore it afterwards, so a global error from an unrelated class
+    /// cannot leak into a per-test assertion.
+    /// </summary>
+    internal static ICaptureErrorSink ErrorSink
+    {
+        get => Volatile.Read(ref _errorSink);
+        set => Volatile.Write(ref _errorSink, value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
     /// <summary>Most recent error, for an in-app diagnostic line.</summary>
-    public static string? LastError { get; private set; }
+    public static string? LastError => ErrorSink.LastError;
 
     public static string LogDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -30,7 +62,7 @@ public static class CaptureLog
 
     public static void WriteError(Type? source, Exception exception)
     {
-        LastError = $"{source?.Name}: {exception.Message}";
+        ErrorSink.SetLastError($"{source?.Name}: {exception.Message}");
         Write("ERROR", source, exception.ToString());
     }
 

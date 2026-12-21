@@ -2,16 +2,20 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <DockPanel Margin="20">
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
-            <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Loot Log" />
-            <Label Content="Tier" Margin="18,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TierFilter}" />
-            <Button Margin="10,0,0,0" Content="Refresh" Style="{StaticResource GhostButtonStyle}"
-                    Command="{Binding RefreshCommand}" />
-            <Button Margin="8,0,0,0" Content="Export CSV" Style="{StaticResource GhostButtonStyle}"
-                    Command="{Binding ExportCommand}" />
-            <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
-                       Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Loot" />
+            <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
+                       Text="Loot events, valuation, player totals and CSV export." />
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Label Content="Tier" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TierFilter}" />
+                <Button Margin="10,0,0,0" Content="Refresh" Style="{StaticResource GhostButtonStyle}"
+                        Command="{Binding RefreshCommand}" />
+                <Button Margin="8,0,0,0" Content="Export CSV" Style="{StaticResource GhostButtonStyle}"
+                        Command="{Binding ExportCommand}" />
+                <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
+                           Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
+            </StackPanel>
         </StackPanel>
         <Grid>
             <Grid.ColumnDefinitions>
@@ -20,24 +24,22 @@
             </Grid.ColumnDefinitions>
             <Grid Grid.Column="0">
                 <DataGrid x:Name="LootGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
-                          IsReadOnly="True" CanUserSortColumns="True"
-                          Foreground="{StaticResource SolidColorBrush.Text.1}"
-                          GridLinesVisibility="Horizontal"
-                          HorizontalGridLinesBrush="{StaticResource SolidColorBrush.Text.7}">
+                          IsReadOnly="True" CanUserSortColumns="True">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="150" />
                         <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="170" />
-                        <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="60" />
+                        <DataGridTextColumn Header="Qty" Binding="{Binding Quantity}" Width="60"
+                                            ElementStyle="{StaticResource NumericCellStyle}" />
                         <DataGridTextColumn Header="Looter" Binding="{Binding LooterName}" Width="130" />
                         <DataGridTextColumn Header="Victim" Binding="{Binding VictimName}" Width="130" />
-                        <DataGridTextColumn Header="Value" Binding="{Binding Value, StringFormat=N0}" Width="100" />
+                        <DataGridTextColumn Header="Value" Binding="{Binding Value, StringFormat=N0}" Width="100"
+                                            ElementStyle="{StaticResource NumericCellStyle}" />
                     </DataGrid.Columns>
                 </DataGrid>
                 <TextBlock Text="No loot events yet. Capture a loot event, or change the tier filter to see entries."
-                           Foreground="{StaticResource SolidColorBrush.Text.4}" TextWrapping="Wrap"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                           IsHitTestVisible="False">
                     <TextBlock.Style>
-                        <Style TargetType="TextBlock">
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource EmptyStateTextStyle}">
                             <Setter Property="Visibility" Value="Collapsed" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding Items.Count, ElementName=LootGrid}" Value="0">

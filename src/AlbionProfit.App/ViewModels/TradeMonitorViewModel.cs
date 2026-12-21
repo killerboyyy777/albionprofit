@@ -15,6 +15,9 @@ public sealed record HourBucket(int Hour, double NetSilver, int Trades);
 
 public sealed class TradeMonitorViewModel : INotifyPropertyChanged, IActivatable
 {
+    // One gate across the grid read and all three aggregates so a refresh's rows and
+    // figures always describe the same snapshot, even if refreshes overlap.
+    private readonly SemaphoreSlim _snapshotGate = new(1, 1);
     private bool _mineOnly = true;
     private bool _activated;
     private string _status = "Captured sales, purchases and mails.";
@@ -73,19 +76,15 @@ public sealed class TradeMonitorViewModel : INotifyPropertyChanged, IActivatable
 
     private async Task RefreshAsync()
     {
+        // Resolve both filters once so every query reads the same character/session.
         var character = MineOnly ? AppServices.Sessions.CurrentCharacter : null;
         var session = MineOnly ? AppServices.Sessions.CurrentSessionId : null;
 
         // Totals, item ranking and hourly buckets are three SQL aggregates over the
         // full filtered set (same predicates as before). Only the grid is capped at
-        // 500 rows; nothing is grouped on the UI thread any more.
-        var trades = await AppServices.Events.QueryTradesAsync(character, session)
-            .ConfigureAwait(true);
-        var totals = await AppServices.Events.GetTradeTotalsAsync(character, session)
-            .ConfigureAwait(true);
-        var ranking = await AppServices.Events.QueryTradeItemAggregatesAsync(character, session)
-            .ConfigureAwait(true);
-        var hours = await AppServices.Events.QueryTradeHourAggregatesAsync(character, session)
+        // 500 rows; nothing is grouped on the UI thread any more. All four reads share
+        // one gate so the grid and its figures cannot describe different snapshots.
+        var (trades, totals, ranking, hours) = await ReadTradeSnapshotAsync(character, session)
             .ConfigureAwait(true);
 
         UiDispatch.Invoke(() =>
@@ -104,6 +103,29 @@ public sealed class TradeMonitorViewModel : INotifyPropertyChanged, IActivatable
             var period = MineOnly ? "This session" : "All time";
             Status = $"Trades: {totals.Trades} | Items: {totals.Items} | Period: {period}";
         });
+    }
+
+    private async Task<(IReadOnlyList<TradeEvent> Trades, TradeTotals Totals,
+        IReadOnlyList<TradeItemAggregate> Ranking, IReadOnlyList<TradeHourAggregate> Hours)>
+        ReadTradeSnapshotAsync(string? character, string? session)
+    {
+        await _snapshotGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var trades = await AppServices.Events.QueryTradesAsync(character, session)
+                .ConfigureAwait(false);
+            var totals = await AppServices.Events.GetTradeTotalsAsync(character, session)
+                .ConfigureAwait(false);
+            var ranking = await AppServices.Events.QueryTradeItemAggregatesAsync(character, session)
+                .ConfigureAwait(false);
+            var hours = await AppServices.Events.QueryTradeHourAggregatesAsync(character, session)
+                .ConfigureAwait(false);
+            return (trades, totals, ranking, hours);
+        }
+        finally
+        {
+            _snapshotGate.Release();
+        }
     }
 
     /// <summary>

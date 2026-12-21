@@ -249,18 +249,25 @@ public sealed class WaveSourcedIslandTests
         Assert.Equal(MarketChannelPair.Default, new MarketChannelPair(MarketChannel.Instant, MarketChannel.Instant));
     }
 
+    private static double NetProceeds(long gross, double setupRate)
+    {
+        var (tax, setup) = FlipCalculator.Fees(gross, 0.08, setupRate);
+        return gross - tax - setup;
+    }
+
     [Fact]
     public void CalculatorTakesSellFeeFromTheSuppliedChannel()
     {
         var instant = Run("T3_FARM_WHEAT_SEED", "Caerleon", sellChannel: MarketChannel.Instant);
         var posted = Run("T3_FARM_WHEAT_SEED", "Caerleon", sellChannel: MarketChannel.Order);
 
-        var wormNet = 0.9 * IslandCatalog.EarthwormPriceDefaultEurope;
+        var wormGross = (long)(0.9 * IslandCatalog.EarthwormPriceDefaultEurope);
         var seedCost = 9 * 100 * (1 - 0.60); // dry wheat keeps its 0.60 base seed return
-        Assert.Equal(instant.Yield * 200 * (1 - 0.08) - seedCost + wormNet * (1 - 0.08),
+        // The byproduct uses exact percentage tax, not a per-order ceiling.
+        Assert.Equal(NetProceeds((long)(instant.Yield * 200), 0) - seedCost + wormGross * (1 - 0.08),
             instant.ProfitPerCycle, 6);
-        Assert.Equal(posted.Yield * 200 * (1 - 0.08 - FlipCalculator.SetupFeeRate)
-                     - seedCost + wormNet * (1 - 0.08 - FlipCalculator.SetupFeeRate),
+        Assert.Equal(NetProceeds((long)(posted.Yield * 200), FlipCalculator.SetupFeeRate)
+                     - seedCost + wormGross * (1 - 0.08 - FlipCalculator.SetupFeeRate),
             posted.ProfitPerCycle, 6);
     }
 
