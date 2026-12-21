@@ -41,10 +41,14 @@ public sealed class JournalStore : IAsyncDisposable
     // again and a later open does not repeat the old 6 s correlated scan.
     private readonly object _backfillSync = new();
     private Task? _backfillTask;
+    private CancellationTokenSource? _backfillCts;
     private bool _backfillPending;
 
     /// <summary>Test seam: invoked on the backfill worker before it touches the database.</summary>
     internal static Action<string>? BackfillCommitHook;
+
+    /// <summary>Test seam: counts constructor-side resolvability probes across opens.</summary>
+    internal static int ResolvabilityProbeCount;
 
     /// <summary>
     /// Shutdown wait for the post-migration rebuild. A 100k-entry rebuild measures
@@ -235,7 +239,9 @@ public sealed class JournalStore : IAsyncDisposable
         lock (_backfillSync)
         {
             if (_backfillTask is not null) return _backfillTask;
-            _backfillTask = Task.Run(BackfillOnWorkerAsync, CancellationToken.None);
+            _backfillCts = new CancellationTokenSource();
+            var token = _backfillCts.Token;
+            _backfillTask = Task.Run(() => BackfillOnWorkerAsync(token), CancellationToken.None);
             return _backfillTask;
         }
     }
@@ -243,24 +249,27 @@ public sealed class JournalStore : IAsyncDisposable
     /// <summary>
     /// The legacy backfill SQL, preserved verbatim: ambiguous ids stay empty, a
     /// non-empty session character wins, and only rows with exactly one distinct
-    /// session character are moved. ix_journal_sessions_session_id makes the two
-    /// correlated subqueries index seeks rather than a scan per row.
+    /// session character are moved. Both correlated subqueries compare
+    /// s.session_id directly (journal_sessions.session_id is NOT NULL after the
+    /// migration's normalization) so ix_journal_sessions_session_id turns them
+    /// into index seeks; wrapping the session column in COALESCE forced a full scan
+    /// per row that SQLite could not seek.
     /// </summary>
     private const string BackfillSql = """
         UPDATE journal_entries SET character_name =
             COALESCE((SELECT s.character_name FROM journal_sessions s
-                      WHERE COALESCE(s.session_id, '') = journal_entries.session_id
+                      WHERE s.session_id = journal_entries.session_id
                         AND s.character_name IS NOT NULL AND s.character_name <> ''
                       LIMIT 1), '')
         WHERE character_name = ''
           AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1))) FROM journal_sessions s
-               WHERE COALESCE(s.session_id, '') = journal_entries.session_id) = 1;
+               WHERE s.session_id = journal_entries.session_id) = 1;
         """;
 
-    private async Task BackfillOnWorkerAsync()
+    private async Task BackfillOnWorkerAsync(CancellationToken cancellationToken)
     {
         BackfillCommitHook?.Invoke(_databasePath);
-        await _writeGate.WaitAsync().ConfigureAwait(false);
+        await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var builder = new SqliteConnectionStringBuilder
@@ -270,7 +279,7 @@ public sealed class JournalStore : IAsyncDisposable
                 DefaultTimeout = 5
             };
             await using var connection = new SqliteConnection(builder.ToString());
-            await connection.OpenAsync().ConfigureAwait(false);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             using (var pragma = connection.CreateCommand())
             {
                 pragma.CommandText = "PRAGMA busy_timeout=5000;";
@@ -282,7 +291,16 @@ public sealed class JournalStore : IAsyncDisposable
             {
                 command.Transaction = transaction;
                 command.CommandText = BackfillSql;
-                await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+            // The one-off resolution pass is complete. Record it atomically with the
+            // UPDATE so a later open skips the probe and never rescans the rows the
+            // backfill could not resolve.
+            await using (var scanned = connection.CreateCommand())
+            {
+                scanned.Transaction = transaction;
+                scanned.CommandText = "UPDATE journal_meta SET value = '1' WHERE name = 'backfill_scanned'";
+                await scanned.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
             transaction.Commit();
         }
@@ -295,12 +313,15 @@ public sealed class JournalStore : IAsyncDisposable
     /// <summary>
     /// True when at least one empty-character entry resolves to exactly one non-empty
     /// session character — the same predicate the backfill UPDATE moves. A row with no
-    /// session, or a NULL-only/ambiguous id, never matches and is deliberately skipped
-    /// on every later open instead of repeating the scan forever. The probe uses
-    /// ix_journal_sessions_session_id, so it stays cheap on the constructor's thread.
+    /// session, or a NULL-only/ambiguous id, never matches. Both subqueries compare
+    /// s.session_id directly so ix_journal_sessions_session_id seeks instead of
+    /// scanning every session per entry; this keeps the constructor-side probe cheap.
+    /// The "nothing resolvable" marker in MigrateSchema stops later opens from probing
+    /// at all once a pass has completed.
     /// </summary>
     private bool HasResolvableEmptyRows(SqliteTransaction transaction)
     {
+        Interlocked.Increment(ref ResolvabilityProbeCount);
         using var command = _db.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
@@ -309,13 +330,26 @@ public sealed class JournalStore : IAsyncDisposable
                 WHERE e.character_name = ''
                   AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1)))
                        FROM journal_sessions s
-                       WHERE COALESCE(s.session_id, '') = e.session_id) = 1
+                       WHERE s.session_id = e.session_id) = 1
                   AND EXISTS(
                        SELECT 1 FROM journal_sessions s
-                       WHERE COALESCE(s.session_id, '') = e.session_id
+                       WHERE s.session_id = e.session_id
                          AND s.character_name IS NOT NULL AND s.character_name <> '')
             );
             """;
+        return Convert.ToInt64(command.ExecuteScalar()) != 0;
+    }
+
+    /// <summary>
+    /// Cheap, index-backed check for any empty-character row. Only a pass that actually
+    /// examined rows is worth recording: a fresh database with no empties must leave the
+    /// marker unset so a later open can still resolve rows added in the meantime.
+    /// </summary>
+    private bool HasEmptyCharacterRows(SqliteTransaction transaction)
+    {
+        using var command = _db.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM journal_entries WHERE character_name = '')";
         return Convert.ToInt64(command.ExecuteScalar()) != 0;
     }
 
@@ -621,6 +655,12 @@ public sealed class JournalStore : IAsyncDisposable
         JournalPeriod period, string? key, string? characterName, string? kind = null,
         string? session = null, CancellationToken cancellationToken = default)
     {
+        // KPIs read journal_entries directly, so they must observe the post-backfill
+        // owners just like ListAsync/StreamDetailedAsync/GetSummaryAsync do. Without
+        // this await the strip can show pre-backfill characters (or empty owners).
+        var backfill = BackfillTask;
+        if (backfill is not null) await backfill.ConfigureAwait(false);
+
         // For Session the caller supplies the resolved key; a blank key must not be
         // replaced with the latest session the way QueryDetailedAsync does for the grid.
         var resolved = period == JournalPeriod.Session ? key ?? "" :
@@ -726,7 +766,7 @@ public sealed class JournalStore : IAsyncDisposable
                 var orphanClause = ambiguousSessions.Contains(session)
                     ? ""
                     : " OR (character_name = '' AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1))) "
-                      + "FROM journal_sessions s WHERE COALESCE(s.session_id, '') = journal_entries.session_id) = 1)";
+                      + "FROM journal_sessions s WHERE s.session_id = journal_entries.session_id) = 1)";
                 await using (var select = _db.CreateCommand())
                 {
                     select.Transaction = transaction;
@@ -762,7 +802,7 @@ public sealed class JournalStore : IAsyncDisposable
                     deleteOrphans.CommandText = """
                         DELETE FROM journal_entries WHERE session_id = $session AND character_name = ''
                           AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1))) FROM journal_sessions s
-                               WHERE COALESCE(s.session_id, '') = journal_entries.session_id) = 1;
+                               WHERE s.session_id = journal_entries.session_id) = 1;
                         """;
                     deleteOrphans.Parameters.AddWithValue("$session", session);
                     await deleteOrphans.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -1644,6 +1684,28 @@ public sealed class JournalStore : IAsyncDisposable
             numbers.ExecuteNonQuery();
         }
 
+        // A completed one-off resolution pass is recorded here. Without the marker a
+        // database whose empty-character rows can never resolve paid the probe (and,
+        // before the direct index-backed predicate, a correlated scan) on every open;
+        // the worker sets the same marker after a successful UPDATE. A fresh database
+        // with no empty rows is deliberately left unmarked so a later open can still
+        // resolve rows added in the meantime (see HasEmptyCharacterRows).
+        using (var metaInit = _db.CreateCommand())
+        {
+            metaInit.Transaction = transaction;
+            metaInit.CommandText = """
+                INSERT OR IGNORE INTO journal_meta(name, value) VALUES ('backfill_scanned', '0');
+                """;
+            metaInit.ExecuteNonQuery();
+        }
+        var backfillScanned = false;
+        using (var marker = _db.CreateCommand())
+        {
+            marker.Transaction = transaction;
+            marker.CommandText = "SELECT value FROM journal_meta WHERE name = 'backfill_scanned'";
+            backfillScanned = string.Equals(marker.ExecuteScalar() as string, "1", StringComparison.Ordinal);
+        }
+
         // The legacy character backfill moves rows between owners, so it must finish
         // before the bucket rebuild aggregates. Run it on a worker, not here on the
         // calling (UI) thread. Only rows that can actually resolve are flagged: a row
@@ -1651,7 +1713,16 @@ public sealed class JournalStore : IAsyncDisposable
         // skipped on every later open instead of repeating the 6 s scan forever.
         // Ambiguous ids stay empty and a non-empty session character still wins,
         // exactly as the preserved BackfillSql has always done.
-        _backfillPending = addedCharacter || HasResolvableEmptyRows(transaction);
+        _backfillPending = addedCharacter || (!backfillScanned && HasResolvableEmptyRows(transaction));
+        if (!_backfillPending && !backfillScanned && HasEmptyCharacterRows(transaction))
+        {
+            // Empties were examined and none could resolve: record the completed pass
+            // in the same migration transaction so no later open probes them again.
+            using var scanned = _db.CreateCommand();
+            scanned.Transaction = transaction;
+            scanned.CommandText = "UPDATE journal_meta SET value = '1' WHERE name = 'backfill_scanned'";
+            scanned.ExecuteNonQuery();
+        }
 
         // Buckets are rebuilt from entries at startup, so the old table can simply be replaced.
         if (replaceTotals)
@@ -1788,6 +1859,17 @@ public sealed class JournalStore : IAsyncDisposable
             // dispose the gate or main connection out from under a live worker.
             try { await backfill.WaitAsync(RebuildDisposeTimeout).ConfigureAwait(false); }
             catch (Exception) { /* a failed/cancelled backfill is not fatal */ }
+            if (!backfill.IsCompleted)
+            {
+                // Never abandon a live worker: its abandoned connection keeps the DB file
+                // locked (tests and shutdown then cannot delete/replace the store). Ask it
+                // to stop, give it a short chance to unwind, then release our own handles.
+                CancellationTokenSource? pendingBackfillCts;
+                lock (_backfillSync) pendingBackfillCts = _backfillCts;
+                pendingBackfillCts?.Cancel();
+                try { await backfill.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+                catch (Exception) { }
+            }
         }
 
         var rebuild = BucketBuildTask;
@@ -1813,10 +1895,19 @@ public sealed class JournalStore : IAsyncDisposable
                 catch (Exception) { }
             }
         }
-        if (rebuild is not null && !rebuild.IsCompleted) return; // never dispose under a live worker
-
+        // Both workers have been asked to stop and given a bounded chance to unwind.
+        // Regardless of their final state, release our handles: a cancelled worker owns
+        // its own connection, and leaving the main DB open only strands the file for
+        // the next open, restore or test cleanup.
         _writeGate.Dispose();
         await _db.DisposeAsync().ConfigureAwait(false);
+        CancellationTokenSource? backfillCts;
+        lock (_backfillSync)
+        {
+            backfillCts = _backfillCts;
+            _backfillCts = null;
+        }
+        backfillCts?.Dispose();
         CancellationTokenSource? rebuildCts;
         lock (_bucketBuildSync)
         {

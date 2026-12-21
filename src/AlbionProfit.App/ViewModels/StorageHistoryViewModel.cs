@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -126,8 +127,11 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
             .ConfigureAwait(true);
         if (generation != Volatile.Read(ref _refreshGeneration)) return;
         RowsView.Refresh();
-        Status = $"Changes: {totals.Changes} | Balance: {totals.LatestBalance:N0} | Period: All time";
+        Status = $"Changes: {totals.Changes} | Balance: {FormatBalance(totals.LatestBalance)} | Period: All time";
     }
+
+    /// <summary>Display formatting is invariant, never the ambient culture's separators.</summary>
+    internal static string FormatBalance(long balance) => balance.ToString("N0", CultureInfo.InvariantCulture);
 
     private async Task<(IReadOnlyList<StorageChange> Rows, StorageTotals Totals)>
         ReadStorageSnapshotAsync(string? character, string? container, string? city, string? item)

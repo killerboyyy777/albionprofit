@@ -9,8 +9,8 @@
         <Setter Property="ResizeMode" Value="CanResize" />
         <Setter Property="Height" Value="850" />
         <Setter Property="Width" Value="1360" />
-        <Setter Property="MinHeight" Value="700" />
-        <Setter Property="MinWidth" Value="1000" />
+        <Setter Property="MinHeight" Value="480" />
+        <Setter Property="MinWidth" Value="800" />
         <Setter Property="BorderBrush" Value="{StaticResource SolidColorBrush.Background.1}" />
         <Setter Property="Background" Value="{StaticResource SolidColorBrush.Background.1}" />
         <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.1}" />

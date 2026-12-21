@@ -135,7 +135,75 @@ public sealed class SqliteDatabase : IAsyncDisposable
 
     public SemaphoreSlim Gate { get; } = new(1, 1);
 
+    /// <summary>Full path of the backing file, or <c>:memory:</c> for in-memory stores.</summary>
+    public string DatabasePath => _path;
+
+    private bool IsInMemory => string.Equals(_path, ":memory:", StringComparison.Ordinal);
+
     public SqliteCommand CreateCommand() => Connection.CreateCommand();
+
+    /// <summary>
+    /// Writes a consistent, self-contained snapshot of this database to
+    /// <paramref name="targetPath"/> using SQLite's <c>VACUUM INTO</c>. The store's
+    /// gate is held for the whole operation, so no reader or writer can touch the
+    /// connection mid-vacuum. Unlike a raw file copy this produces a standalone
+    /// database with no <c>-wal</c>/<c>-shm</c> sidecars, even while the store is open.
+    /// </summary>
+    public void VacuumInto(string targetPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetPath);
+        if (IsInMemory) return; // no durable file to snapshot
+
+        var target = Path.GetFullPath(targetPath);
+        var parent = Path.GetDirectoryName(target);
+        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+        // VACUUM INTO refuses to overwrite an existing file.
+        if (File.Exists(target)) File.Delete(target);
+
+        if (!Gate.Wait(TimeSpan.FromSeconds(60)))
+            throw new TimeoutException($"Timed out waiting for the gate of '{Path.GetFileName(_path)}' to take a snapshot.");
+        try
+        {
+            using var command = Connection.CreateCommand();
+            // VACUUM INTO does not accept a bound parameter on every SQLite build we
+            // ship, so escape the path as a SQL string literal instead.
+            var literal = target.Replace("'", "''", StringComparison.Ordinal);
+            command.CommandText = $"VACUUM INTO '{literal}'";
+            command.ExecuteNonQuery();
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Snapshots every open file-backed store whose database lives under
+    /// <paramref name="sourceDirectory"/> into <paramref name="snapshotDirectory"/>,
+    /// preserving each store's relative path. Returns the number of snapshots written.
+    /// Stores outside the source tree (and in-memory stores) are ignored.
+    /// </summary>
+    public static int SnapshotAll(string snapshotDirectory, string sourceDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(snapshotDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourceDirectory);
+
+        var root = Path.GetFullPath(sourceDirectory);
+        var prefix = root.EndsWith(Path.DirectorySeparatorChar)
+            ? root
+            : root + Path.DirectorySeparatorChar;
+        var written = 0;
+        foreach (var database in Registry.Keys)
+        {
+            if (database.IsInMemory) continue;
+            var full = Path.GetFullPath(database._path);
+            if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            var relative = Path.GetRelativePath(root, full);
+            database.VacuumInto(Path.Combine(snapshotDirectory, relative));
+            written++;
+        }
+        return written;
+    }
 
     /// <summary>The existing PRAGMA table_info helper shared by the schema migrations.</summary>
     public bool HasColumn(string table, string column)

@@ -72,6 +72,7 @@ public sealed class ItemCatalog
 
     public string GetName(string id, string locale = "EN-US") =>
         _names.TryGetValue(id, out var names) && names.TryGetValue(locale, out var localized)
+            && !string.IsNullOrWhiteSpace(localized)
             ? localized
             : Items.TryGetValue(id, out var item) ? item.Name : id;
 
@@ -151,7 +152,7 @@ public sealed class ItemCatalog
             byId.TryGetValue(id, out var item);
             info[id] = new ItemInfo(
                 id,
-                names[id].TryGetValue("EN-US", out var english) ? english
+                names[id].TryGetValue("EN-US", out var english) && !string.IsNullOrWhiteSpace(english) ? english
                     : item?.En ?? id,
                 item?.Category,
                 item?.Tier ?? InferTier(id),

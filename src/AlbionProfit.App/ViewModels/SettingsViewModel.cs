@@ -285,10 +285,15 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
         var folder = new System.Windows.Forms.FolderBrowserDialog
         {
-            Description = "Choose a fresh folder for the restored data"
+            Description = "Choose a folder for the restored data (not the live store folder or its parent)"
         };
         if (folder.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
         var target = folder.SelectedPath;
+        if (BackupService.IsLiveStoreTarget(target))
+        {
+            SetStatusError("Choose a folder that is not the app's live store folder (or a parent of it).");
+            return;
+        }
         try
         {
             var restored = await Task.Run(() => BackupService.Restore(file.FileName, target))

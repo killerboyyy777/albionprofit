@@ -25,6 +25,8 @@ namespace AlbionProfit.App.Common;
 public sealed class WindowChromeController : IDisposable
 {
     private const int WmNcHitTest = 0x0084;
+    private const int WmDpiChanged = 0x02E0;
+    private const int MonitorDefaultToNearest = 0x00000002;
     private const int HtClient = 1;
     private const int HtCaption = 2;
     private const int HtLeft = 10;
@@ -47,6 +49,12 @@ public sealed class WindowChromeController : IDisposable
     private readonly double _captionButtonAreaWidth;
     private bool _isMaximized;
     private HwndSource? _source;
+
+    // Cached DPI for the monitor the window currently lives on. WM_DPICHANGED
+    // refreshes it as soon as the window crosses onto a differently-scaled monitor,
+    // so resize hit testing and header drag convert DIPs with the new scale instead
+    // of the one the window was created with.
+    private DpiScale _dpi = new(1d, 1d);
 
     public WindowChromeController(
         Window window,
@@ -121,7 +129,7 @@ public sealed class WindowChromeController : IDisposable
         }
 
         if (!_manualDrag) return;
-        var scale = VisualTreeHelper.GetDpi(_window).DpiScaleX;
+        var scale = _dpi.DpiScaleX;
         _window.Left += (cursor.X - _lastCursor.X) / scale;
         _window.Top += (cursor.Y - _lastCursor.Y) / scale;
         _lastCursor = cursor;
@@ -135,18 +143,47 @@ public sealed class WindowChromeController : IDisposable
 
     private void RestoreProportionallyUnder(System.Drawing.Point cursor)
     {
-        var dpi = VisualTreeHelper.GetDpi(_window);
-        var work = SystemParameters.WorkArea;
-        var workWidth = Math.Max(1d, work.Width * dpi.DpiScaleX);
-        var workHeight = Math.Max(1d, work.Height * dpi.DpiScaleY);
-        var ratioX = Math.Clamp((cursor.X - work.Left * dpi.DpiScaleX) / workWidth, 0, 1);
-        var ratioY = Math.Clamp((cursor.Y - work.Top * dpi.DpiScaleY) / workHeight, 0, 1);
+        var dpi = _dpi;
+        // The primary monitor's DIP work area is wrong here: the cursor is a physical
+        // virtual-desktop point. Ask Windows for the monitor under the cursor and use
+        // its physical work rect (taskbar already removed).
+        var work = GetWorkAreaUnder(cursor);
+        var (ratioX, ratioY) = ComputeWorkAreaRatio(
+            cursor.X, cursor.Y, work.Left, work.Top, work.Right, work.Bottom);
 
         Restore();
         var width = Math.Max(1d, _window.ActualWidth * dpi.DpiScaleX);
         var height = Math.Max(1d, _window.ActualHeight * dpi.DpiScaleY);
         _window.Left = (cursor.X - ratioX * width) / dpi.DpiScaleX;
         _window.Top = (cursor.Y - ratioY * height) / dpi.DpiScaleY;
+    }
+
+    /// <summary>Pure ratio math; cursor and work rect are both physical pixels.</summary>
+    private static (double RatioX, double RatioY) ComputeWorkAreaRatio(
+        int cursorX, int cursorY, int workLeft, int workTop, int workRight, int workBottom)
+    {
+        var workWidth = Math.Max(1d, (double)workRight - workLeft);
+        var workHeight = Math.Max(1d, (double)workBottom - workTop);
+        return (
+            Math.Clamp((cursorX - workLeft) / workWidth, 0, 1),
+            Math.Clamp((cursorY - workTop) / workHeight, 0, 1));
+    }
+
+    private static Rect GetWorkAreaUnder(System.Drawing.Point cursor)
+    {
+        var monitor = MonitorFromPoint(new NativePoint(cursor.X, cursor.Y), MonitorDefaultToNearest);
+        var info = new MonitorInfo { CbSize = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
+            return info.RcWork;
+
+        // Defensive fallback: the primary screen in physical pixels if the API fails.
+        return new Rect
+        {
+            Left = 0,
+            Top = 0,
+            Right = GetSystemMetrics(0),  // SM_CXSCREEN
+            Bottom = GetSystemMetrics(1), // SM_CYSCREEN
+        };
     }
 
     /// <summary>Header drag/double-click handler; ignores clicks that originated on controls.</summary>
@@ -201,11 +238,26 @@ public sealed class WindowChromeController : IDisposable
     private void Window_SourceInitialized(object? sender, EventArgs e)
     {
         _source = HwndSource.FromHwnd(new WindowInteropHelper(_window).Handle);
+        _dpi = VisualTreeHelper.GetDpi(_window);
         _source?.AddHook(WndProc);
     }
 
     private IntPtr WndProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (message == WmDpiChanged)
+        {
+            // wParam holds the new monitor's DPI: LOWORD = dpiX, HIWORD = dpiY
+            // (96 = 100%). Refresh the cached scale before the next hit test or
+            // drag so DIP conversions follow the monitor immediately. Leave
+            // `handled` false so Windows still applies the suggested rectangle.
+            var dpiRaw = wParam.ToInt64();
+            var dpiX = (short)(dpiRaw & 0xFFFF);
+            var dpiY = (short)((dpiRaw >> 16) & 0xFFFF);
+            if (dpiX > 0 && dpiY > 0)
+                _dpi = new DpiScale(dpiX / 96d, dpiY / 96d);
+            return IntPtr.Zero;
+        }
+
         // While a maximized-header drag is pending or running the header must stay
         // HTCLIENT: once it becomes HTCAPTION Windows sends WM_NCMOUSEMOVE and WPF
         // stops raising MouseMove/MouseUp, so the manual drag would freeze mid-way.
@@ -218,7 +270,7 @@ public sealed class WindowChromeController : IDisposable
         var x = (short)(raw & 0xFFFF);
         var y = (short)((raw >> 16) & 0xFFFF);
 
-        var scale = VisualTreeHelper.GetDpi(_window);
+        var scale = _dpi;
         var resizePhysical = ResizeBorder * Math.Max(scale.DpiScaleX, scale.DpiScaleY);
         var left = Math.Abs(x - rect.Left) <= resizePhysical;
         var right = Math.Abs(x - rect.Right) <= resizePhysical;
@@ -292,6 +344,28 @@ public sealed class WindowChromeController : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+
+        public NativePoint(int x, int y)
+        {
+            X = x;
+            Y = y;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int CbSize;
+        public Rect RcMonitor;
+        public Rect RcWork;
+        public int DwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct Rect
     {
         public int Left;
@@ -302,4 +376,13 @@ public sealed class WindowChromeController : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(NativePoint pt, int dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo info);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
 }

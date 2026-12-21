@@ -235,7 +235,7 @@ public sealed class Wave2UiPerfTests
         Assert.Contains("Rows, rows, GridRowChunker.YieldToDispatcherAsync,", source);
         // The aggregate still describes the whole filtered set, not the chunked grid.
         Assert.Contains("GetStorageTotalsAsync(character, container, city, item)", source);
-        Assert.Contains("Changes: {totals.Changes} | Balance: {totals.LatestBalance:N0}", source);
+        Assert.Contains("Changes: {totals.Changes} | Balance: {FormatBalance(totals.LatestBalance)}", source);
     }
 
     // ---- 20: loot rows and player totals chunked in separate passes ----

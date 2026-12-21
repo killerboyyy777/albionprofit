@@ -120,11 +120,14 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
         }
     }
 
+    /// <summary>Display formatting is invariant, never the ambient culture's separators.</summary>
+    internal static string FormatSilver(double value) => value.ToString("N0", CultureInfo.InvariantCulture);
+
     /// <summary>Estimated profit with the actual figure beside it when available.</summary>
     public string ProfitDisplay(Opportunity opportunity) =>
         opportunity.ActualProfit is { } actual && ShowActual
-            ? $"{opportunity.ExpectedProfit:N0} / {actual:N0} ({opportunity.ProfitBasis})"
-            : $"{opportunity.ExpectedProfit:N0}";
+            ? $"{FormatSilver(opportunity.ExpectedProfit)} / {FormatSilver(actual)} ({opportunity.ProfitBasis})"
+            : FormatSilver(opportunity.ExpectedProfit);
 
     /// <summary>Rebuild the visible rows from the last ranked set using the current hidden-row switch.</summary>
     private void ApplyRowFilter()

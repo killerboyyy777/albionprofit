@@ -9,6 +9,10 @@
     <Nullable>enable</Nullable>
     <RootNamespace>AlbionProfit.App</RootNamespace>
     <ApplicationIcon>AlbionProfit.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- WPF owns DPI awareness via the manifest; WinForms is used only for Cursor.Position,
+         so its SetHighDpiMode advisory does not apply here. -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

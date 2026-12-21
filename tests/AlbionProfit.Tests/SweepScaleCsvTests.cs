@@ -172,6 +172,14 @@ public sealed class SweepScaleCsvTests
             await using (var sourceStore = new JournalStore(sourcePath))
             {
                 await sourceStore.StartBucketRebuildAsync();
+                // Real session rows are durable state; the full export no longer synthesizes
+                // them from entries, so create them explicitly like the app does.
+                await sourceStore.StartSessionAsync("Alice", "sess-A",
+                    new DateTimeOffset(2026, 12, 20, 8, 0, 0, TimeSpan.Zero));
+                await sourceStore.CloseSessionAsync("Alice", "sess-A",
+                    new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero));
+                await sourceStore.StartSessionAsync("Bob", "sess-B",
+                    new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
                 var source = new JournalService(sourceStore);
                 await source.AddAsync(new JournalEntryInput("trade",
                     new DateTimeOffset(2026, 12, 20, 9, 0, 0, TimeSpan.Zero),

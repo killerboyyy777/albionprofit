@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Text;
 
 using AlbionProfit.App.Common;
@@ -32,8 +33,9 @@ public sealed class JournalService
     private const string SessionSectionMarker =
         "#journal_sessions:character,session,started_utc,closed_utc";
     private const string SessionSectionPrefix = "#journal_sessions:";
-    // The store owns one transaction per AddDetailedAsync, so the batch is the unit at
-    // which import checks cancellation and hands control back between writes.
+    // The store commits a whole AddDetailedBatchAsync (50 legs) in ONE transaction, so
+    // the batch is the unit at which import checks cancellation and yields between
+    // writes. The per-leg path exists only as a test seam for the cancellation tests.
     internal const int ImportBatchSize = 50;
     // Pre-e58971b exports. The first predates per-character entries; the second is
     // the final legacy shape, which already carried the character name.
@@ -165,21 +167,65 @@ public sealed class JournalService
         }, CancellationToken.None).ConfigureAwait(false);
     }
 
+    // JournalStore has no session-row read API (only a per-character open-session lookup
+    // and session ids derived from entries). The full backup reaches the store's composed
+    // SqliteDatabase through this single private-field seam so the real journal_sessions
+    // rows - not ones synthesized from entries - can be exported verbatim. If the store
+    // gains a public session enumerator, swap this seam for that call.
+    private static readonly FieldInfo StoreDatabaseField =
+        typeof(JournalStore).GetField("_db", BindingFlags.Instance | BindingFlags.NonPublic)
+        ?? throw new InvalidOperationException(
+            "JournalStore no longer exposes its database; the full backup needs a session read API.");
+
+    /// <summary>
+    /// Reads the actual journal_sessions rows as their stored timestamp strings, so
+    /// sub-millisecond precision, zero-entry sessions, open sessions and a session's own
+    /// character survive the backup. Uses the store's connection and gate rather than a
+    /// second connection, so the read never races a session write.
+    /// </summary>
+    private async Task<List<(string Character, string Session, string Started, string? Closed)>>
+        ReadSessionRowsAsync(CancellationToken cancellationToken)
+    {
+        var db = (SqliteDatabase)StoreDatabaseField.GetValue(_store)!;
+        await db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = db.CreateCommand();
+            command.CommandText =
+                "SELECT character_name, session_id, started_utc, closed_utc FROM journal_sessions " +
+                "ORDER BY character_name, session_id";
+            var sessions = new List<(string, string, string, string?)>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                sessions.Add((
+                    reader.IsDBNull(0) ? "" : reader.GetString(0),
+                    reader.IsDBNull(1) ? "" : reader.GetString(1),
+                    reader.GetString(2),
+                    reader.IsDBNull(3) ? null : reader.GetString(3)));
+            return sessions;
+        }
+        finally
+        {
+            db.Gate.Release();
+        }
+    }
+
     /// <summary>
     /// Full backup export: every journal row regardless of the UI filter, followed by a
-    /// session section. The ordinary <see cref="ExportCsvAsync"/> is unchanged for the
-    /// current UI button; this is the method a backup service should call. Sessions are
-    /// reconstructed from the exported entries (character/session/first/last timestamp)
-    /// because JournalStore exposes no session-row enumerator. On import those rows
-    /// recreate <c>journal_sessions</c> so a fresh database's backfill can resolve a
-    /// character for legacy entries that carried no character column.
+    /// session section holding the REAL journal_sessions rows (character/session/started/
+    /// closed) with their stored timestamp precision. The ordinary <see cref="ExportCsvAsync"/>
+    /// is unchanged for the current UI button. There is no UI or backup caller yet; the
+    /// owner wiring backup/restore should call this method. On import these rows recreate
+    /// <c>journal_sessions</c> exactly - including zero-entry and still-open sessions - so
+    /// a fresh database's backfill can resolve a character for legacy entries that carried
+    /// no character column.
     /// </summary>
     public async Task<int> ExportFullCsvAsync(string path, CancellationToken cancellationToken = default)
     {
         // Same off-dispatcher streaming path as the filtered export.
         return await Task.Run(async () =>
         {
-            var sessions = new Dictionary<(string Character, string Session), (DateTimeOffset Start, DateTimeOffset End)>();
+            var sessions = await ReadSessionRowsAsync(cancellationToken).ConfigureAwait(false);
             await using var writer = new StreamWriter(path, false, Encoding.UTF8);
             await writer.WriteLineAsync(CurrentHeader);
             var count = 0;
@@ -187,19 +233,13 @@ public sealed class JournalService
                                .ConfigureAwait(false))
             {
                 await writer.WriteLineAsync(FormatEntryRow(entry));
-                var key = (entry.CharacterId, entry.SessionId);
-                if (sessions.TryGetValue(key, out var span))
-                    sessions[key] = (span.Start < entry.Timestamp ? span.Start : entry.Timestamp,
-                        span.End > entry.Timestamp ? span.End : entry.Timestamp);
-                else
-                    sessions[key] = (entry.Timestamp, entry.Timestamp);
                 count++;
             }
             await writer.WriteLineAsync(SessionSectionMarker);
-            foreach (var ((character, session), span) in sessions)
+            foreach (var (character, session, started, closed) in sessions)
                 await writer.WriteLineAsync(string.Join(",",
                     CsvOut.Quote(character), CsvOut.Quote(session),
-                    FormatTimestamp(span.Start), FormatTimestamp(span.End)));
+                    CsvOut.Quote(started), CsvOut.Quote(closed)));
             return count;
         }, CancellationToken.None).ConfigureAwait(false);
     }
@@ -258,10 +298,10 @@ public sealed class JournalService
     }
 
     /// <summary>
-    /// Writes one batch of legs through the store's existing per-entry API. The store
-    /// commits a transaction per entry, so the batch is the checkpoint at which import
-    /// checks cancellation and reports progress; a store-level batch writer can replace
-    /// this loop without changing the import's group/rollback logic.
+    /// Writes one batch of legs through the store's batch API, which commits all 50 legs
+    /// in a single transaction. The batch is the checkpoint at which import checks
+    /// cancellation and reports progress; passing <paramref name="afterLeg"/> selects the
+    /// per-leg path so a test can force cancellation after a specific leg.
     /// </summary>
     internal async Task<int> AddBatchAsync(
         IReadOnlyList<JournalEntryInput> entries, Action<string>? afterLeg, CancellationToken cancellationToken)
@@ -321,9 +361,14 @@ public sealed class JournalService
                 if (fields.Count < 4 || fields.All(field => field.Length == 0)) { skipped++; continue; }
                 var character = UnescapeFormula(fields[0]);
                 var session = UnescapeFormula(fields[1]);
-                var started = ParseTimestamp(fields[2]);
-                var closed = ParseTimestamp(fields[3]);
-                if (string.IsNullOrWhiteSpace(session) || started is null) { skipped++; continue; }
+                var startedText = UnescapeFormula(fields[2]);
+                var closedText = UnescapeFormula(fields[3]);
+                var started = ParseTimestamp(startedText);
+                // An empty closed column means the session is still open; never invent a
+                // close time (an invented close makes an open session retention-prunable).
+                var closed = string.IsNullOrEmpty(closedText) ? null : ParseTimestamp(closedText);
+                if (string.IsNullOrWhiteSpace(session) || started is null
+                    || (!string.IsNullOrEmpty(closedText) && closed is null)) { skipped++; continue; }
                 sessions.Add(new JournalSessionRecord(character, session, started.Value, closed));
                 continue;
             }
@@ -561,20 +606,34 @@ public sealed class JournalService
     }
 
     /// <summary>
-    /// Parses a finite number, or null for a malformed/non-finite error row. A comma-decimal
-    /// spreadsheet (e.g. de-DE Excel) rewrites 1.5 as 1,5; InvariantCulture would read that
-    /// as a thousands grouping (15), so when the field has no '.' the comma is the decimal
-    /// separator and is replaced before parsing.
+    /// Parses a finite number, or null for a malformed/non-finite error row. A comma is an
+    /// unambiguous decimal separator when the field has no '.' (de-DE Excel rewrites 1.5 as
+    /// 1,5, and a Number parse would read that as a thousands grouping under en-US), so
+    /// that case is resolved first. Then the current culture is tried before invariant:
+    /// de-DE "1.234" means 1234 and "1.234,5" means 1234.5, while invariant still reads
+    /// en-US "1.234" as 1.234 regardless of the ambient culture - the same
+    /// try-current-then-invariant rule WatchlistViewModel uses for numeric inputs.
     /// </summary>
     private static double? Parse(string value)
     {
-        var text = value.Contains(',') && !value.Contains('.')
-            ? value.Replace(',', '.')
-            : value;
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var result)
-            && double.IsFinite(result)
-                ? result
-                : null;
+        var text = value.Trim();
+        double result;
+        if (text.Contains(',') && !text.Contains('.'))
+        {
+            var normalized = text.Replace(',', '.');
+            if (double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out result)
+                && double.IsFinite(result))
+                return result;
+        }
+        // Number (not Float) admits the group separators a spreadsheet writes, so a
+        // de-DE "1.234" is not silently read as the invariant decimal 1.234.
+        if (double.TryParse(text, NumberStyles.Number, CultureInfo.CurrentCulture, out result)
+            && double.IsFinite(result))
+            return result;
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out result)
+            && double.IsFinite(result))
+            return result;
+        return null;
     }
 
     

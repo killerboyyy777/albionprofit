@@ -146,7 +146,7 @@ public sealed class SweepScaleIndexesTests
             source);
         // Completion task the rebuild/read paths await.
         Assert.Contains("public Task? BackfillTask", source);
-        Assert.Contains("Task.Run(BackfillOnWorkerAsync", source);
+        Assert.Contains("Task.Run(() => BackfillOnWorkerAsync(token)", source);
         Assert.Contains("if (backfill is not null) await backfill.ConfigureAwait(false);", source);
         // Pending predicate is restricted to resolvable rows; the old synchronous
         // UPDATE (and its "changed = true" bookkeeping) is gone from MigrateSchema.
