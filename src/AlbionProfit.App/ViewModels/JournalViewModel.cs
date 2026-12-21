@@ -360,25 +360,30 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
         // KPIs must cover every entry, not just the currently loaded page. Run the
         // whole read off the dispatcher: with synchronous SQLite reads the row loop
         // used to materialize 100k JournalDetail rows on the UI thread (~1.25 s on
-        // first open, 0.3–1.05 s on later refreshes). Only the Reset below marshals
-        // back. Paging, filters and the KPI summary are unchanged.
+        // first open, 0.3–1.05 s on later refreshes). Only the batched grid fill
+        // below runs back on the UI thread. Paging, filters and the KPI summary are
+        // unchanged.
         var (rows, summary) = await Task.Run(
                 () => LoadPageAsync(AppServices.JournalService, filter, query.Limit, cancellationToken),
                 cancellationToken)
             .ConfigureAwait(true);
         if (!IsCurrentRefresh(query, cancellationToken)) return;
-        UiDispatch.Invoke(() =>
-        {
-            // Check again at apply time: a newer refresh may have started while this
-            // result was waiting for the dispatcher.
-            if (!IsCurrentRefresh(query, cancellationToken)) return;
-            Rows.ResetWith(rows);
-            RowsView.Refresh();
-            HasMore = query.HasMore(rows.Count);
-            Summary = summary;
-            ShowEmptyState = Rows.Count == 0;
-            Status = $"{Rows.Count} entries · {period} · {character}";
-        });
+        // Before: one Rows.ResetWith of all 500 rows in a single dispatcher turn
+        // blocked the first Journal open 303–353 ms. After: clear once, then fill in
+        // 100-row batches yielding the dispatcher between them. All rows, the summary
+        // and paging stay identical.
+        await GridRowChunker.ApplyAsync(
+                Rows, rows, GridRowChunker.YieldToDispatcherAsync,
+                () => IsCurrentRefresh(query, cancellationToken), cancellationToken)
+            .ConfigureAwait(true);
+        // Check again at apply time: a newer refresh may have started while this
+        // result was waiting through the batched fill.
+        if (!IsCurrentRefresh(query, cancellationToken)) return;
+        RowsView.Refresh();
+        HasMore = query.HasMore(rows.Count);
+        Summary = summary;
+        ShowEmptyState = Rows.Count == 0;
+        Status = $"{Rows.Count} entries · {period} · {character}";
     }
 
     /// <summary>
@@ -540,4 +545,55 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
 
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+/// <summary>
+/// Fills a grid collection in bounded batches, yielding the dispatcher between them
+/// so the UI can paint. The target is cleared once and refilled in source order, so the
+/// final contents are identical to a single ResetWith. Shared by the three first-activation
+/// grid view models (journal, storage history and loot).
+///
+/// Timing notes: before chunking, the first grid open blocked the dispatcher for
+/// 303–440 ms in a single ResetWith; after, at most BatchSize rows are applied per turn.
+/// </summary>
+internal static class GridRowChunker
+{
+    /// <summary>Rows applied per dispatcher turn (one fifth of the 500-row grid page).</summary>
+    internal const int BatchSize = 100;
+
+    /// <summary>
+    /// Clears <paramref name="target"/> once and appends <paramref name="source"/> in
+    /// batches. <paramref name="betweenBatches"/> receives the cumulative row count
+    /// after each batch and must hand control back to the UI thread; tests use it to
+    /// observe the batch boundaries. A result superseded mid-fill stops early - the
+    /// newer refresh will reset the grid again.
+    /// </summary>
+    internal static async Task ApplyAsync<T>(
+        ObservableCollection<T> target,
+        IReadOnlyList<T> source,
+        Func<int, Task> betweenBatches,
+        Func<bool> isCurrent,
+        CancellationToken cancellationToken = default)
+    {
+        target.Clear();
+        for (var offset = 0; offset < source.Count; offset += BatchSize)
+        {
+            if (!isCurrent() || cancellationToken.IsCancellationRequested) return;
+            var end = Math.Min(offset + BatchSize, source.Count);
+            for (var i = offset; i < end; i++) target.Add(source[i]);
+            // Task.Yield captures the current SynchronizationContext (the WPF
+            // dispatcher), so queued input and rendering run before the next batch.
+            await betweenBatches(target.Count).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>
+    /// Production hand-off: yield to the dispatcher between batches. With no WPF
+    /// application (unit tests) there is nothing to paint, so complete inline and
+    /// keep the fill deterministic - the same headless rule UiDispatch uses.
+    /// </summary>
+    internal static Task YieldToDispatcherAsync(int _) =>
+        Application.Current is null ? Task.CompletedTask : YieldCoreAsync();
+
+    private static async Task YieldCoreAsync() => await Task.Yield();
 }

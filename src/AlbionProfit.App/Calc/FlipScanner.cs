@@ -132,6 +132,7 @@ public sealed class FlipScanner
                 Premium = profile.Premium,
                 TaxRate = profile.Premium ? Math.Min(account.DefaultTaxRate, 0.04) : account.DefaultTaxRate,
                 Gesture = exitGesture,
+                BuyChannel = effective.Buy,
                 TimePerAction = timePerAction,
                 TierCap = candidate.TierCap,
                 EnchantCap = candidate.EnchantCap,

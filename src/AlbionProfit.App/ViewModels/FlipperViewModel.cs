@@ -163,12 +163,17 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
                 .Where(day => day.Buy > 0 && day.Sell > 0)
                 .OrderBy(day => day.Date)
                 .ToArray();
-            // A posted sell order pays the setup fee on the after-tax proceeds, so the
-            // replay's single "tax" rate must include it multiplicatively.
+            // Fees are ADDITIVE on each posted leg's own gross (FlipCalculator.Fees),
+            // never multiplicative on after-tax proceeds. Fold both legs' setup rates
+            // into the replay's single rate by addition.
             var taxRate = AppServices.Premium ? 0.04 : 0.08;
-            var effectiveRate = row.Gesture == ExitGesture.PostSellOrder
-                ? 1d - (1d - taxRate) * (1d - FlipCalculator.SetupFeeRate)
-                : taxRate;
+            var profile = AppServices.ActiveCharacter ?? new CharacterProfile();
+            var channels = TradePreferences.Channels(profile, AppServices.Account, "Flipper");
+            var sellChannel = row.Gesture == ExitGesture.PostSellOrder
+                ? MarketChannel.Order : MarketChannel.Instant;
+            var setupRate = ChannelPricing.SetupFeeRate(channels.Buy)
+                            + ChannelPricing.SetupFeeRate(sellChannel);
+            var effectiveRate = taxRate + setupRate;
             var result = StabilityReplay.Replay(row.BuyPrice, row.SellPrice, effectiveRate, days);
             StabilityText = result.Days == 0 ? "Not enough history for a stability check"
                 : $"Profitable on {result.ProfitableDays}/{result.Days} recent days ({result.HitRate:P0})";

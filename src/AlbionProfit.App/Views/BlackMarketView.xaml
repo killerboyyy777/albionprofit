@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <DockPanel Margin="20">
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
-            <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Black market" />
+            <TextBlock Style="{StaticResource ModuleTitleStyle}" Text="Black Market" />
             <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
                        Text="Caerleon buy to Black Market instant sell, backed by the order book when stale." />
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">

@@ -370,7 +370,8 @@ public static class AppServices
         CaptureBus.Subscribe<MarketOrderEvent>(domainEvent => orderHandler.HandleAsync(domainEvent));
         // AODP gets market orders only; the delegate re-reads the persisted toggle so a
         // settings change takes effect at runtime without restarting capture.
-        AodpUploader = new AodpMarketUploader(new AodpIngest(), () => CaptureSettings.UploadToAodp);
+        AodpUploader = new AodpMarketUploader(new AodpIngest(options: aodpOptions),
+            () => CaptureSettings.UploadToAodp);
         AodpUploader.Subscribe(CaptureBus);
         CaptureBus.Subscribe<TradeEvent>(domainEvent => TradeEvents.HandleAsync(domainEvent));
         CaptureBus.Subscribe<LootEvent>(domainEvent => LootEvents.HandleAsync(domainEvent));

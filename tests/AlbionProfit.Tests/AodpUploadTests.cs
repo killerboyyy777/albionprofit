@@ -245,7 +245,7 @@ public sealed class AodpUploadTests
         Assert.Equal(0L, derived.Id);
         Assert.True(derived.EffectiveId > 0);
         Assert.Equal(
-            MarketOrderEvent.DeriveId(derived.Timestamp, derived.ItemId, derived.City,
+            MarketOrderEvent.DeriveId(derived.ItemId, derived.City,
                 Math.Max(derived.SellPrice, derived.BuyPrice)),
             derived.EffectiveId);
         var seenAgain = derived with { Character = "Bob" };
@@ -407,6 +407,199 @@ public sealed class AodpUploadTests
             StringComparison.Ordinal);
     }
 
+    // Finding 1: the PoW endpoints live on the regional PoW host, not the website host.
+    [Fact]
+    public async Task BaseUrlIsOfficialPowHostAndFullFlowUsesIt()
+    {
+        Assert.Equal("https://pow.europe.albion-online-data.com", AodpIngest.BaseUrl);
+
+        var handler = new CapturingPowHandler(request =>
+            request.Method == HttpMethod.Get
+                ? StubHttpHandler.Json("""{"key":"k","wanted":"0"}""")
+                : StubHttpHandler.Json("")); // POST accepted
+        var ingest = new AodpIngest(new HttpClient(handler));
+        const string body = """{"Orders":[]}""";
+
+        await ingest.PublishAsync(AodpIngestTopics.MarketOrders, body);
+
+        var get = Assert.Single(handler.Requests, request => request.Method == HttpMethod.Get);
+        var post = Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post);
+        Assert.Equal($"{AodpIngest.BaseUrl}/pow", get.Url);
+        Assert.Equal($"{AodpIngest.BaseUrl}/pow/{AodpIngestTopics.MarketOrders}", post.Url);
+        Assert.Equal("k", FormValue(post.Body!, "key"));
+        Assert.False(string.IsNullOrEmpty(FormValue(post.Body!, "solution")));
+        Assert.Equal(AodpIngest.EuropeServerId, FormValue(post.Body!, "serverid"));
+        Assert.Equal(body, FormValue(post.Body!, "natsmsg"));
+        Assert.False(string.IsNullOrEmpty(FormValue(post.Body!, "identifier")));
+    }
+
+    // Finding 2: one auction id must never produce two rows, and re-observations
+    // of the same id in a batch must be deduped before JSON is built.
+    [Fact]
+    public async Task BothSidesUseDistinctIdsAndReobservationsAreDeduped()
+    {
+        var ingest = new FakeIngest();
+        var uploader = new AodpMarketUploader(ingest, () => true,
+            batchInterval: TimeSpan.FromMilliseconds(150), maxBatch: 100);
+        try
+        {
+            var expires = DateTimeOffset.UtcNow.AddHours(1);
+            var order = new MarketOrderEvent("T4_BOW", "Bridgewatch", 1, 123, 5, 99, 7,
+                DateTimeOffset.UtcNow, "Alice", 777L, expires);
+            uploader.Observe(order);
+            // Same auction id seen again with a slightly changed price: must not add rows.
+            uploader.Observe(order with
+            {
+                SellPrice = 124, Timestamp = DateTimeOffset.UtcNow.AddSeconds(30)
+            });
+            var orders = await PublishedOrders(ingest);
+
+            Assert.Equal(2, orders.Count);
+            var ids = orders.Select(o => o.GetProperty("Id").GetInt64()).ToArray();
+            Assert.Equal(2, ids.Distinct().Count());
+            Assert.Contains(777L, ids);
+            var request = Assert.Single(orders,
+                o => o.GetProperty("AuctionType").GetString() == "request");
+            Assert.Equal(AodpMarketUploader.SecondarySideId(777L),
+                request.GetProperty("Id").GetInt64());
+            Assert.NotEqual(777L, request.GetProperty("Id").GetInt64());
+
+            // The derived side id is stable and id-unique across re-observations.
+            Assert.Equal(AodpMarketUploader.SecondarySideId(777L),
+                AodpMarketUploader.SecondarySideId(777L));
+            Assert.NotEqual(AodpMarketUploader.SecondarySideId(777L),
+                AodpMarketUploader.SecondarySideId(778L));
+        }
+        finally
+        {
+            await uploader.DisposeAsync();
+        }
+    }
+
+    // Finding 3: PoW is bounded by cancellation, not a near-difficulty attempt cap.
+    [Fact]
+    public async Task ImpossiblePowChallengeStopsOnCancellation()
+    {
+        var wanted = new string('0', 600); // longer than the 512 digest bits: never solvable
+        var handler = new StubHttpHandler(request =>
+            request.RequestUri!.AbsolutePath == "/pow"
+                ? StubHttpHandler.Json($$"""{"key":"k","wanted":"{{wanted}}"}""")
+                : StubHttpHandler.Error(HttpStatusCode.InternalServerError));
+        var ingest = new AodpIngest(new HttpClient(handler));
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ingest.PublishAsync(AodpIngestTopics.MarketOrders, """{"Orders":[]}""", cancellation.Token));
+
+        Assert.Single(handler.Requests); // no POST: the challenge was never solved
+    }
+
+    // Finding 4: serverid follows AodpOptions.Server (west/Americas 1, east/Asia 2, Europe 3).
+    [Fact]
+    public async Task ServerIdIsDerivedFromAodpOptionsServer()
+    {
+        var cases = new (string Server, string ServerId)[]
+        {
+            ("europe", AodpIngest.EuropeServerId),
+            ("americas", AodpIngest.AmericasServerId),
+            ("west", AodpIngest.AmericasServerId),
+            ("asia", AodpIngest.AsiaServerId),
+            ("east", AodpIngest.AsiaServerId)
+        };
+
+        foreach (var (server, expected) in cases)
+        {
+            Assert.Equal(expected, AodpIngest.ServerIdFor(server));
+            var handler = new CapturingPowHandler(request =>
+                request.Method == HttpMethod.Get
+                    ? StubHttpHandler.Json("""{"key":"k","wanted":"0"}""")
+                    : StubHttpHandler.Json(""));
+            var ingest = new AodpIngest(new HttpClient(handler), new AodpOptions { Server = server });
+
+            await ingest.PublishAsync(AodpIngestTopics.MarketOrders, """{"Orders":[]}""");
+
+            var post = Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post);
+            Assert.Equal(expected, FormValue(post.Body!, "serverid"));
+        }
+    }
+
+    // Finding 5: an @N level above the official byte field is malformed and skipped.
+    [Fact]
+    public async Task OverlongEnchantmentIsSkipped()
+    {
+        var ingest = new FakeIngest();
+        var uploader = new AodpMarketUploader(ingest, () => true,
+            batchInterval: TimeSpan.FromMilliseconds(50), maxBatch: 100);
+        try
+        {
+            uploader.Observe(Order("T4_BOW@300", "Bridgewatch", 1, 123, 5, 0, 0));
+            uploader.Observe(Order("T4_SWORD@2", "Lymhurst", 1, 99, 2, 0, 0));
+            var orders = await PublishedOrders(ingest);
+
+            var order = Assert.Single(orders);
+            Assert.Equal("T4_SWORD@2", order.GetProperty("ItemTypeId").GetString());
+            Assert.Equal(2, order.GetProperty("EnchantmentLevel").GetInt32());
+            Assert.DoesNotContain("T4_BOW@300", string.Join(",", orders.Select(o => o.GetRawText())));
+
+            Assert.False(AodpItemId.IsValidLevel(AodpItemId.Split("T4_BOW@300").EnchantmentLevel));
+        }
+        finally
+        {
+            await uploader.DisposeAsync();
+        }
+    }
+
+    // Finding 6: a batch whose orders were all skipped is not POSTed at all.
+    [Fact]
+    public async Task AllSkippedBatchIsNotPublished()
+    {
+        var ingest = new FakeIngest();
+        var uploader = new AodpMarketUploader(ingest, () => true,
+            batchInterval: TimeSpan.FromMilliseconds(20), maxBatch: 100);
+        try
+        {
+            uploader.Observe(Order("T4_BOW", "Atlantis", 1, 123, 5, 0, 0)); // unknown city
+            uploader.Observe(new MarketOrderEvent("T4_SWORD", "Lymhurst", 1, 99, 2, 0, 0,
+                DateTimeOffset.UtcNow, "Alice", 1L, null)); // no real expiry
+            uploader.Observe(Order("T4_CLOTH@300", "Martlock", 1, 50, 2, 0, 0)); // bad enchantment
+            await Task.Delay(200);
+
+            Assert.Equal(0, ingest.Calls);
+            Assert.Empty(ingest.Published);
+            Assert.Equal(0, uploader.PublishedCount);
+            Assert.Equal(0, uploader.FailedCount);
+        }
+        finally
+        {
+            await uploader.DisposeAsync();
+        }
+    }
+
+    // Finding 14: re-observing an order must reuse its derived id.
+    [Fact]
+    public void DerivedIdIgnoresCaptureTimestamp()
+    {
+        var at = new DateTimeOffset(2026, 12, 21, 11, 0, 0, TimeSpan.Zero);
+        var first = new MarketOrderEvent("T4_BOW", "Bridgewatch", 1, 123, 5, 0, 0, at, "Alice");
+        var seenAgain = first with
+        {
+            Timestamp = at.AddMinutes(45), Character = "Bob"
+        };
+
+        Assert.Equal(first.EffectiveId, seenAgain.EffectiveId);
+        Assert.Equal(MarketOrderEvent.DeriveId(first.ItemId, first.City, 123), first.EffectiveId);
+    }
+
+    private static string? FormValue(string body, string key)
+    {
+        foreach (var pair in body.Split('&'))
+        {
+            var parts = pair.Split('=', 2);
+            if (parts[0] == key) return Uri.UnescapeDataString(parts[1]);
+        }
+        return null;
+    }
+
     private static MarketOrderEvent Order(string item, string city, int quality,
         long sellPrice, long sellAmount, long buyPrice, long buyAmount,
         long id = 0, DateTimeOffset? expires = null) =>
@@ -435,6 +628,28 @@ public sealed class AodpUploadTests
         using var timeout = new CancellationTokenSource(timeoutMs);
         while (!condition())
             await Task.Delay(10, timeout.Token).ConfigureAwait(false);
+    }
+
+    private sealed class CapturingPowHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, HttpResponseMessage> _responder;
+        private readonly object _sync = new();
+
+        public CapturingPowHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) =>
+            _responder = responder;
+
+        public List<(HttpMethod Method, string Url, string? Body)> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = request.Content is null
+                ? null
+                : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            lock (_sync)
+                Requests.Add((request.Method, request.RequestUri!.AbsoluteUri, body));
+            return _responder(request);
+        }
     }
 
     private sealed class FakeIngest : IAodpIngest

@@ -160,14 +160,17 @@ public sealed class WaveSourcedIslandTests
     // --- 3: animals ------------------------------------------------------------------------
 
     [Fact]
-    public void AnimalProductIsNinePlusTenPercentInItsBonusCity()
+    public void AnimalProductsScaleFromNinePerTwentyTwoHoursToEighteenPerCycle()
     {
+        // Before: a 44 h livestock cycle booked 9 products (9 per 44 h) - half the wiki rate.
+        // After: 9 products per 22 h × (44 / 22) = 18 per cycle, +10% in the bonus city.
         var away = Run("T3_FARM_CHICKEN_BABY", NeutralCityFor("T3_FARM_CHICKEN_BABY"));
-        Assert.Equal(9d, away.AnimalProductYield, 6);
+        Assert.Equal(18d, away.AnimalProductYield, 6);
 
         var home = Run("T3_FARM_CHICKEN_BABY", "Fort Sterling");
-        Assert.Equal(9d * 1.10, home.AnimalProductYield, 6);
-        Assert.Equal(IslandCatalog.AnimalProductPerCycle, 9d);
+        Assert.Equal(18d * 1.10, home.AnimalProductYield, 6);
+        Assert.Equal(9d, IslandCatalog.AnimalProductPerCycle); // still the per-22 h rate
+        Assert.Equal(22d, IslandCatalog.AnimalProductHours);
     }
 
     [Fact]
@@ -201,6 +204,78 @@ public sealed class WaveSourcedIslandTests
         var premium = Run("T3_FARM_CHICKEN_BABY", "Fort Sterling", premium: true);
         Assert.Equal(24d / IslandCatalog.PremiumAnimalGrowthHours, premium.CyclesPerDay, 6);
         Assert.Equal(2 * plain.CyclesPerDay, premium.CyclesPerDay, 6);
+    }
+
+    [Fact]
+    public void T8CowUsesTheFixedFortyFourHourLivestockCycle()
+    {
+        var cow = IslandCatalog.Find("T8_FARM_COW_BABY")!;
+        var horse = IslandCatalog.Find("T8_FARM_HORSE_BABY")!;
+
+        // Before: livestock used the mount tier table -> cow 284 h, 24/284 cycles/day.
+        // After: all farm animals grow in 44 h (22 h Premium) -> 24/44 cycles/day.
+        Assert.Equal(44d, cow.CycleHours);
+        Assert.Equal(24d / 44d, cow.CyclesPerDay, 6);
+        Assert.Equal(24d / IslandCatalog.PremiumAnimalGrowthHours,
+            Run("T8_FARM_COW_BABY", "Martlock", premium: true).CyclesPerDay, 6);
+
+        // Mounts are the ONLY animals whose growth scales by tier: 44/92/140/188/236/284 h.
+        Assert.Equal(284d, horse.CycleHours);
+        Assert.Equal(24d / 284d, horse.CyclesPerDay, 6);
+        Assert.Equal(284d, IslandCatalog.GrowthHoursFor(8));
+        Assert.Equal(44d, IslandCatalog.GrowthHoursFor(3));
+    }
+
+    [Fact]
+    public void AnimalProductAndMeatIdsAreInTheViewAndCollectorPriceUniverses()
+    {
+        var root = RepoRoot;
+        var vm = File.ReadAllText(Path.Combine(root, "src/AlbionProfit.App/ViewModels/IslandViewModel.cs"));
+        var collector = File.ReadAllText(Path.Combine(root, "src/AlbionProfit.App/Calc/OpportunityCollector.cs"));
+        // Before: the price universe held only Id/OutputId/earthworm, so eggs/milk and
+        // meat were never requested and their revenue was always zero in the app.
+        Assert.Contains("activity.ProductItemId", vm);
+        Assert.Contains("activity.MeatItemId", vm);
+        Assert.Contains("activity.ProductItemId", collector);
+        Assert.Contains("activity.MeatItemId", collector);
+    }
+
+    [Fact]
+    public void EggsAndMeatRevenueIsBookedWhenTheirPricesAreProvided()
+    {
+        // Before (T3_EGG/T3_MEAT absent from prices): both revenues 0. After: priced.
+        var without = Run("T3_FARM_CHICKEN_BABY", "Fort Sterling");
+        Assert.Equal(0, without.AnimalProductRevenue);
+        Assert.Equal(0, without.MeatRevenue);
+
+        var withPrices = new Dictionary<string, long>(Prices)
+        {
+            ["T3_EGG"] = 100,
+            ["T3_MEAT"] = 200
+        };
+        var result = Run("T3_FARM_CHICKEN_BABY", "Fort Sterling", prices: withPrices);
+        // 18 products × 1.10 city bonus × 100 = 1,980 (old per-cycle model: 9.9 × 100 = 990).
+        Assert.Equal(19.8 * 100, result.AnimalProductRevenue, 6);
+        // 18 meat × 200 = 3,600.
+        Assert.Equal(18 * 200, result.MeatRevenue, 6);
+    }
+
+    [Fact]
+    public void OffspringArePricedOnTheSellLegNotTheBuyLeg()
+    {
+        var buyPrices = new Dictionary<string, long>(Prices); // baby = 5,000 on the buy leg
+        var sellPrices = new Dictionary<string, long>(buyPrices)
+        {
+            ["T3_FARM_CHICKEN_BABY"] = 7_000 // same baby animal, sold on the sell leg
+        };
+        IslandResult RunWithSellLeg() => IslandCalculator.Calculate(new IslandInput(
+            "T3_FARM_CHICKEN_BABY", "Fort Sterling", false, 0, 1, 30_000, buyPrices,
+            IslandCity: "Fort Sterling", PostSell: false, SellPrices: sellPrices));
+
+        // Before: offspring valued at the 5,000 buy price -> 1.4 × 5,000 = 7,000.
+        Assert.Equal(1.40 * 5_000, Run("T3_FARM_CHICKEN_BABY", "Fort Sterling").OffspringRevenue, 6);
+        // After: offspring valued at the 7,000 sell price -> 1.4 × 7,000 = 9,800.
+        Assert.Equal(1.40 * 7_000, RunWithSellLeg().OffspringRevenue, 6);
     }
 
     // --- 4: herbs and bonus cities ---------------------------------------------------------

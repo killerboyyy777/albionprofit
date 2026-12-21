@@ -15,7 +15,10 @@ public sealed record IslandInput(
     bool PostSell = true,
     MarketChannel? BuyChannel = null,
     MarketChannel? SellChannel = null,
-    bool PremiumDoublesEarthworms = false)
+    bool PremiumDoublesEarthworms = false,
+    /// <summary>Sell-leg prices (chosen city/channel) for inputs that are also sold, e.g. offspring.
+    /// Falls back to <see cref="Prices"/> when absent so simple callers stay valid.</summary>
+    IReadOnlyDictionary<string, long>? SellPrices = null)
 {
     public bool BuyHere => Pool == "here" || Pool == "any";
 }
@@ -155,14 +158,20 @@ public static class IslandCalculator
             var productBonus = activity.BonusCities.Any(city =>
                 string.Equals(input.IslandCity, city, StringComparison.OrdinalIgnoreCase))
                 ? IslandCatalog.CityYieldBonus : 0d;
-            animalProductYield = IslandCatalog.AnimalProductPerCycle * (1d + productBonus);
+            // The wiki rate is 9 products per 22 h, not per growth cycle: a 44 h
+            // livestock cycle produces 18. Premium changes cycles/day, not CycleHours.
+            animalProductYield = IslandCatalog.AnimalProductPerCycle
+                                 * (activity.CycleHours / IslandCatalog.AnimalProductHours)
+                                 * (1d + productBonus);
             meatYield = IslandCatalog.MeatPerAnimal;
             offspringYield = activity.OffspringYield;
             if (!string.IsNullOrEmpty(activity.ProductItemId)
                 && input.Prices.TryGetValue(activity.ProductItemId, out var productPrice) && productPrice > 0)
                 animalProductRevenue = animalProductYield * productPrice;
-            // Offspring are baby animals, so their price is the seed/baby price of this row.
-            if (input.Prices.TryGetValue(activity.Id, out var babyPrice) && babyPrice > 0)
+            // Offspring are a SALE of baby animals, so they take the row's sell-leg price
+            // (sell city/channel). The buy-leg price in Prices is the cost of the seed/baby.
+            var sellPrices = input.SellPrices ?? input.Prices;
+            if (sellPrices.TryGetValue(activity.Id, out var babyPrice) && babyPrice > 0)
                 offspringRevenue = offspringYield * babyPrice;
             if (!string.IsNullOrEmpty(activity.MeatItemId)
                 && input.Prices.TryGetValue(activity.MeatItemId, out var meatPrice) && meatPrice > 0)

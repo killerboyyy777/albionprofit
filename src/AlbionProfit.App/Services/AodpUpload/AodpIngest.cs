@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AlbionProfit.App.Capture;
+using AlbionProfit.App.Data;
 
 namespace AlbionProfit.App.Services.AodpUpload;
 
@@ -15,20 +16,16 @@ namespace AlbionProfit.App.Services.AodpUpload;
 /// </summary>
 public sealed class AodpIngest : IAodpIngest
 {
-    // Documented at albion-online-data.com/developer. The official client treats
-    // "https+pow://albion-online-data.com" as the HTTPS host below; its regional
-    // placeholder may be swapped for pow.europe.albion-online-data.com, but the
-    // endpoint used here is the documented one.
-    public const string BaseUrl = "https://albion-online-data.com";
+    // The proof-of-work endpoints live on the regional PoW host, not on the
+    // website host. GET https://albion-online-data.com/pow redirects to www and
+    // returns 500; the official EU PoW host answers 200 with {wanted,key}.
+    public const string BaseUrl = "https://pow.europe.albion-online-data.com";
 
-    // Europe server id = 3, sourced from ao-data/albiondata-client,
-    // client/albion_state.go GetServer(): the 193.169.238.* EU game-server IP
-    // range sets AODataServerID = 3 (west = 1, east = 2).
+    // serverid is derived from AodpOptions.Server (GetServer() in the official
+    // albiondata-client): west/Americas = 1, east/Asia = 2, Europe = 3.
+    public const string AmericasServerId = "1";
+    public const string AsiaServerId = "2";
     public const string EuropeServerId = "3";
-
-    // A malformed "wanted" must not spin the CPU forever; the client's own
-    // difficulty is small, so this is a generous safety ceiling.
-    private const int MaxPowAttempts = 2_000_000;
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -36,12 +33,26 @@ public sealed class AodpIngest : IAodpIngest
     };
 
     private readonly HttpClient _http;
+    private readonly string _serverId;
 
-    /// <summary>Allows an injected HttpClient (tests / custom timeout). Default timeout is 30 s.</summary>
-    public AodpIngest(HttpClient? http = null)
+    /// <summary>
+    /// Allows an injected HttpClient (tests / custom timeout) and an optional
+    /// <see cref="AodpOptions"/> whose Server selects the AODP serverid. When no
+    /// options are supplied the default (Europe) server id is used.
+    /// </summary>
+    public AodpIngest(HttpClient? http = null, AodpOptions? options = null)
     {
         _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        _serverId = ServerIdFor(options?.Server);
     }
+
+    /// <summary>Maps the configured server label to the numeric AODP serverid.</summary>
+    public static string ServerIdFor(string? server) => server?.Trim().ToLowerInvariant() switch
+    {
+        "west" or "americas" or "america" => AmericasServerId,
+        "east" or "asia" => AsiaServerId,
+        _ => EuropeServerId
+    };
 
     public async Task PublishAsync(string topic, string json, CancellationToken cancellationToken = default)
     {
@@ -59,7 +70,7 @@ public sealed class AodpIngest : IAodpIngest
         {
             ["key"] = pow.Key,
             ["solution"] = solution,
-            ["serverid"] = EuropeServerId,
+            ["serverid"] = _serverId,
             ["natsmsg"] = json,
             ["identifier"] = Guid.NewGuid().ToString("N")
         });
@@ -96,6 +107,8 @@ public sealed class AodpIngest : IAodpIngest
     /// Mirrors client/uploader_http_pow.go solvePow: try random 16-byte hex values
     /// in "aod^&lt;hex&gt;^&lt;key&gt;", SHA-256 the challenge, then compare the
     /// leading bits of the HEX STRING's ASCII bytes (MSB-first) with "wanted".
+    /// Like the official client there is no attempt cap: a malformed "wanted" is
+    /// bounded only by cancellation, which is checked on every attempt.
     /// </summary>
     private static string SolvePow(PowChallenge pow, CancellationToken cancellationToken)
     {
@@ -103,7 +116,7 @@ public sealed class AodpIngest : IAodpIngest
         var wantedLength = wanted.Length;
         var random = new byte[16];
 
-        for (var attempt = 0; attempt < MaxPowAttempts; attempt++)
+        while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
             RandomNumberGenerator.Fill(random);
@@ -123,8 +136,6 @@ public sealed class AodpIngest : IAodpIngest
             if (string.Equals(bits.ToString(), wanted, StringComparison.Ordinal))
                 return solution;
         }
-
-        throw new InvalidOperationException("Could not solve AODP proof of work within the attempt limit.");
     }
 
     private sealed class PowChallenge

@@ -54,7 +54,12 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
     {
         if (_activated) return;
         _activated = true;
-        _ = InitializeAsync();
+        // Before: InitializeAsync ran weights reload, preset refresh and the full
+        // recalculate synchronously inside Activate, blocking first tab paint
+        // 194–336 ms. After: let the tab render and queue the work for a later
+        // dispatcher turn. Results and status still arrive through the same
+        // generation-guarded passes, so a character switch during the defer is safe.
+        UiDispatch.BeginInvoke(() => _ = InitializeAsync());
     }
 
     private async Task InitializeAsync()

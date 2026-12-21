@@ -139,6 +139,94 @@ public sealed class WaveSourcedTradeTests
         Assert.Equal(150, instant.Profit - posted.Profit); // ceil(6000 * 0.025) = 150
     }
 
+    // --- Finding 11: the posted buy leg pays its own setup fee ---------------------
+
+    [Fact]
+    public async Task EnchantPostedBuyLegChargesItsOwnSetupFee()
+    {
+        var data = await LoadCraftCatalogAsync();
+        var prices = new Dictionary<string, long>
+        {
+            ["T4_2H_BOW"] = 1000, ["T4_2H_BOW@1"] = 6000, ["T4_RUNE"] = 10
+        };
+        var instantBuy = EnchantCalculator.CalculateStep("T4_2H_BOW", "T4_2H_BOW@1", prices, data, false,
+            options: EnchantTradeOptions.Default);
+        var postedBuy = EnchantCalculator.CalculateStep("T4_2H_BOW", "T4_2H_BOW@1", prices, data, false,
+            options: new EnchantTradeOptions(MarketChannel.Order, MarketChannel.Instant));
+
+        // Before: no buy fee -> 6000 - 480 tax - 1000 base - 3840 runes = 680.
+        // After: ceil((1000 + 3840) × 2.5%) = 121 -> 559.
+        Assert.Equal(680, instantBuy.Profit);
+        Assert.Equal(559, postedBuy.Profit);
+        Assert.Equal(121, instantBuy.Profit - postedBuy.Profit);
+
+        // The chain charges the same fee on the whole input spend (base + all resources).
+        var allPrices = new Dictionary<string, long>(prices)
+        {
+            ["T4_2H_BOW@2"] = 12000, ["T4_2H_BOW@3"] = 20000,
+            ["T4_SOUL"] = 20, ["T4_RELIC"] = 30
+        };
+        var chainInstant = EnchantCalculator.CalculateChain("T4_2H_BOW", allPrices, data, false);
+        var chainPosted = EnchantCalculator.CalculateChain("T4_2H_BOW", allPrices, data, false,
+            options: new EnchantTradeOptions(MarketChannel.Order, MarketChannel.Instant));
+        // Input spend = 1000 + 384×10 + 384×20 + 0×30 = 12,520; ceil(×2.5%) = 313.
+        Assert.Equal(313, chainInstant.TotalProfit - chainPosted.TotalProfit);
+    }
+
+    // --- Finding 12: a posted buy leg pays a setup fee -----------------------------
+
+    [Fact]
+    public void PostedBuyLegPaysSetupFeeInCostAndRejectCheck()
+    {
+        var input = new FlipInput
+        {
+            ItemId = ItemId, BuyCity = "Bridgewatch", SellCity = "Black Market",
+            BuyPrice = 1000, SellPrice = 1200,
+            BuyPriceAt = Now, SellPriceAt = Now,
+            Filters = new FlipFilterOptions { MaxPriceAge = TimeSpan.Zero, MinVolume7d = 0, TrollMultiple = 1 }
+        };
+        var instant = FlipCalculator.Calculate(input, Now);
+        var posted = FlipCalculator.Calculate(input with { BuyChannel = MarketChannel.Order }, Now);
+
+        // Before: the buy leg was never charged -> 1200 - 96 tax - 1000 = 104 net.
+        // After: ceil(1000 × 2.5%) = 25 -> 79 net.
+        Assert.Equal(0, instant.BuySetupFee);
+        Assert.Equal(25, posted.BuySetupFee);
+        Assert.Equal(104, instant.NetProfit);
+        Assert.Equal(79, posted.NetProfit);
+
+        // A marginal flip is rejected once the buy fee joins the cost basis.
+        var marginal = input with { SellPrice = 1096 };
+        Assert.True(FlipCalculator.Calculate(marginal, Now).IsAllowed); // 1096 - 88 - 1000 = 8
+        Assert.Equal("No net profit",
+            FlipCalculator.Calculate(marginal with { BuyChannel = MarketChannel.Order }, Now).RejectReason);
+
+        // The scanner forwards the chosen buy channel to the calculator.
+        var scanner = File.ReadAllText(Path.Combine(RepoRoot, "src/AlbionProfit.App/Calc/FlipScanner.cs"));
+        Assert.Contains("BuyChannel = effective.Buy", scanner);
+    }
+
+    // --- Finding 13: stability replay folds fees additively -----------------------
+
+    [Fact]
+    public void StabilityReplayUsesAdditiveFeeRateInsteadOfMultiplicative()
+    {
+        // Before: 1 - (1 - 0.08)(1 - 0.025) = 1 - 0.92×0.975 = 0.103.
+        // After: 0.08 + 0.025 = 0.105 (tax plus each posted leg's setup rate).
+        const double tax = 0.08;
+        const double setup = FlipCalculator.SetupFeeRate;
+        var multiplicative = 1d - (1d - tax) * (1d - setup);
+        var additive = tax + setup;
+        Assert.Equal(0.103, multiplicative, 6);
+        Assert.Equal(0.105, additive, 6);
+        Assert.True(additive > multiplicative);
+
+        var vm = File.ReadAllText(Path.Combine(RepoRoot, "src/AlbionProfit.App/ViewModels/FlipperViewModel.cs"));
+        Assert.DoesNotContain("(1d - taxRate) * (1d - FlipCalculator.SetupFeeRate)", vm);
+        Assert.Contains("var effectiveRate = taxRate + setupRate;", vm);
+        Assert.Contains("ChannelPricing.SetupFeeRate(channels.Buy)", vm);
+    }
+
     // --- Per-calculator channels/cities and live-vs-snapshot pricing ---------------
 
     [Fact]
@@ -211,6 +299,18 @@ public sealed class WaveSourcedTradeTests
     }
 
     // --- Fixtures -------------------------------------------------------------------
+
+    private static string RepoRoot
+    {
+        get
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "AlbionProfit.sln")))
+                dir = dir.Parent;
+            if (dir is null) throw new DirectoryNotFoundException("Repo root not found from " + AppContext.BaseDirectory);
+            return dir.FullName;
+        }
+    }
 
     private static string ClothItems() =>
         "[{\"UniqueName\":\"" + ItemId + "\",\"LocalizedNames\":{\"EN-US\":\"Cloth\"}}]";

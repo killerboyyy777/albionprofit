@@ -19,6 +19,7 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
     private readonly SemaphoreSlim _snapshotGate = new(1, 1);
 
     private bool _activated;
+    private int _refreshGeneration;
     private string _container = "";
     private string _city = AllCities;
     private string _item = "";
@@ -102,6 +103,7 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
 
     private async Task RefreshAsync()
     {
+        var generation = Interlocked.Increment(ref _refreshGeneration);
         // Resolve every filter once; the grid and the aggregate use identical values.
         var character = AppServices.Sessions.CurrentCharacter;
         var container = string.IsNullOrWhiteSpace(Container) ? null : Container.Trim();
@@ -114,12 +116,17 @@ public sealed class StorageHistoryViewModel : INotifyPropertyChanged, IActivatab
         // so the visible rows and their totals cannot describe different snapshots.
         var (rows, totals) = await ReadStorageSnapshotAsync(character, container, city, item)
             .ConfigureAwait(true);
-        UiDispatch.Invoke(() =>
-        {
-            Rows.ResetWith(rows);
-            RowsView.Refresh();
-            Status = $"Changes: {totals.Changes} | Balance: {totals.LatestBalance:N0} | Period: All time";
-        });
+        // Before: one Rows.ResetWith(rows) on first activation blocked 300–440 ms in a
+        // single dispatcher turn. After: clear once and fill in 100-row batches,
+        // yielding between them. A filter change during the fill supersedes this pass.
+        if (generation != Volatile.Read(ref _refreshGeneration)) return;
+        await GridRowChunker.ApplyAsync(
+                Rows, rows, GridRowChunker.YieldToDispatcherAsync,
+                () => generation == Volatile.Read(ref _refreshGeneration))
+            .ConfigureAwait(true);
+        if (generation != Volatile.Read(ref _refreshGeneration)) return;
+        RowsView.Refresh();
+        Status = $"Changes: {totals.Changes} | Balance: {totals.LatestBalance:N0} | Period: All time";
     }
 
     private async Task<(IReadOnlyList<StorageChange> Rows, StorageTotals Totals)>

@@ -53,12 +53,18 @@ public static class EnchantCalculator
             ? 0
             : requirement.Count * prices.GetValueOrDefault(requirement.ResourceId);
         var known = baseKnown && resourceKnown && enchantedKnown;
-        // Sourced correction 9: each fee rounds up once; a posted sell pays the setup
-        // fee on the after-tax proceeds (multiplicative, not additive).
+        // Sourced correction 9: each fee rounds up once on its OWN gross and is ADDITIVE.
+        // The sell leg pays tax + setup on the enchanted price; the buy leg pays its own
+        // setup on (base + resources) when posted. Nothing is charged on after-tax proceeds.
         var (taxFee, setupFee) = known
             ? FlipCalculator.Fees(enchantedPrice, tax, setupRate)
             : (0d, 0d);
-        var profit = known ? enchantedPrice - taxFee - setupFee - basePrice - resourceCost : 0;
+        var buySetupFee = known
+            ? Math.Ceiling((basePrice + resourceCost) * ChannelPricing.SetupFeeRate(trade.BuyChannel))
+            : 0d;
+        var profit = known
+            ? enchantedPrice - taxFee - setupFee - basePrice - resourceCost - buySetupFee
+            : 0;
         var level = LevelOf(targetKey);
 
         return new EnchantStepResult(targetKey, level, requirement?.ResourceId ?? "", requirement?.Count ?? 0,
@@ -95,9 +101,12 @@ public static class EnchantCalculator
         var trade = options ?? EnchantTradeOptions.Default;
         var (taxFee, setupFee) = FlipCalculator.Fees(final, tax,
             ChannelPricing.SetupFeeRate(trade.SellChannel));
+        // The posted buy leg pays its setup fee on the whole input spend (base + all
+        // resources), rounded up once, exactly like the per-step buy charge.
+        var buySetupFee = Math.Ceiling(cost * ChannelPricing.SetupFeeRate(trade.BuyChannel));
         var allKnown = baseKnown && steps.All(step => step.PricesKnown);
         return new EnchantChainResult(baseId, steps, cost, final,
-            allKnown ? final - taxFee - setupFee - cost : 0, allKnown);
+            allKnown ? final - taxFee - setupFee - cost - buySetupFee : 0, allKnown);
     }
 
     private static int LevelOf(string key)

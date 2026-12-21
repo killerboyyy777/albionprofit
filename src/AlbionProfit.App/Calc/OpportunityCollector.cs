@@ -269,7 +269,11 @@ public sealed class OpportunityCollector
     private async Task AddIslandAsync(List<Opportunity> target, DateTimeOffset now,
         AccountSettings account, string server, CancellationToken ct)
     {
-        var ids = IslandCatalog.Activities.SelectMany(activity => new[] { activity.Id, activity.OutputId })
+        // Eggs/milk and meat are separate sale legs; include their ids or their
+        // revenue is always zero in the optimizer's island opportunities.
+        var ids = IslandCatalog.Activities
+            .SelectMany(activity => new[] { activity.Id, activity.OutputId, activity.ProductItemId, activity.MeatItemId })
+            .Where(id => id.Length > 0)
             .Distinct(StringComparer.Ordinal).ToArray();
         var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, ids, "Bridgewatch", ct).ConfigureAwait(true);
         foreach (var activity in IslandCatalog.Activities)
@@ -277,7 +281,7 @@ public sealed class OpportunityCollector
             try
             {
                 var result = IslandCalculator.Calculate(new IslandInput(activity.Id, "Bridgewatch",
-                    true, 20, 1, 30_000, prices, Premium: AppServices.Premium));
+                    true, 20, 1, 30_000, prices, Premium: AppServices.Premium, SellPrices: prices));
                 Add(target, "Island", activity.IsPasture ? "pasture" : "plot", activity.Id, activity.OutputId,
                     result.TotalIslandProfit, result.SeedCost > 0 ? result.ProfitPerDay / result.SeedCost * 100 : 0,
                     result.ProfitPerDay / 24d, 1, activity.IsPasture ? 4 : 2, now,

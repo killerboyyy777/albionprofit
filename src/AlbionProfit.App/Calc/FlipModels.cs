@@ -86,6 +86,9 @@ public sealed record FlipInput
 
     public ExitGesture Gesture { get; init; } = ExitGesture.FillBuyOrder;
 
+    /// <summary>How the buy leg is executed: a posted buy order pays the 2.5% setup fee.</summary>
+    public MarketChannel BuyChannel { get; init; } = MarketChannel.Instant;
+
     /// <summary>"live" when a captured order supplied either leg, otherwise "snapshot".</summary>
     public string PriceSource { get; init; } = "";
 
@@ -118,9 +121,11 @@ public sealed record FlipResult(
     bool IsAllowed,
     string RejectReason,
     string PriceSource = "snapshot",
-    TimeSpan? PriceAge = null)
+    TimeSpan? PriceAge = null,
+    /// <summary>ceil(buy price × setup rate) for a posted buy leg; 0 for an instant fill.</summary>
+    double BuySetupFee = 0)
 {
-    public double NetRevenue => SellPrice - Tax - SetupFee;
+    public double NetRevenue => SellPrice - Tax - SetupFee - BuySetupFee;
 
     public string Route => SellCity == "Black Market" ? $"{BuyCity} → Black Market" : $"{BuyCity} → {SellCity}";
 }

@@ -309,7 +309,7 @@ public sealed class IslandViewModel : INotifyPropertyChanged
         var channels = profile is null || AppServices.Account is null
             ? MarketChannelPair.Default
             : TradePreferences.Channels(profile, AppServices.Account, CalculatorName);
-        var (prices, missing) = await LoadTradePricesAsync(cities, channels).ConfigureAwait(true);
+        var (prices, sellPrices, missing) = await LoadTradePricesAsync(cities, channels).ConfigureAwait(true);
 
         HasMissingPrices = missing.Length > 0;
         MissingPriceText = string.Join(", ", missing);
@@ -318,7 +318,7 @@ public sealed class IslandViewModel : INotifyPropertyChanged
                 activity.Id, City, Watered, FarmingSpec, Plots, FocusPool, prices,
                 IslandCity: City, Premium: AppServices.Premium,
                 BuyChannel: channels.Buy, SellChannel: channels.Sell,
-                PremiumDoublesEarthworms: PremiumDoublesEarthworms)))
+                PremiumDoublesEarthworms: PremiumDoublesEarthworms, SellPrices: sellPrices)))
             .OrderByDescending(result => result.TotalIslandProfit)
             .ToArray();
 
@@ -351,14 +351,20 @@ public sealed class IslandViewModel : INotifyPropertyChanged
     /// Load both sides of the order book for each trade leg and pick the price each leg
     /// actually trades at. Inputs use the buy city/channel, outputs the sell city/channel.
     /// </summary>
-    private async Task<(IReadOnlyDictionary<string, long> Prices, string[] Missing)> LoadTradePricesAsync(
+    private async Task<(IReadOnlyDictionary<string, long> Prices,
+        IReadOnlyDictionary<string, long> SellPrices, string[] Missing)> LoadTradePricesAsync(
         CityPair cities, MarketChannelPair channels)
     {
         var server = AppServices.Account.Server;
         var activities = IslandCatalog.Activities;
         var inputIds = activities.Select(activity => activity.Id).Distinct(StringComparer.Ordinal).ToArray();
-        var outputIds = activities.Select(activity => activity.OutputId)
-            .Append(IslandCatalog.EarthwormItemId).Distinct(StringComparer.Ordinal).ToArray();
+        // Animal goods (eggs/milk) and butchered meat are separate sales, so their ids
+        // must be part of the price universe or their revenue is silently always zero.
+        var outputIds = activities
+            .SelectMany(activity => new[] { activity.OutputId, activity.ProductItemId, activity.MeatItemId })
+            .Append(IslandCatalog.EarthwormItemId)
+            .Where(id => !string.IsNullOrEmpty(id))
+            .Distinct(StringComparer.Ordinal).ToArray();
         var allIds = inputIds.Concat(outputIds).Distinct(StringComparer.Ordinal).ToArray();
 
         var buyAsks = await SnapshotPrices.LoadAsync(AppServices.Market, server, allIds, cities.Buy).ConfigureAwait(true);
@@ -367,23 +373,31 @@ public sealed class IslandViewModel : INotifyPropertyChanged
         var sellBids = await SnapshotPrices.BuyOrdersAsync(AppServices.Market, server, allIds, cities.Sell).ConfigureAwait(true);
 
         var prices = new Dictionary<string, long>(StringComparer.Ordinal);
+        var sellPrices = new Dictionary<string, long>(StringComparer.Ordinal);
         foreach (var id in allIds)
         {
             var buyPrice = ChannelPricing.PriceFor(channels.Buy, true,
                 buyAsks.GetValueOrDefault(id), buyBids.GetValueOrDefault(id));
             var sellPrice = ChannelPricing.PriceFor(channels.Sell, false,
                 sellAsks.GetValueOrDefault(id), sellBids.GetValueOrDefault(id));
+            sellPrices[id] = sellPrice;
             prices[id] = inputIds.Contains(id) ? buyPrice : sellPrice;
         }
         // Earthworms have no reliable live quote in every city; seed the documented
         // Europe default so the byproduct can still be valued on the sell leg.
         if (prices.TryGetValue(IslandCatalog.EarthwormItemId, out var worm) && worm <= 0)
+        {
             prices[IslandCatalog.EarthwormItemId] = IslandCatalog.EarthwormPriceDefaultEurope;
+            sellPrices[IslandCatalog.EarthwormItemId] = IslandCatalog.EarthwormPriceDefaultEurope;
+        }
 
-        var missing = inputIds.Concat(activities.Select(activity => activity.OutputId))
+        var missing = inputIds
+            .Concat(activities.SelectMany(activity =>
+                new[] { activity.OutputId, activity.ProductItemId, activity.MeatItemId })
+                .Where(id => id.Length > 0))
             .Distinct(StringComparer.Ordinal)
             .Where(id => !prices.TryGetValue(id, out var price) || price <= 0).ToArray();
-        return (prices, missing);
+        return (prices, sellPrices, missing);
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

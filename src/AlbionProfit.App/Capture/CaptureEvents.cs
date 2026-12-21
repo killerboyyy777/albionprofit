@@ -23,13 +23,14 @@ public sealed record MarketOrderEvent(
     /// <summary>
     /// AODP identifies an order by its numeric auction id. A recorded packet can
     /// genuinely omit that id; in that case a stable synthetic id is derived from
-    /// the capture timestamp (Unix seconds), item id, city and best price with
-    /// 64-bit FNV-1a, so the same order observed again hashes to the same value.
-    /// The sign bit is cleared so the result is always a positive long.
+    /// item id, city and best price with 64-bit FNV-1a. The capture timestamp is
+    /// deliberately not part of the hash: re-observing the same order at a later
+    /// time must not mint a new id. The sign bit is cleared so the result is always
+    /// a positive long.
     /// </summary>
-    public static long DeriveId(DateTimeOffset timestamp, string itemId, string city, long price)
+    public static long DeriveId(string itemId, string city, long price)
     {
-        var input = $"{timestamp.ToUnixTimeSeconds()}|{itemId}|{city}|{price}";
+        var input = $"{itemId}|{city}|{price}";
         const ulong offsetBasis = 14695981039346656037UL;
         const ulong prime = 1099511628211UL;
         var hash = offsetBasis;
@@ -46,7 +47,7 @@ public sealed record MarketOrderEvent(
 
     /// <summary>The real auction id when present, otherwise the stable derived id.</summary>
     public long EffectiveId =>
-        Id > 0 ? Id : DeriveId(Timestamp, ItemId, City, Math.Max(SellPrice, BuyPrice));
+        Id > 0 ? Id : DeriveId(ItemId, City, Math.Max(SellPrice, BuyPrice));
 }
 
 public sealed record WalletChangedEvent(string Character, long Silver, DateTimeOffset Timestamp);

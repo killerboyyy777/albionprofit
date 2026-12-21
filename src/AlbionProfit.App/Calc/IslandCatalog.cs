@@ -53,8 +53,14 @@ public static class IslandCatalog
     /// <summary>A matching island gives +10% produce yield (crops, herbs or animal goods).</summary>
     public const double CityYieldBonus = 0.10d;
 
-    /// <summary>Wiki: average animal product (milk, eggs) reduced from 9.5 to 9 per cycle.</summary>
+    /// <summary>
+    /// Wiki: 9 animal products (milk, eggs) per 22 h. The old model booked these once per
+    /// growth cycle (9 per 44 h), halving the real rate; callers scale by CycleHours / 22.
+    /// </summary>
     public const double AnimalProductPerCycle = 9d;
+
+    /// <summary>Period the 9-product animal rate is quoted against (wiki: 9 per 22 h).</summary>
+    public const double AnimalProductHours = 22d;
 
     /// <summary>Wiki: butchering yield reduced to 18 meat per grown animal.</summary>
     public const double MeatPerAnimal = 18d;
@@ -63,23 +69,26 @@ public static class IslandCatalog
     public const double GrownAnimalsPerCycle = 1d;
 
     /// <summary>
-    /// Wiki animal growth hours by tier, T3 through T8: 44, 92, 140, 188, 236, 284.
-    /// The old universal 44 h understated every tier above T3.
+    /// Wiki mount growth hours by tier, T3 through T8: 44, 92, 140, 188, 236, 284.
+    /// Only horses and oxen scale this way; farm animals share a fixed 44 h cycle.
     /// </summary>
-    private static readonly double[] AnimalGrowthHoursByTier = [44d, 92d, 140d, 188d, 236d, 284d];
+    private static readonly double[] MountGrowthHoursByTier = [44d, 92d, 140d, 188d, 236d, 284d];
 
     /// <summary>Product item ids by tier (T3 hen eggs, T4 goat milk, T5 goose eggs, T6 sheep milk,
     /// T7 pigs have no product, T8 cow milk). Wiki farming-products ids.</summary>
     private static readonly string[] LivestockProductItems =
         ["T3_EGG", "T4_MILK", "T5_EGG", "T6_MILK", "", "T8_MILK"];
 
-    /// <summary>Tier-3 aliases kept for callers that document the base case.</summary>
+    /// <summary>
+    /// Wiki: ALL farm animals (hen T3 through cow T8) grow in 44 h, or 22 h with Premium.
+    /// The tier table applies to mounts (horses and oxen) only; it is NOT livestock growth.
+    /// </summary>
     public const double AnimalGrowthHours = 44d;
     public const double PremiumAnimalGrowthHours = 22d;
 
-    /// <summary>Wiki growth hours for a tier; Premium halves them.</summary>
+    /// <summary>Wiki mount growth hours for a tier; Premium halves them.</summary>
     public static double GrowthHoursFor(int tier) =>
-        tier >= 3 && tier <= 8 ? AnimalGrowthHoursByTier[tier - 3] : AnimalGrowthHours;
+        tier >= 3 && tier <= 8 ? MountGrowthHoursByTier[tier - 3] : AnimalGrowthHours;
 
     public static double PremiumGrowthHoursFor(int tier) => GrowthHoursFor(tier) / 2d;
 
@@ -128,7 +137,9 @@ public static class IslandCatalog
     private static IslandActivity Livestock(string baby, string grown, int tier, double feed,
         string productBonusCity)
     {
-        var hours = GrowthHoursFor(tier);
+        // Every farm animal grows in the same 44 h (22 h Premium) regardless of tier;
+        // only mounts use the tier growth table.
+        var hours = AnimalGrowthHours;
         return new IslandActivity(baby, grown, true, tier, GrownAnimalsPerCycle, 24d / hours, hours,
             0.01, 0, 0, feed, false, 0, "", [productBonusCity], false, true,
             LivestockOffspringByTier[tier - 3], LivestockProductItems[tier - 3], $"T{tier}_MEAT");
@@ -136,6 +147,7 @@ public static class IslandCatalog
 
     private static IslandActivity Mount(string baby, string grown, int tier, double feed)
     {
+        // Horses and oxen are the only animals whose growth scales by tier.
         var hours = GrowthHoursFor(tier);
         return new IslandActivity(baby, grown, true, tier, GrownAnimalsPerCycle, 24d / hours, hours,
             0.01, 0, 0, feed, true, 0, "", [], false, false, MountOffspringByTier[tier - 3]);

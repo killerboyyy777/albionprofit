@@ -46,7 +46,7 @@ public sealed class PerfSourcedMathTests
 
         var result = Pasture(ChickenPrices());
         Assert.Equal(1d, result.Yield);
-        Assert.Equal(9d * 1.10, result.AnimalProductYield, 6);
+        Assert.Equal(18d * 1.10, result.AnimalProductYield, 6); // 9 per 22 h over a 44 h cycle
         Assert.Equal(18d, result.MeatYield, 6);
         Assert.Equal(1.40d, result.OffspringYield, 6);
         Assert.Equal(0, result.AnimalProductRevenue); // eggs/meat ignored: no price
@@ -64,29 +64,30 @@ public sealed class PerfSourcedMathTests
     public void PricedEggsAndMeatAreAddedToPastureRevenue()
     {
         var result = Pasture(ChickenPrices(egg: 100, meat: 200));
-        Assert.Equal(9.9d * 100, result.AnimalProductRevenue, 6);
+        // A 44 h livestock cycle yields 18 products (9 per 22 h), plus the 10% city bonus.
+        Assert.Equal(18d * 1.10 * 100, result.AnimalProductRevenue, 6);
         Assert.Equal(18d * 200, result.MeatRevenue, 6);
-        Assert.Equal(7480d + (990d + 3600d) * 0.92, result.ProfitPerCycle, 6);
+        Assert.Equal(7480d + (1980d + 3600d) * 0.92, result.ProfitPerCycle, 6);
     }
 
-    // --- 8: growth hours are per tier --------------------------------------------
+    // --- 8: livestock grow in 44 h; only mounts follow the tier table -------------
 
     [Theory]
-    [InlineData(3, "T3_FARM_CHICKEN_BABY", 44d)]
-    [InlineData(4, "T4_FARM_GOAT_BABY", 92d)]
-    [InlineData(5, "T5_FARM_GOOSE_BABY", 140d)]
-    [InlineData(6, "T6_FARM_SHEEP_BABY", 188d)]
-    [InlineData(7, "T7_FARM_PIG_BABY", 236d)]
-    [InlineData(8, "T8_FARM_COW_BABY", 284d)]
-    public void AnimalGrowthHoursFollowTheTier(int tier, string id, double hours)
+    [InlineData(3, "T3_FARM_CHICKEN_BABY")]
+    [InlineData(4, "T4_FARM_GOAT_BABY")]
+    [InlineData(5, "T5_FARM_GOOSE_BABY")]
+    [InlineData(6, "T6_FARM_SHEEP_BABY")]
+    [InlineData(7, "T7_FARM_PIG_BABY")]
+    [InlineData(8, "T8_FARM_COW_BABY")]
+    public void LivestockGrowInFortyFourHours(int tier, string id)
     {
-        Assert.Equal(hours, IslandCatalog.GrowthHoursFor(tier), 6);
-        Assert.Equal(hours / 2d, IslandCatalog.PremiumGrowthHoursFor(tier), 6);
+        var mountHours = IslandCatalog.GrowthHoursFor(tier);
+        Assert.Equal(mountHours / 2d, IslandCatalog.PremiumGrowthHoursFor(tier), 6);
 
         var activity = IslandCatalog.Find(id)!;
         Assert.Equal(tier, activity.Tier);
-        Assert.Equal(hours, activity.CycleHours, 6);
-        Assert.Equal(24d / hours, activity.CyclesPerDay, 6);
+        Assert.Equal(44d, activity.CycleHours, 6);
+        Assert.Equal(24d / 44d, activity.CyclesPerDay, 6);
     }
 
     // --- 9: setup fee is additive on gross ---------------------------------------

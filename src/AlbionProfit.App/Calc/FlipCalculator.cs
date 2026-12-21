@@ -8,6 +8,7 @@ namespace AlbionProfit.App.Calc;
 /// rounded UP once. They are ADDITIVE on the order's gross value: a 100,000 sale with
 /// 4% tax and a posted order pays 4,000 tax + 2,500 setup and nets 93,500. The earlier
 /// multiplicative model (setup on after-tax proceeds) overstated proceeds and is gone.
+/// A posted BUY leg pays the same 2.5% on its own gross and is charged to cost.
 /// </summary>
 public static class FlipCalculator
 {
@@ -21,14 +22,18 @@ public static class FlipCalculator
         var taxRate = input.Premium ? Math.Min(input.TaxRate, 0.04) : input.TaxRate;
         var setupRate = input.Gesture == ExitGesture.PostSellOrder ? SetupFeeRate : 0d;
         var (tax, setupFee) = Fees(input.SellPrice, taxRate, setupRate);
+        // A posted buy leg pays the same 2.5% setup on its own gross (wiki lists
+        // "Create a Buy Order"). An instant fill pays none.
+        var (_, buySetupFee) = Fees(input.BuyPrice, 0d,
+            ChannelPricing.SetupFeeRate(input.BuyChannel));
 
         var gross = input.SellPrice - (double)input.BuyPrice;
-        var net = gross - tax - setupFee;
+        var net = gross - tax - setupFee - buySetupFee;
         var roi = input.BuyPrice > 0 ? net / input.BuyPrice * 100d : 0d;
         var hours = Math.Max(input.TimePerAction.TotalHours, 1d / 3600d);
         var perHour = net / hours;
 
-        var reject = RejectReason(input, at, tax, setupFee);
+        var reject = RejectReason(input, at, tax, setupFee, buySetupFee);
 
         // The freshest observation drives the visible price age; a captured live order
         // is reported as live, otherwise the row is explicitly a snapshot estimate.
@@ -40,7 +45,7 @@ public static class FlipCalculator
         return new FlipResult(
             input.ItemId, input.BuyCity, input.SellCity, input.Quality, input.Gesture,
             input.BuyPrice, input.SellPrice, gross, tax, setupFee, net, roi, perHour,
-            input.Volume7d, input.Median7d, reject.Length == 0, reject, source, age);
+            input.Volume7d, input.Median7d, reject.Length == 0, reject, source, age, buySetupFee);
     }
 
     /// <summary>
@@ -59,14 +64,16 @@ public static class FlipCalculator
         first is null ? second : second is null ? first
         : (first.Value <= second.Value ? first : second);
 
-    private static string RejectReason(FlipInput input, DateTimeOffset now, double tax, double setupFee)
+    private static string RejectReason(FlipInput input, DateTimeOffset now, double tax,
+        double setupFee, double buySetupFee)
     {
         var filters = input.Filters;
 
         if (input.BuyPrice <= 0 || input.SellPrice <= 0) return "Missing order";
         if (input.Tier > input.TierCap) return "Above tier cap";
         if (input.Enchantment > input.EnchantCap) return "Above enchant cap";
-        if (input.SellPrice - tax - setupFee <= input.BuyPrice) return "No net profit";
+        // The buy-leg fee is part of the cost basis, so a marginal flip can be rejected.
+        if (input.SellPrice - tax - setupFee - buySetupFee <= input.BuyPrice) return "No net profit";
 
         if (filters.MinVolume7d > 0 && input.Volume7d < filters.MinVolume7d) return "Low volume";
 

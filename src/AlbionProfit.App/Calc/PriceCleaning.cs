@@ -64,6 +64,12 @@ public sealed class PriceCleaner
         var capped = ask > cap;
         var value = Math.Min(ask, cap);
         var suspicious = normal > 0 && value < normal * FloorMultiple;
+        if (suspicious)
+            // A below-floor ask is bad data, not a cheap price. No caller reads
+            // Suspicious, so hand calculators 0 (the missing-price state) instead of
+            // letting them treat it as a bargain. Keep the real source label so
+            // diagnostics still say where the rejected ask came from.
+            return new CleanPrice(0, normal, spike, asOf, true, capped, kind.ToString());
         return new CleanPrice(value, normal, spike, asOf, suspicious, capped, kind.ToString());
     }
 

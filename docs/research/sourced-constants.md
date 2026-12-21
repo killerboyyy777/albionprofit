@@ -22,7 +22,8 @@ Official wiki: <https://wiki.albiononline.com>. Values below were checked on 202
 | Animal eggs/milk | 9 per 22 h cycle; +10% in matching city | Island Farms wiki |
 | Animal butcher meat | 18 per animal | Island Farms wiki |
 | Animal offspring | wiki TOTAL column, not base + daily | Island Farms wiki |
-| Animal growth by tier | T3 44 h, T4 92 h, T5 140 h, T6 188 h, T7 236 h, T8 284 h; Premium halves each and cycles per day equal 24 divided by the hours | Island Farms wiki |
+| Livestock growth | Every farm animal T3 to T8 grows in 44 h, 22 h with Premium. Products accrue at 9 per 22 h, so a full cycle yields 18 before city bonus | Island Farms wiki |
+| Mount growth | Horses and oxen scale by tier: T3 44 h, T4 92 h, T5 140 h, T6 188 h, T7 236 h, T8 284 h; Premium halves each | Island Farms wiki |
 | Pasture cycle | One grown animal; products, offspring and meat are priced and sold separately. T3 chicken hand check: 7,000 grown animal plus 1.4 times 5,000 offspring minus 5,000 chick minus 400 feed equals 8,600 gross, or 7,480 net at 8% tax, down from the old 52,560 | Island Farms wiki |
 | Island city default | buy and sell both default to the island's city | Island accessibility |
 
@@ -56,6 +57,7 @@ Official wiki: <https://wiki.albiononline.com>. Values below were checked on 202
 | Sell order (post ask) | lowest standing sell order | Order book model |
 | Default gesture | Instant on both sides | User requirement |
 | Black Market bids | Capped at floor(normal times 2) when read in PriceCleaner.BlackMarket, MarketStore and BlackMarketScanner, not the 1.4x CityAsk cap | Validation item: BM tax 4/8% versus the 0% claim |
+| Below-floor asks | An ask below 0.5 times the normal is returned as missing (value 0) with a suspicious diagnostic, so no calculator prices an item as nearly free | Price cleaning model |
 | Daily bonus | default 0 (featured items only), explicit 10/20 override | Activities window; 9:1 probability note |
 | Exclude `.4` items | documented, quality `.4` supported | Market metadata |
 
