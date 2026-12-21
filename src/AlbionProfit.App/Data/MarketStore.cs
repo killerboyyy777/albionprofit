@@ -277,13 +277,15 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                     payload = excluded.payload,
                     fetched_utc = excluded.fetched_utc,
                     expires_utc = excluded.expires_utc
-                WHERE excluded.fetched_utc > market_cache.fetched_utc;
+                WHERE excluded.fetched_utc >= market_cache.fetched_utc;
                 """;
             command.Parameters.AddWithValue("$key", key);
             command.Parameters.AddWithValue("$payload", payload);
             // Format() emits fixed-width UTC ISO-8601 ("O"), so the WHERE guard above
             // compares fetched times lexicographically = chronologically: a write with
             // an older fetched time cannot overwrite a newer row's payload or timestamp.
+            // >= keeps last-write-wins on an equal (same-instant) fetch time while still
+            // blocking strictly older writes.
             command.Parameters.AddWithValue("$fetched", Format(fetchedAtUtc));
             // Expiry choice (finding 8): keep the newest row's expires_utc. The WHERE
             // guard applies to the WHOLE update, not per column, so a rejected older

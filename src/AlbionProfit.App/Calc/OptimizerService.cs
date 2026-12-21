@@ -46,8 +46,8 @@ public sealed class OptimizerService
             var silver = Normalize(opportunity.SilverPerHour, silverRange);
             var roi = Normalize(opportunity.RoiPercent, roiRange);
             var profit = Normalize(opportunity.ExpectedProfit, profitRange);
-            var riskPenalty = 1 - Normalize(opportunity.Risk, riskRange);
-            var effortPenalty = 1 - Normalize(opportunity.Effort, effortRange);
+            var riskPenalty = Penalty(opportunity.Risk, riskRange);
+            var effortPenalty = Penalty(opportunity.Effort, effortRange);
 
             var contributions = new (string Name, double Value)[]
             {
@@ -89,5 +89,18 @@ public sealed class OptimizerService
         if (double.IsPositiveInfinity(value)) return 1d;
         if (!double.IsFinite(value)) return 0d; // NaN and -infinity are the worst.
         return range.Max > range.Min ? (value - range.Min) / (range.Max - range.Min) : 0.5d;
+    }
+
+    private static double Penalty(double value, (double Min, double Max) range)
+    {
+        // Risk and effort are penalty metrics: the score adds (1 - Normalize), so a
+        // larger value earns a smaller "low risk"/"low effort" bonus. A non-finite
+        // value must never earn that bonus: -Normalize(NaN/-inf) used to become 1
+        // (best) for these terms, so treat every non-finite penalty metric as the
+        // worst slot (0 contribution). +inf normalizes to the range maximum, which
+        // also yields penalty 0, consistent with Normalize. Finite values keep the
+        // original formula, so their ordering and tie stability are unchanged.
+        if (!double.IsFinite(value)) return 0d;
+        return 1d - Normalize(value, range);
     }
 }

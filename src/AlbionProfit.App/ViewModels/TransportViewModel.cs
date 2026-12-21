@@ -352,7 +352,9 @@ public sealed class TransportViewModel : INotifyPropertyChanged
                 TimeSpan.FromHours(Math.Max(0.01, TripHours)), RiskWeight,
                 BuyChannel: BuyChannel, SellChannel: SellChannel, TaxRate: taxRate);
             var result = TransportCalculator.Calculate(route) with { Basis = basis };
-            if (result.Quantity > 0) results.Add(result);
+            // A whole-order rounding loss keeps Quantity=1 but carries a reject reason;
+            // without a column for it the grid would show only a confusing negative Net.
+            if (result.Quantity > 0 && result.RejectReason.Length == 0) results.Add(result);
         }
 
         Rows.Clear();

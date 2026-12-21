@@ -48,7 +48,9 @@ public sealed record TransportResult(
     /// <summary>"snapshot estimate" or "actual cost basis" when captured trades were used.</summary>
     string Basis = "snapshot estimate",
     /// <summary>ceil(quantity × buy price × 2.5%) when the buy leg is a posted bid.</summary>
-    double BuySetupFee = 0);
+    double BuySetupFee = 0,
+    /// <summary>ceil(quantity × sell price × (tax + sell setup rate)) - the single sell-side ceiling Net deducts.</summary>
+    double SellFee = 0);
 
 /// <summary>
 /// Compatibility shim for callers that still ask TransportTax directly. The rule
@@ -210,19 +212,24 @@ public static class TransportCalculator
             // what the wallet or the mount can actually carry.
             while (quantity > 0 && quantity * route.WeightPerUnit > route.CarryWeight) quantity--;
             if (route.Budget > 0)
-                while (quantity > 0 && quantity * route.BuyPrice > route.Budget) quantity--;
+                // The product is a long; promoting it to double loses silver above 2^53
+                // and lets a one-silver overshoot survive. Compare in decimal instead.
+                while (quantity > 0 && (decimal)quantity * (decimal)route.BuyPrice > (decimal)route.Budget) quantity--;
         }
 
         var gross = quantity * (route.SellPrice - (double)route.BuyPrice);
-        // Each fee is rounded UP once for the whole order, not once per unit. Tax and
-        // setup are still reported separately, but the sell-side charges net as ONE
-        // ceiling on their combined rate: two ceilings can jump by two silver when the
-        // price rises by one (ceil(1,000,001 x 4%) + ceil(1,000,001 x 2.5%) = 50,002),
-        // making a higher sell price pay a worse net. The buy leg rounds on its own.
-        var tax = Math.Ceiling(quantity * route.SellPrice * taxRate);
-        var fee = Math.Ceiling(quantity * route.SellPrice * feeRate);
-        var buyFee = Math.Ceiling(quantity * route.BuyPrice * buyFeeRate);
+        // Each fee is rounded UP once for the whole order, not once per unit. The
+        // sell-side charges net as ONE ceiling on their combined rate: two ceilings
+        // can jump by two silver when the price rises by one (ceil(1,000,001 x 4%)
+        // + ceil(1,000,001 x 2.5%) = 50,002), making a higher sell price pay a worse
+        // net. The buy leg rounds on its own.
         var sellFee = Math.Ceiling(quantity * route.SellPrice * (taxRate + feeRate));
+        var buyFee = Math.Ceiling(quantity * route.BuyPrice * buyFeeRate);
+        // The displayed Tax and Fee columns must add up to exactly what Net deducts.
+        // The tax keeps its own ceiling, capped at the combined one; the fee takes the
+        // remainder, so two separate ceilings can never show more than the real charge.
+        var tax = Math.Min(Math.Ceiling(quantity * route.SellPrice * taxRate), sellFee);
+        var fee = sellFee - tax;
         var net = gross - sellFee - buyFee;
         // The estimate is the same trade on unrounded fees: it is the snapshot
         // basis quoted before the once-per-order ceilings distort the margin.
@@ -241,6 +248,6 @@ public static class TransportCalculator
         return new TransportResult(route.From, route.To, route.ItemId, quantity, gross, tax, fee, net,
             net / hours, Math.Max(0, route.RiskWeight), net - route.TeleportFee, budgetOk, reason,
             requiredWeight, route.WeightPerUnit, route.BuyPrice, route.SellPrice,
-            route.BuyChannel, sellChannel, estimatedNet, "snapshot estimate", buyFee);
+            route.BuyChannel, sellChannel, estimatedNet, "snapshot estimate", buyFee, sellFee);
     }
 }
