@@ -68,6 +68,29 @@ public sealed class ConfirmPrecisionResidualTests
     }
 
     [Fact]
+    public void UrlsAreLeftUntouched()
+    {
+        var sanitize = typeof(CaptureLog).GetMethod("SanitizePaths",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        Assert.Equal("see http://example.com/x",
+            (string)sanitize.Invoke(null, ["see http://example.com/x"])!);
+        Assert.Equal("ftp://host/a/b failed",
+            (string)sanitize.Invoke(null, ["ftp://host/a/b failed"])!);
+    }
+
+    [Fact]
+    public void DriveThenUncAreBothRedacted()
+    {
+        var sanitize = typeof(CaptureLog).GetMethod("SanitizePaths",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        var output = (string)sanitize.Invoke(null, [@"C:\one\ and \\server\share\two\"])!;
+        Assert.DoesNotContain("server", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("C:\\", output, StringComparison.Ordinal);
+        Assert.Contains(" and ", output, StringComparison.Ordinal);
+        Assert.Contains("two", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RootOnlyPathsAreFullyRedacted()
     {
         var sanitize = typeof(CaptureLog).GetMethod("SanitizePaths",

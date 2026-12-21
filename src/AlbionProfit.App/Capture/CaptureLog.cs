@@ -37,6 +37,7 @@ public static class CaptureLog
     private static readonly object Gate = new();
     private static readonly bool IsTestHost = DetectTestHost();
 
+    // URLs are passed through unchanged (never rewritten as drive paths); the rest match
     // Windows drive/UNC paths in exception messages. The quoted branch keeps embedded
     // spaces (e.g. 'C:\Program Files\...\app.db'); the unquoted .ext branch is non-greedy
     // up to a final .\ext so "Could not open C:\a\b.db failed" keeps " failed", and its
@@ -52,7 +53,7 @@ public static class CaptureLog
     // remaining unquoted path-like tokens. A match is always replaced by its final path
     // segment only.
     private static readonly Regex AbsolutePathToken = new(
-        @"(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<unquoted>[A-Za-z]:[\\/][^'""\r\n,;)]+?\.[A-Za-z0-9]{1,8}\b(?!\\))|(?<noext>(?:[A-Za-z]:[\\/]|\\\\)(?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?:(?![A-Za-z]:[\\/])[^'""\r\n,;)\\])+[\\/]?)|(?<dir>[A-Za-z]:[\\/](?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/])|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)|(?<root>[A-Za-z]:[\\/]+)",
+        @"(?<url>(?:https?|ftp)://[^\s'""<>]+)|(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<unquoted>[A-Za-z]:[\\/][^'""\r\n,;)]+?\.[A-Za-z0-9]{1,8}\b(?!\\))|(?<noext>(?:[A-Za-z]:[\\/]|\\\\)(?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?:(?![A-Za-z]:[\\/])[^'""\r\n,;)\\])+[\\/]?(?!\\))|(?<dir>[A-Za-z]:[\\/](?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?!\\))|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)|(?<root>[A-Za-z]:[\\/]+)",
         RegexOptions.Compiled);
 
     private static ICaptureErrorSink _errorSink = new CaptureErrorSink();
@@ -100,6 +101,8 @@ public static class CaptureLog
         if (string.IsNullOrEmpty(message)) return message;
         return AbsolutePathToken.Replace(message, match =>
         {
+            // URLs are not file paths: keep the scheme, host and path untouched.
+            if (match.Groups["url"].Success) return match.Value;
             var token = match.Groups["path"].Success ? match.Groups["path"].Value : match.Value;
             var fileName = Path.GetFileName(token.TrimEnd('\\', '/'));
             // A root-only path ("C:\", "\\server\share") has no file name: drop the whole
