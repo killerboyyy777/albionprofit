@@ -205,6 +205,35 @@ public sealed class SqliteDatabase : IAsyncDisposable
         return written;
     }
 
+    /// <summary>
+    /// True when <paramref name="path"/> is the backing file of an open, file-backed
+    /// store in the process-wide registry. Backup staging uses this to avoid raw-copying
+    /// a live database: its committed frames may still sit in a <c>-wal</c> sidecar that
+    /// is deliberately skipped, so it must be captured with <see cref="SnapshotAll"/>
+    /// instead. Closed/unregistered databases are unaffected and stay raw-copied.
+    /// </summary>
+    internal static bool IsRegisteredFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+
+        string full;
+        try { full = Path.GetFullPath(path); }
+        catch (ArgumentException) { return false; }
+        catch (NotSupportedException) { return false; }
+
+        foreach (var database in Registry.Keys)
+        {
+            if (database.IsInMemory) continue;
+            string registered;
+            try { registered = Path.GetFullPath(database._path); }
+            catch (ArgumentException) { continue; }
+            catch (NotSupportedException) { continue; }
+            if (string.Equals(registered, full, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>The existing PRAGMA table_info helper shared by the schema migrations.</summary>
     public bool HasColumn(string table, string column)
     {

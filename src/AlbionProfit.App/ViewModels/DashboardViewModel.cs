@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -127,11 +128,16 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             AppServices.Account.Server, "baseline").ConfigureAwait(true);
         SnapshotAge = last is null
             ? "No baseline yet"
-            : $"Snapshot age: {(DateTimeOffset.UtcNow - last.Value).TotalMinutes:N0} min";
+            : FormatSnapshotAge((DateTimeOffset.UtcNow - last.Value).TotalMinutes);
         var capture = AppServices.Capture.PublishStatus();
         CaptureState = capture.GameDataDetected ? "Capture live" : capture.IsRunning ? "Capture listening" : "Capture offline";
         Status = $"{Rows.Count} best opportunities now";
     }
+
+    // The UI is pinned to en-US, so the age figure uses invariant grouping (",")
+    // like every other displayed number even when the thread culture is de-DE (".").
+    internal static string FormatSnapshotAge(double minutes) =>
+        $"Snapshot age: {minutes.ToString("N0", CultureInfo.InvariantCulture)} min";
 
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

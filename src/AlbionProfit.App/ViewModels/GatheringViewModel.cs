@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -108,9 +109,15 @@ public sealed class GatheringViewModel : INotifyPropertyChanged, IActivatable
                          .OrderByDescending(total => total.Value))
                 Resources.Add(total);
             var period = ThisSession ? "This session" : "All time";
-            Status = $"Gathers: {rows.Count} | Units: {rows.Sum(row => row.Quantity)} | Silver: {rows.Sum(row => row.Value):N0} | Period: {period}";
+            Status = FormatStatus(rows.Count, rows.Sum(row => row.Quantity),
+                rows.Sum(row => row.Value), period);
         });
     }
+
+    // The UI is pinned to en-US, so the silver figure uses invariant grouping (",")
+    // like every other displayed number even when the thread culture is de-DE (".").
+    internal static string FormatStatus(int gathers, long units, double silver, string period) =>
+        $"Gathers: {gathers} | Units: {units} | Silver: {silver.ToString("N0", CultureInfo.InvariantCulture)} | Period: {period}";
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {

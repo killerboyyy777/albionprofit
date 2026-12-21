@@ -625,11 +625,21 @@ public sealed class JournalStore : IAsyncDisposable
         }).ToArray();
     }
 
+    /// <summary>
+    /// Starts (or restores) a session. A newly inserted session row can make previously
+    /// unresolvable empty-character entries resolvable, so every insert clears the permanent
+    /// "nothing left to backfill" marker. The next open re-runs the cheap, index-backed probe
+    /// and, if anything now resolves, offloads the backfill to a worker again. The marker row
+    /// is ensured with INSERT OR IGNORE in case a legacy database does not carry it yet; no
+    /// other meta marker is touched by this reset.
+    /// </summary>
     public Task StartSessionAsync(string characterName, string sessionId, DateTimeOffset startedUtc,
         CancellationToken cancellationToken = default) =>
         ExecuteAsync("""
             INSERT OR IGNORE INTO journal_sessions(character_name, session_id, started_utc)
             VALUES ($character, $session, $started);
+            INSERT OR IGNORE INTO journal_meta(name, value) VALUES ('backfill_scanned', '0');
+            UPDATE journal_meta SET value = '0' WHERE name = 'backfill_scanned';
             """, command =>
             {
                 command.Parameters.AddWithValue("$character", characterName);

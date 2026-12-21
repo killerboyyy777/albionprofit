@@ -79,7 +79,7 @@ public sealed class Wave3AggregateTests
         Assert.Contains("limit: 0", body);
         Assert.Contains("Rows.ResetWith(rows.Take(HistoryStore.GridRowLimit))", body);
         Assert.Contains("rows.GroupBy(row => row.ResourceId", body);
-        Assert.Contains("Gathers: {rows.Count}", body);
+        Assert.Contains("Gathers: {gathers}", body);
         Assert.DoesNotContain("Rows.Count", body);
     }
 

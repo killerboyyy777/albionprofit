@@ -38,13 +38,13 @@ public static class CaptureLog
     private static readonly bool IsTestHost = DetectTestHost();
 
     // Windows drive/UNC paths in exception messages. The quoted branch keeps embedded
-    // spaces (e.g. 'C:\Program Files\...\app.db'); the unquoted branch consumes an
-    // unquoted drive path with spaces up to a quote/newline/comma/semicolon/closing paren
-    // so no directory fragment survives the drive-token strip; the bare branch still
+    // spaces (e.g. 'C:\Program Files\...\app.db'); the unquoted branch is non-greedy up
+    // to a .\ext so it stops at the last path segment and any trailing prose survives
+    // (e.g. "Could not open C:\a\b.db failed" keeps " failed"); the bare branch still
     // catches the remaining unquoted path-like tokens (including UNC). Only the final
     // path segment survives sanitization.
     private static readonly Regex AbsolutePathToken = new(
-        @"(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<unquoted>[A-Za-z]:[\\/][^'""\r\n,;)]+)|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)",
+        @"(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<unquoted>[A-Za-z]:[\\/][^'""\r\n,;)]+?\.[A-Za-z0-9]{1,8}\b)|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)",
         RegexOptions.Compiled);
 
     private static ICaptureErrorSink _errorSink = new CaptureErrorSink();

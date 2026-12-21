@@ -272,6 +272,10 @@ public static class AppServices
     /// </summary>
     internal static async Task InitializeAsync(string baseDirectory, CancellationToken cancellationToken)
     {
+        // A crash between the two restore renames leaves the store folder absent with a
+        // durable recovery marker. Finish or undo that swap BEFORE any store is opened.
+        BackupService.RecoverPendingSwap();
+
         CacheDirectory = Path.Combine(baseDirectory, "cache");
         StoreDirectory = Path.Combine(baseDirectory, "store");
         EnsurePrivateDirectory(CacheDirectory);
