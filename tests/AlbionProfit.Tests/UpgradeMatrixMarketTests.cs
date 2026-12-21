@@ -199,4 +199,133 @@ public sealed class UpgradeMatrixMarketTests
             Cleanup(path);
         }
     }
+
+    [Fact]
+    public async Task HalfMigratedNormalsPreserveEachServersRowsAcrossRebuild()
+    {
+        // Finding 3: the gate fires on the shape where `server` EXISTS but volume_7d/computed_utc
+        // do not. The old rebuild discarded `server` and hard-coded 'europe', collapsing the
+        // americas rows into Europe. Both servers must survive the rebuild.
+        var path = NewDbPath();
+        try
+        {
+            CreateLegacyTable(path,
+                "server TEXT NOT NULL DEFAULT 'europe', " +
+                "item_id TEXT NOT NULL, quality INTEGER NOT NULL, normal INTEGER NOT NULL, " +
+                "PRIMARY KEY (server, item_id, quality)",
+                "INSERT INTO market_normals(server, item_id, quality, normal) VALUES " +
+                "('europe', 'T4_BOW', 1, 1234), ('americas', 'T5_CLOTH', 2, 5678);");
+
+            await using (var store = new MarketStore(path))
+            {
+                var europe = await store.GetNormalsAsync("europe");
+                var bow = Assert.Single(europe.Values);
+                Assert.Equal("europe", bow.Server);
+                Assert.Equal("T4_BOW", bow.ItemId);
+                Assert.Equal(1234L, bow.Normal);
+
+                var americas = await store.GetNormalsAsync("americas");
+                var cloth = Assert.Single(americas.Values);
+                Assert.Equal("americas", cloth.Server);
+                Assert.Equal("T5_CLOTH", cloth.ItemId);
+                Assert.Equal(5678L, cloth.Normal);
+            }
+
+            Assert.Equal(2L, CountRows(path));
+            Assert.True(HasColumn(path, "volume_7d"));
+            Assert.True(HasColumn(path, "computed_utc"));
+        }
+        finally
+        {
+            Cleanup(path);
+        }
+    }
+
+    [Fact]
+    public async Task LegacyNormalsWithoutServerStillMapToEurope()
+    {
+        // Finding 3 guard: a truly legacy table has no `server` column at all; its rows must still
+        // be carried into 'europe' by the rebuild.
+        var path = NewDbPath();
+        try
+        {
+            CreateLegacyTable(path,
+                "item_id TEXT NOT NULL, quality INTEGER NOT NULL, normal INTEGER NOT NULL, " +
+                "PRIMARY KEY (item_id, quality)",
+                "INSERT INTO market_normals(item_id, quality, normal) VALUES " +
+                "('T4_BOW', 1, 1234), ('T5_CLOTH', 2, 5678);");
+
+            await using (var store = new MarketStore(path))
+            {
+                var normals = await store.GetNormalsAsync("europe");
+                Assert.Equal(2, normals.Count);
+                Assert.All(normals.Values, normal => Assert.Equal("europe", normal.Server));
+                Assert.Equal(1234L, normals[MarketQuote.KeyFor("T4_BOW", "", 1)].Normal);
+                Assert.Equal(5678L, normals[MarketQuote.KeyFor("T5_CLOTH", "", 2)].Normal);
+            }
+
+            Assert.Equal(2L, CountRows(path));
+        }
+        finally
+        {
+            Cleanup(path);
+        }
+    }
+
+    [Fact]
+    public async Task NullVolumeOrComputedInFullShapeAreRebuiltAndSecondOpenIsIdempotent()
+    {
+        // Finding 4: all three columns exist, so the old existence-only gate skipped the rebuild.
+        // The read path then hit GetDouble/GetString on NULL volume_7d/computed_utc and threw.
+        var path = NewDbPath();
+        try
+        {
+            CreateLegacyTable(path,
+                "server TEXT NOT NULL DEFAULT 'europe', " +
+                "item_id TEXT NOT NULL, quality INTEGER NOT NULL, normal INTEGER NOT NULL, " +
+                "volume_7d REAL, computed_utc TEXT, " +
+                "PRIMARY KEY (server, item_id, quality)",
+                "INSERT INTO market_normals(server, item_id, quality, normal, volume_7d, computed_utc) VALUES " +
+                "('europe', 'T4_BOW', 1, 1234, NULL, NULL), " +   // both metadata columns NULL
+                "('europe', 'T5_CLOTH', 2, 5678, 3.25, NULL);"); // volume present, computed NULL
+
+            await using (var store = new MarketStore(path))
+            {
+                // Must not throw; both rows get safe defaults where metadata was NULL.
+                var normals = await store.GetNormalsAsync("europe");
+                Assert.Equal(2, normals.Count);
+
+                var bow = normals[MarketQuote.KeyFor("T4_BOW", "", 1)];
+                Assert.Equal(1234L, bow.Normal);
+                Assert.Equal(0, bow.Volume7d);
+                Assert.Equal(DateTimeOffset.UnixEpoch, bow.ComputedUtc);
+
+                var cloth = normals[MarketQuote.KeyFor("T5_CLOTH", "", 2)];
+                Assert.Equal(5678L, cloth.Normal);
+                Assert.Equal(3.25, cloth.Volume7d);
+                Assert.Equal(DateTimeOffset.UnixEpoch, cloth.ComputedUtc);
+            }
+
+            Assert.Equal(2L, CountRows(path));
+            Assert.True(HasColumn(path, "volume_7d"));
+            Assert.True(HasColumn(path, "computed_utc"));
+
+            // A second open sees a fully populated canonical shape, skips the rebuild entirely and
+            // keeps the sentinel column: the schema was restored to NOT NULL with safe defaults.
+            AddSentinel(path);
+            await using (var reopened = new MarketStore(path))
+            {
+                var again = await reopened.GetNormalsAsync("europe");
+                Assert.Equal(2, again.Count);
+                Assert.Equal(1234L, again[MarketQuote.KeyFor("T4_BOW", "", 1)].Normal);
+                Assert.Equal(0, again[MarketQuote.KeyFor("T4_BOW", "", 1)].Volume7d);
+            }
+            Assert.True(HasColumn(path, "sentinel"));
+            Assert.Equal(2L, CountRows(path));
+        }
+        finally
+        {
+            Cleanup(path);
+        }
+    }
 }

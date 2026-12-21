@@ -106,40 +106,67 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
         // A table can be half-migrated: `server` was added, but a later, partial upgrade left
         // `volume_7d`/`computed_utc` missing. GetNormalsAsync selects all six columns, so such a
         // table would throw "no such column". Rebuild whenever ANY of the three columns added
-        // by the server-scoped schema is absent; the rebuild already substitutes safe defaults
-        // for missing volume/computed columns and is a no-op once the full shape is present.
+        // by the server-scoped schema is absent, OR when volume_7d/computed_utc exist but hold
+        // NULLs (the read path calls GetDouble/GetString and would throw on a NULL). The rebuild
+        // substitutes safe defaults for missing/NULL volume/computed values and is a no-op once
+        // the full, non-NULL shape is present.
         if (!_db.HasColumn("market_normals", "server")
             || !_db.HasColumn("market_normals", "volume_7d")
-            || !_db.HasColumn("market_normals", "computed_utc"))
+            || !_db.HasColumn("market_normals", "computed_utc")
+            || NormalsHaveNullMetadata())
             MigrateNormalsToServerScopedSchema();
     }
 
     /// <summary>
-    /// Rebuilds the pre-server market_normals table into the server-scoped schema. The old rows are
-    /// read first and reinserted with server='europe' so cleaned prices don't regress until the next
-    /// normals refresh. DROP + CREATE + INSERT run in one transaction: any failure rolls back and the
-    /// legacy table (with its rows) stays intact, so a migration error can never leave an empty table.
-    /// Legacy shapes may lack volume_7d/computed_utc entirely (or hold NULLs); those get safe defaults.
+    /// Probes for NULL volume_7d/computed_utc values that the canonical NOT NULL schema forbids
+    /// but a partial upgrade can leave behind. The caller only reaches this once all three columns
+    /// exist (the existence gate short-circuits first); the guard here keeps the probe safe on its
+    /// own so a missing column/table never turns this into "no such column".
+    /// </summary>
+    private bool NormalsHaveNullMetadata()
+    {
+        if (!_db.HasColumn("market_normals", "volume_7d")
+            || !_db.HasColumn("market_normals", "computed_utc"))
+            return false;
+
+        using var command = _db.CreateCommand();
+        command.CommandText =
+            "SELECT EXISTS(SELECT 1 FROM market_normals WHERE volume_7d IS NULL OR computed_utc IS NULL)";
+        return Convert.ToInt64(command.ExecuteScalar()) != 0;
+    }
+
+    /// <summary>
+    /// Rebuilds the pre-server market_normals table into the server-scoped schema. Existing rows are
+    /// read first and reinserted with their own server value (COALESCE(server,'europe') when a
+    /// server column is present, otherwise 'europe'), so another server's rows are not collapsed
+    /// into Europe and cleaned prices don't regress until the next normals refresh. DROP + CREATE +
+    /// INSERT run in one transaction: any failure rolls back and the legacy table (with its rows)
+    /// stays intact, so a migration error can never leave an empty table. Legacy shapes may lack
+    /// volume_7d/computed_utc entirely (or hold NULLs); those get safe defaults.
     /// </summary>
     private void MigrateNormalsToServerScopedSchema()
     {
+        var hasServer = _db.HasColumn("market_normals", "server");
         var hasVolume = _db.HasColumn("market_normals", "volume_7d");
         var hasComputed = _db.HasColumn("market_normals", "computed_utc");
-        // COALESCE keeps already-present-but-NULL legacy values safe as well.
+        // COALESCE keeps already-present-but-NULL legacy values safe as well. Carrying the server
+        // through preserves rows that already belong to a non-Europe server.
+        var serverExpression = hasServer ? "COALESCE(server, 'europe')" : "'europe'";
         var volumeExpression = hasVolume ? "COALESCE(volume_7d, 0.0)" : "0.0";
         var computedExpression = hasComputed ? "COALESCE(computed_utc, $epoch)" : "$epoch";
 
-        var legacyRows = new List<(string ItemId, int Quality, long Normal, double Volume, string ComputedUtc)>();
+        var legacyRows = new List<(string Server, string ItemId, int Quality, long Normal, double Volume, string ComputedUtc)>();
         using (var read = _db.CreateCommand())
         {
             read.CommandText =
-                $"SELECT item_id, quality, normal, {volumeExpression} AS volume_7d, " +
+                $"SELECT {serverExpression} AS server, item_id, quality, normal, " +
+                $"{volumeExpression} AS volume_7d, " +
                 $"{computedExpression} AS computed_utc FROM market_normals";
             read.Parameters.AddWithValue("$epoch", Format(DateTimeOffset.UnixEpoch));
             using var reader = read.ExecuteReader();
             while (reader.Read())
-                legacyRows.Add((reader.GetString(0), reader.GetInt32(1), reader.GetInt64(2),
-                    reader.GetDouble(3), reader.GetString(4)));
+                legacyRows.Add((reader.GetString(0), reader.GetString(1), reader.GetInt32(2), reader.GetInt64(3),
+                    reader.GetDouble(4), reader.GetString(5)));
         }
 
         using var transaction = _db.Connection.BeginTransaction();
@@ -166,16 +193,17 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
             using (var insert = _db.CreateCommand())
             {
                 insert.Transaction = transaction;
-                // Legacy rows carried into the 'europe' server. OR REPLACE keeps duplicate
-                // (item_id, quality) keys from aborting the migration; last one wins, matching
-                // the upsert semantics used by SetNormalsAsync.
+                // Rows keep their carried server ('europe' for legacy tables with no server).
+                // OR REPLACE keeps duplicate (server, item_id, quality) keys from aborting the
+                // migration; last one wins, matching the upsert semantics used by SetNormalsAsync.
                 insert.CommandText = """
                     INSERT OR REPLACE INTO market_normals(server, item_id, quality, normal, volume_7d, computed_utc)
-                    VALUES ('europe', $item, $quality, $normal, $volume, $at);
+                    VALUES ($server, $item, $quality, $normal, $volume, $at);
                     """;
                 foreach (var row in legacyRows)
                 {
                     insert.Parameters.Clear();
+                    insert.Parameters.AddWithValue("$server", row.Server);
                     insert.Parameters.AddWithValue("$item", row.ItemId);
                     insert.Parameters.AddWithValue("$quality", row.Quality);
                     insert.Parameters.AddWithValue("$normal", row.Normal);

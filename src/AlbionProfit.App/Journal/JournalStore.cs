@@ -1286,48 +1286,77 @@ public sealed class JournalStore : IAsyncDisposable
         _db.EnsureSchemaVersion();
 
         var changed = false;
-        var addedCharacter = false;
-        var addedSilver = false;
-        foreach (var (name, definition) in new[]
-                 {
-                     ("character_name", "TEXT NOT NULL DEFAULT ''"),
-                     ("kind", "TEXT NOT NULL DEFAULT 'manual'"),
-                     ("realized_silver", "REAL NOT NULL DEFAULT 0"),
-                     ("projected_silver", "REAL NOT NULL DEFAULT 0"),
-                     ("group_id", "TEXT NOT NULL DEFAULT ''")
-                 })
+
+        // Column presence is read before the transaction opens: HasColumn builds its own
+        // command, and every command enlisted below must carry the active transaction.
+        var columns = new[]
         {
-            if (_db.HasColumn("journal_entries", name)) continue;
+            ("character_name", "TEXT NOT NULL DEFAULT ''"),
+            ("kind", "TEXT NOT NULL DEFAULT 'manual'"),
+            ("realized_silver", "REAL NOT NULL DEFAULT 0"),
+            ("projected_silver", "REAL NOT NULL DEFAULT 0"),
+            ("group_id", "TEXT NOT NULL DEFAULT ''")
+        };
+        var missing = new List<(string Name, string Definition)>();
+        foreach (var (name, definition) in columns)
+            if (!_db.HasColumn("journal_entries", name)) missing.Add((name, definition));
+        var replaceTotals = !_db.HasColumn("journal_period_totals", "character_name");
+
+        // ALTERs, the silver healing and every other repair share ONE transaction. A
+        // crash or a forced failure mid-migration rolls the column additions and the
+        // backfill back together, leaving the file in its pre-open shape.
+        using var transaction = _db.Connection.BeginTransaction();
+
+        var addedCharacter = false;
+        foreach (var (name, definition) in missing)
+        {
             using var add = _db.CreateCommand();
+            add.Transaction = transaction;
             add.CommandText = $"ALTER TABLE journal_entries ADD COLUMN {name} {definition}";
             add.ExecuteNonQuery();
             changed = true;
             if (name == "character_name") addedCharacter = true;
-            if (name is "realized_silver" or "projected_silver") addedSilver = true;
         }
 
-        // A legacy row kept its money only in profit; the newly added silver columns
-        // default to 0. Split profit by basis using the same rule as the write path
-        // (JournalStore.AddAsync), while the columns are still known to be new. Doing
-        // this here — before MigrateSchema returns and the bucket rebuild runs — keeps
-        // the money in the calendar, summaries and detail columns. Guarding on
-        // addedSilver makes a reopen a no-op so a user's later edits are never
-        // overwritten. COALESCE preserves the NULL-as-0 rule for legacy profit values.
-        if (addedSilver)
+        // A legacy row kept its money only in profit; the silver columns default to 0.
+        // Each leg is healed independently: a leg is rewritten only while it is still 0
+        // (the freshly-added state, or the all-zero state left by an older build) and
+        // profit carries money. A non-zero leg — including the column that already
+        // existed before this open — is never overwritten, so a half-migrated database
+        // keeps its real values while a row an older build left at zero is healed.
+        // The predicate is durable rather than keyed to this open's ALTERs: a database
+        // migrated by an earlier build (columns present, buckets_built='1', all-zero
+        // silver) is still repaired. It is also idempotent — once the legs hold their
+        // money or a user edit, the predicates match nothing — and ExecuteNonQuery's row
+        // count forces the bucket rebuild only when rows were actually modified.
+        using (var realized = _db.CreateCommand())
         {
-            using var silverBackfill = _db.CreateCommand();
-            silverBackfill.CommandText = """
-                UPDATE journal_entries SET
-                    realized_silver = CASE WHEN basis = 'Realized' THEN COALESCE(profit, 0) ELSE 0 END,
-                    projected_silver = CASE WHEN basis = 'Projected' THEN COALESCE(profit, 0) ELSE 0 END;
+            realized.Transaction = transaction;
+            realized.CommandText = """
+                UPDATE journal_entries SET realized_silver = COALESCE(profit, 0)
+                WHERE basis = 'Realized'
+                  AND COALESCE(realized_silver, 0) = 0
+                  AND COALESCE(profit, 0) <> 0;
                 """;
-            silverBackfill.ExecuteNonQuery();
+            if (realized.ExecuteNonQuery() > 0) changed = true;
+        }
+        using (var projected = _db.CreateCommand())
+        {
+            projected.Transaction = transaction;
+            projected.CommandText = """
+                UPDATE journal_entries SET projected_silver = COALESCE(profit, 0)
+                WHERE basis = 'Projected'
+                  AND COALESCE(projected_silver, 0) = 0
+                  AND COALESCE(profit, 0) <> 0;
+                """;
+            if (projected.ExecuteNonQuery() > 0) changed = true;
         }
 
         // Normalize once: NULL and '' must be the same value for every filter,
         // backfill, orphan predicate and bucket rebuild.
         using (var normalize = _db.CreateCommand())
         {
+            normalize.Transaction = transaction;
             normalize.CommandText = """
                 UPDATE journal_entries SET character_name = '' WHERE character_name IS NULL;
                 UPDATE journal_entries SET session_id = '' WHERE session_id IS NULL;
@@ -1342,6 +1371,7 @@ public sealed class JournalStore : IAsyncDisposable
         // a no-op instead of rewriting every row on every open.
         using (var numbers = _db.CreateCommand())
         {
+            numbers.Transaction = transaction;
             numbers.CommandText = """
                 UPDATE journal_entries SET
                     quantity = COALESCE(quantity, 0),
@@ -1361,10 +1391,12 @@ public sealed class JournalStore : IAsyncDisposable
         // empty so the character-scoped prune can never delete the wrong owner's row.
         using (var pending = _db.CreateCommand())
         {
+            pending.Transaction = transaction;
             pending.CommandText = "SELECT EXISTS(SELECT 1 FROM journal_entries WHERE character_name = '')";
             if (addedCharacter || Convert.ToInt64(pending.ExecuteScalar()) != 0)
             {
                 using var backfill = _db.CreateCommand();
+                backfill.Transaction = transaction;
                 backfill.CommandText = """
                     UPDATE journal_entries SET character_name =
                         COALESCE((SELECT s.character_name FROM journal_sessions s
@@ -1385,9 +1417,10 @@ public sealed class JournalStore : IAsyncDisposable
         }
 
         // Buckets are rebuilt from entries at startup, so the old table can simply be replaced.
-        if (!_db.HasColumn("journal_period_totals", "character_name"))
+        if (replaceTotals)
         {
             using var replace = _db.CreateCommand();
+            replace.Transaction = transaction;
             replace.CommandText = """
                 DROP TABLE IF EXISTS journal_period_totals;
                 CREATE TABLE journal_period_totals (
@@ -1410,6 +1443,7 @@ public sealed class JournalStore : IAsyncDisposable
         }
 
         using var totals = _db.CreateCommand();
+        totals.Transaction = transaction;
         totals.CommandText = """
             CREATE TABLE IF NOT EXISTS journal_period_totals (
                 period        TEXT NOT NULL,
@@ -1428,12 +1462,15 @@ public sealed class JournalStore : IAsyncDisposable
             """;
         totals.ExecuteNonQuery();
         using var groupIndex = _db.CreateCommand();
+        groupIndex.Transaction = transaction;
         groupIndex.CommandText = """
             CREATE INDEX IF NOT EXISTS ix_journal_group ON journal_entries(group_id);
             CREATE INDEX IF NOT EXISTS ix_journal_character_ts ON journal_entries(character_name, ts_ms);
             CREATE INDEX IF NOT EXISTS ix_journal_character_session ON journal_entries(character_name, session_id);
             """;
         groupIndex.ExecuteNonQuery();
+
+        transaction.Commit();
         return changed;
     }
 

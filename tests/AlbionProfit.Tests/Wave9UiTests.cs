@@ -23,16 +23,59 @@ namespace AlbionProfit.Tests;
 public sealed class Wave9UiTests
 {
     /// <summary>
-    /// Per-test sink: parallel classes can no longer overwrite this test's LastError
-    /// through the global CaptureLog sink (the source of the old flake).
+    /// Per-test sink that remembers <em>every</em> observed message, not just the last
+    /// one. While this sink is installed globally, an unrelated class running in
+    /// parallel can write to it at any time; remembering only LastError let such a
+    /// write erase a JournalViewModel error between the write and the test's poll
+    /// (the source of the old flake). Assertions now query the recorded history so a
+    /// later, unrelated error cannot make an earlier one disappear.
     /// </summary>
     private sealed class TestErrorSink : ICaptureErrorSink
     {
+        private readonly object _gate = new();
+        private readonly List<string> _messages = new();
+        private readonly TaskCompletionSource _journalError =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Action<string>? _onJournalError;
         private string? _lastError;
 
-        public string? LastError => Volatile.Read(ref _lastError);
+        /// <summary>
+        /// Optional hook invoked synchronously on the writer's thread the first time a
+        /// JournalViewModel error is recorded. Lets the retry test swap in the healthy
+        /// service at a precise point (before the bounded retry's delay elapses), so no
+        /// service swap races an in-flight read.
+        /// </summary>
+        public TestErrorSink(Action<string>? onJournalError = null) => _onJournalError = onJournalError;
 
-        public void SetLastError(string? message) => Volatile.Write(ref _lastError, message);
+        public string? LastError { get { lock (_gate) return _lastError; } }
+
+        /// <summary>Completes once any JournalViewModel error has been recorded.</summary>
+        public Task JournalErrorObserved => _journalError.Task;
+
+        public void SetLastError(string? message)
+        {
+            lock (_gate)
+            {
+                _lastError = message;
+                if (message is not null) _messages.Add(message);
+            }
+
+            if (message?.StartsWith("JournalViewModel:", StringComparison.Ordinal) == true)
+            {
+                _onJournalError?.Invoke(message);
+                _journalError.TrySetResult();
+            }
+        }
+
+        /// <summary>True when at least one message came from <paramref name="source"/>.</summary>
+        public bool HasErrorFrom(string source) =>
+            SawMessage(message => message.StartsWith(source + ":", StringComparison.Ordinal));
+
+        /// <summary>True when any remembered message matches <paramref name="predicate"/>.</summary>
+        public bool SawMessage(Func<string, bool> predicate)
+        {
+            lock (_gate) return _messages.Any(predicate);
+        }
     }
 
     private static void SetService(string name, object? value) =>
@@ -51,17 +94,6 @@ public sealed class Wave9UiTests
     }
 
     private static string Read(string relativePath) => File.ReadAllText(Path.Combine(RepoRoot, relativePath));
-
-    private static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs)
-    {
-        var deadline = Environment.TickCount64 + timeoutMs;
-        while (Environment.TickCount64 < deadline)
-        {
-            if (condition()) return true;
-            await Task.Delay(5);
-        }
-        return condition();
-    }
 
     private static async Task WaitForAsync(Func<bool> condition)
     {
@@ -121,7 +153,12 @@ public sealed class Wave9UiTests
             var previousState = AppServices.ProfileState;
             var previousSessions = AppServices.Sessions;
             var previousJournal = AppServices.JournalService;
-            var sink = new TestErrorSink();
+            // Swap in the healthy service synchronously on the writer's thread the
+            // moment the first attempt logs its failure. That is before the bounded
+            // retry's delay elapses, so no retry read can race the swap. The sink also
+            // signals that exact moment so the test never polls a timeout-sensitive
+            // LastError that a parallel class could overwrite.
+            var sink = new TestErrorSink(_ => SetService(nameof(AppServices.JournalService), ready));
             var previousSink = CaptureLog.ErrorSink;
             CaptureLog.ErrorSink = sink;
             SetService(nameof(AppServices.ProfileState), state);
@@ -132,13 +169,12 @@ public sealed class Wave9UiTests
                 var vm = NewHeadlessJournalViewModel();
                 var load = vm.ActivateInitialLoadAsync();
 
-                Assert.True(await WaitUntilAsync(
-                    () => sink.LastError?.Contains("JournalViewModel:", StringComparison.Ordinal) == true, 3000));
+                await sink.JournalErrorObserved.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.True(sink.HasErrorFrom("JournalViewModel"));
                 Assert.False(vm.ShowEmptyState); // failure must not show the "no entries" invitation
                 Assert.Empty(vm.Rows);
 
-                // Service becomes ready before attempt two: the retry must pick up the stored row.
-                SetService(nameof(AppServices.JournalService), ready);
+                // The retry must pick up the stored row from the now-ready service.
                 await load.WaitAsync(TimeSpan.FromSeconds(5));
 
                 Assert.False(vm.IsInitialLoadPending);
@@ -197,7 +233,9 @@ public sealed class Wave9UiTests
                 await vm.ActivateInitialLoadAsync().WaitAsync(TimeSpan.FromSeconds(5));
 
                 Assert.False(vm.IsInitialLoadPending);
-                Assert.Contains("JournalViewModel:", sink.LastError); // CaptureLog.WriteError used our sink
+                // CaptureLog.WriteError used our sink; assert the remembered history so
+                // a parallel error written later cannot erase the observation.
+                Assert.True(sink.HasErrorFrom("JournalViewModel"));
                 Assert.True(vm.StatusIsError);
                 Assert.Contains("Could not load journal entries", vm.Status);
                 Assert.Contains("Refresh", vm.Status);
@@ -604,13 +642,14 @@ public sealed class Wave9UiTests
         {
             CaptureLog.ErrorSink = first;
             CaptureLog.WriteError(typeof(Wave9UiTests), new InvalidOperationException("first failure"));
-            Assert.Equal("Wave9UiTests: first failure", first.LastError);
+            Assert.True(first.SawMessage(message => message == "Wave9UiTests: first failure"));
 
             CaptureLog.ErrorSink = second;
-            Assert.Null(CaptureLog.LastError); // an unrelated class's sink cannot leak in
+            Assert.False(second.HasErrorFrom("Wave9UiTests")); // first's error cannot leak into a fresh sink
             CaptureLog.WriteError(typeof(Wave9UiTests), new InvalidOperationException("second failure"));
-            Assert.Equal("Wave9UiTests: second failure", second.LastError);
-            Assert.Equal("Wave9UiTests: first failure", first.LastError);
+            Assert.True(second.SawMessage(message => message == "Wave9UiTests: second failure"));
+            Assert.True(first.SawMessage(message => message == "Wave9UiTests: first failure"));
+            Assert.False(first.SawMessage(message => message == "Wave9UiTests: second failure"));
         }
         finally
         {

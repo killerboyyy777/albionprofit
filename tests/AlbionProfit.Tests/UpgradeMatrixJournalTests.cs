@@ -77,6 +77,63 @@ public sealed class UpgradeMatrixJournalTests
                 'Projected', 2, 50, 0, 50, 'planned');
         """;
 
+    // A database already migrated by an older build: every modern column is present and
+    // buckets_built reads '1', but the silver legs are all 0 while profit still holds the
+    // money. This is the shape the old addedSilver-guarded backfill never healed.
+    private const string ModernEntries =
+        """
+        CREATE TABLE journal_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts_ms INTEGER NOT NULL, ts_iso TEXT NOT NULL, session_id TEXT NOT NULL,
+            character_name TEXT NOT NULL DEFAULT '', year INTEGER NOT NULL, month INTEGER NOT NULL,
+            module TEXT NOT NULL, item_id TEXT NOT NULL DEFAULT '',
+            basis TEXT NOT NULL CHECK (basis IN ('Realized', 'Projected')),
+            quantity REAL NOT NULL DEFAULT 0, revenue REAL NOT NULL DEFAULT 0,
+            cost REAL NOT NULL DEFAULT 0, profit REAL NOT NULL,
+            note TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'manual',
+            realized_silver REAL NOT NULL DEFAULT 0, projected_silver REAL NOT NULL DEFAULT 0,
+            group_id TEXT NOT NULL DEFAULT ''
+        );
+        """;
+
+    // Half-migrated: realized_silver is present with real values, but a crash before the
+    // projected_silver ALTER left that column missing. The old single UPDATE keyed to the
+    // combined addedSilver flag rewrote BOTH legs and zeroed the real realized values.
+    private const string HalfMigratedEntries =
+        """
+        CREATE TABLE journal_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts_ms INTEGER NOT NULL, ts_iso TEXT NOT NULL, session_id TEXT NOT NULL,
+            character_name TEXT NOT NULL DEFAULT '', year INTEGER NOT NULL, month INTEGER NOT NULL,
+            module TEXT NOT NULL, item_id TEXT NOT NULL DEFAULT '',
+            basis TEXT NOT NULL CHECK (basis IN ('Realized', 'Projected')),
+            quantity REAL NOT NULL DEFAULT 0, revenue REAL NOT NULL DEFAULT 0,
+            cost REAL NOT NULL DEFAULT 0, profit REAL NOT NULL,
+            note TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'manual',
+            realized_silver REAL NOT NULL DEFAULT 0,
+            group_id TEXT NOT NULL DEFAULT ''
+        );
+        """;
+
+    // Supporting tables for a build that has already stamped buckets_built = '1'. The
+    // marker and the fully-formed period buckets mean no repair other than the silver
+    // healing can force a rebuild on open.
+    private const string ModernSupportingTables =
+        """
+        CREATE TABLE journal_sessions (
+            character_name TEXT NOT NULL, session_id TEXT NOT NULL, started_utc TEXT NOT NULL,
+            closed_utc TEXT, PRIMARY KEY (character_name, session_id));
+        CREATE TABLE journal_period_totals (
+            period TEXT NOT NULL, period_key TEXT NOT NULL, basis TEXT NOT NULL,
+            character_name TEXT NOT NULL DEFAULT '', entries INTEGER NOT NULL,
+            profit REAL NOT NULL, revenue REAL NOT NULL, cost REAL NOT NULL,
+            updated_ts_ms INTEGER NOT NULL,
+            PRIMARY KEY (period, period_key, basis, character_name));
+        CREATE TABLE journal_meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO journal_meta(name, value) VALUES ('buckets_built', '1');
+        INSERT INTO journal_sessions VALUES ('Alice', 's1', '2025-01-01T00:00:00Z', NULL);
+        """;
+
     public static IEnumerable<object[]> LegacyShapes()
     {
         yield return new object[] { "earliest", EarliestEntries };
@@ -232,6 +289,197 @@ public sealed class UpgradeMatrixJournalTests
             SqliteConnection.ClearAllPools();
             try { File.Delete(path); }
             catch (IOException) { /* handle may linger briefly after checkpoint */ }
+        }
+    }
+
+    // Finding 1: a database migrated by an older build has the columns and buckets_built='1'
+    // but all-zero silver. The old backfill was gated on the columns being added on THIS
+    // open, so it never ran and changed stayed false: no rebuild, no money in the summary.
+    [Fact]
+    public async Task AlreadyMigratedAllZeroSilverIsHealedAndReopenKeepsEdits()
+    {
+        var path = NewPath("already-migrated");
+        try
+        {
+            using (var raw = Raw(path))
+            {
+                raw.Open();
+                using var command = raw.CreateCommand();
+                command.CommandText = ModernEntries + "\n" + ModernSupportingTables + """
+                    INSERT INTO journal_entries(ts_ms, ts_iso, session_id, character_name, year, month,
+                        module, item_id, basis, quantity, revenue, cost, profit, note, kind,
+                        realized_silver, projected_silver, group_id)
+                    VALUES (1735689600000, '2025-01-01T00:00:00Z', 's1', 'Alice', 2025, 1, 'trade', 'T4_CLOTH',
+                            'Realized', 1, 100, 0, 100, 'sold', 'manual', 0, 0, 'g1'),
+                           (1735776000000, '2025-01-02T00:00:00Z', 's1', 'Alice', 2025, 1, 'craft', 'T5_BOW',
+                            'Projected', 2, 50, 0, 50, 'planned', 'manual', 0, 0, 'g2');
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            await using (var store = new JournalStore(path))
+            {
+                await SettleJournalAsync(store);
+
+                var summary = await store.GetSummaryAsync(JournalPeriod.All, "all");
+                Assert.Equal(2, summary.Entries);
+                Assert.Equal(100, summary.RealizedProfit, 3);
+                Assert.Equal(50, summary.ProjectedProfit, 3);
+
+                var detail = await store.QueryDetailedAsync();
+                Assert.Contains(detail, row => row.RealizedSilver == 100 && row.ProjectedSilver == 0);
+                Assert.Contains(detail, row => row.ProjectedSilver == 50 && row.RealizedSilver == 0);
+
+                using var check = Raw(path);
+                check.Open();
+                using var command = check.CreateCommand();
+                command.CommandText = """
+                    SELECT COALESCE(SUM(realized_silver), 0), COALESCE(SUM(projected_silver), 0),
+                           COALESCE(SUM(profit), 0) FROM journal_entries;
+                    """;
+                using (var reader = command.ExecuteReader())
+                {
+                    Assert.True(reader.Read());
+                    Assert.Equal(100d, reader.GetDouble(0), 3);
+                    Assert.Equal(50d, reader.GetDouble(1), 3);
+                    Assert.Equal(150d, reader.GetDouble(2), 3); // profit itself is untouched
+                }
+
+                // A user edit after the heal must survive the next open: the predicate
+                // no longer matches once the legs hold a non-zero value.
+                using var edit = check.CreateCommand();
+                edit.CommandText = """
+                    UPDATE journal_entries SET realized_silver = 777 WHERE basis = 'Realized';
+                    UPDATE journal_entries SET projected_silver = 999 WHERE basis = 'Projected';
+                    """;
+                edit.ExecuteNonQuery();
+            }
+
+            await using (var reopened = new JournalStore(path))
+            {
+                await SettleJournalAsync(reopened);
+                using var check = Raw(path);
+                check.Open();
+                using var command = check.CreateCommand();
+                command.CommandText = """
+                    SELECT COALESCE(SUM(realized_silver), 0), COALESCE(SUM(projected_silver), 0) FROM journal_entries;
+                    """;
+                using var reader = command.ExecuteReader();
+                Assert.True(reader.Read());
+                Assert.Equal(777d, reader.GetDouble(0), 3);
+                Assert.Equal(999d, reader.GetDouble(1), 3);
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { File.Delete(path); }
+            catch (IOException) { /* handle may linger briefly after checkpoint */ }
+        }
+    }
+
+    // Finding 2: a crash left only projected_silver to be added. The single old UPDATE
+    // keyed to the combined addedSilver flag rewrote BOTH legs for every row, zeroing the
+    // real realized value (60). Each leg must be backfilled on its own state only.
+    [Fact]
+    public async Task HalfMigratedDbKeepsRealizedValuesWhileBackfillingProjected()
+    {
+        var path = NewPath("half-migrated");
+        try
+        {
+            using (var raw = Raw(path))
+            {
+                raw.Open();
+                using var command = raw.CreateCommand();
+                command.CommandText = HalfMigratedEntries + "\n" + ModernSupportingTables + """
+                    INSERT INTO journal_entries(ts_ms, ts_iso, session_id, character_name, year, month,
+                        module, item_id, basis, quantity, revenue, cost, profit, note, kind,
+                        realized_silver, group_id)
+                    VALUES (1735689600000, '2025-01-01T00:00:00Z', 's1', 'Alice', 2025, 1, 'trade', 'T4_CLOTH',
+                            'Realized', 1, 100, 0, 100, 'real', 'manual', 60, 'g1'),
+                           (1735776000000, '2025-01-02T00:00:00Z', 's1', 'Alice', 2025, 1, 'trade', 'T5_BOW',
+                            'Projected', 2, 50, 0, 50, 'planned', 'manual', 0, 'g2');
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            await using (var store = new JournalStore(path))
+            {
+                await SettleJournalAsync(store);
+
+                var detail = await store.QueryDetailedAsync();
+                var real = Assert.Single(detail, row => row.Notes == "real");
+                Assert.Equal(60, real.RealizedSilver, 3); // NOT overwritten with profit (100)
+                Assert.Equal(0, real.ProjectedSilver, 3);
+                var planned = Assert.Single(detail, row => row.Notes == "planned");
+                Assert.Equal(50, planned.ProjectedSilver, 3);
+                Assert.Equal(0, planned.RealizedSilver, 3);
+
+                var summary = await store.GetSummaryAsync(JournalPeriod.All, "all");
+                Assert.Equal(60, summary.RealizedProfit, 3);
+                Assert.Equal(50, summary.ProjectedProfit, 3);
+
+                using var check = Raw(path);
+                check.Open();
+                using var command = check.CreateCommand();
+                command.CommandText =
+                    "SELECT COUNT(*) FROM pragma_table_info('journal_entries') WHERE name = 'projected_silver'";
+                Assert.Equal(1L, Convert.ToInt64(command.ExecuteScalar()));
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { File.Delete(path); }
+            catch (IOException) { /* handle may linger briefly after checkpoint */ }
+        }
+    }
+
+    // The same half-migrated shape, but a BEFORE UPDATE trigger aborts the backfill. The
+    // ALTER (adding projected_silver) and the backfill share one transaction, so a failure
+    // must roll both back: the column stays absent and the real realized value survives.
+    [Fact]
+    public void FailedHalfMigrationRollsBackColumnAndBackfill()
+    {
+        var path = NewPath("migration-rollback");
+        try
+        {
+            using (var raw = Raw(path))
+            {
+                raw.Open();
+                using var command = raw.CreateCommand();
+                command.CommandText = HalfMigratedEntries + "\n" + ModernSupportingTables + """
+                    INSERT INTO journal_entries(ts_ms, ts_iso, session_id, character_name, year, month,
+                        module, item_id, basis, quantity, revenue, cost, profit, note, kind,
+                        realized_silver, group_id)
+                    VALUES (1735689600000, '2025-01-01T00:00:00Z', 's1', 'Alice', 2025, 1, 'trade', 'T4_CLOTH',
+                            'Realized', 1, 100, 0, 100, 'real', 'manual', 60, 'g1'),
+                           (1735776000000, '2025-01-02T00:00:00Z', 's1', 'Alice', 2025, 1, 'trade', 'T5_BOW',
+                            'Projected', 2, 50, 0, 50, 'planned', 'manual', 0, 'g2');
+                    CREATE TRIGGER abort_migration BEFORE UPDATE ON journal_entries
+                    BEGIN SELECT RAISE(ABORT, 'forced migration failure'); END;
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            Assert.NotNull(Record.Exception(() => new JournalStore(path)));
+
+            using var check = Raw(path);
+            check.Open();
+            using var checkCommand = check.CreateCommand();
+            checkCommand.CommandText =
+                "SELECT COUNT(*) FROM pragma_table_info('journal_entries') WHERE name = 'projected_silver'";
+            Assert.Equal(0L, Convert.ToInt64(checkCommand.ExecuteScalar())); // ALTER rolled back
+            checkCommand.CommandText = "SELECT realized_silver FROM journal_entries WHERE note = 'real'";
+            Assert.Equal(60d, Convert.ToDouble(checkCommand.ExecuteScalar()), 3);
+            checkCommand.CommandText = "SELECT COUNT(*) FROM journal_entries WHERE realized_silver = 0 AND profit = 100";
+            Assert.Equal(0L, Convert.ToInt64(checkCommand.ExecuteScalar())); // no partial backfill
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { File.Delete(path); }
+            catch (IOException) { /* leaked handle from the failed open may linger */ }
         }
     }
 }
