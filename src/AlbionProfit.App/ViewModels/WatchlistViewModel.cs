@@ -133,20 +133,28 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
         await RefreshAsync().ConfigureAwait(true);
     }
 
-    private static bool TryParseMaxBuy(string? text, out long value)
+    internal static bool TryParseMaxBuy(string? text, out long value)
     {
         value = 0;
         if (string.IsNullOrWhiteSpace(text)) return true; // blank means no limit
         // Integer (not Number) has no AllowThousands, so "1,5" is rejected instead of becoming 15.
-        return long.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+        // Prefer the user's culture (e.g. de-DE comma decimals), then fall back to invariant
+        // so en-US input keeps working regardless of the ambient culture.
+        var trimmed = text.Trim();
+        return long.TryParse(trimmed, NumberStyles.Integer, CultureInfo.CurrentCulture, out value)
+            || long.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
     }
 
-    private static bool TryParseMinMargin(string? text, out double value)
+    internal static bool TryParseMinMargin(string? text, out double value)
     {
         value = 0;
         if (string.IsNullOrWhiteSpace(text)) return true; // blank means no limit
         // Float (not Number) has no AllowThousands, so a comma is not a grouping separator.
-        return double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        // Try the current culture first so "12,5" means 12.5 in de-DE, then fall back to
+        // invariant so "12.5" still parses when the ambient culture uses a comma decimal.
+        var trimmed = text.Trim();
+        return double.TryParse(trimmed, NumberStyles.Float, CultureInfo.CurrentCulture, out value)
+            || double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
 
     private void SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

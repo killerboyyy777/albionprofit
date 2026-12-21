@@ -35,6 +35,17 @@ public sealed class JournalStore : IAsyncDisposable
     private CancellationTokenSource? _rebuildCts;
     private JournalBucketBuildState _bucketBuildState = JournalBucketBuildState.UpToDate;
 
+    // The legacy character backfill runs once on a worker, never on the constructor's
+    // calling (UI) thread. MigrateSchema flags only genuinely resolvable rows, so a
+    // database whose empty-character rows have no matching session never schedules it
+    // again and a later open does not repeat the old 6 s correlated scan.
+    private readonly object _backfillSync = new();
+    private Task? _backfillTask;
+    private bool _backfillPending;
+
+    /// <summary>Test seam: invoked on the backfill worker before it touches the database.</summary>
+    internal static Action<string>? BackfillCommitHook;
+
     /// <summary>
     /// Shutdown wait for the post-migration rebuild. A 100k-entry rebuild measures
     /// 2.6-6.1 s, so the old 5 s budget could expire while the worker was still
@@ -122,34 +133,53 @@ public sealed class JournalStore : IAsyncDisposable
                 """;
             meta.ExecuteNonQuery();
         }
+        var needsRebuild = migrated;
         using (var marker = _db.CreateCommand())
         {
             marker.CommandText = "SELECT value FROM journal_meta WHERE name = 'buckets_built'";
-            if (migrated || !string.Equals(marker.ExecuteScalar() as string, "1", StringComparison.Ordinal))
+            needsRebuild |= !string.Equals(marker.ExecuteScalar() as string, "1", StringComparison.Ordinal);
+        }
+
+        // The legacy character backfill used to run synchronously here on the calling
+        // (UI) thread: 6.2 s at 100k rows because the correlated subquery had only a
+        // composite (character_name, session_id) key to work with. MigrateSchema added
+        // ix_journal_sessions_session_id and flagged only resolvable empty rows; the
+        // UPDATE now runs once on a worker. Reads and the bucket rebuild await its task
+        // before observing characters, so summary consistency is preserved. Rows with
+        // no matching session are never flagged, so a later open skips them entirely.
+        var isMemory = string.Equals(databasePath, ":memory:", StringComparison.Ordinal);
+        if (_backfillPending && !isMemory)
+            StartBackfill();
+
+        // A backfill moves rows between characters, leaving the pre-aggregated buckets
+        // stale even when buckets_built already reads '1'. Schedule the rebuild after
+        // the backfill so the totals reflect the resolved owners.
+        if (needsRebuild || _backfillPending)
+        {
+            using (var legacyGroups = _db.CreateCommand())
             {
-                using var legacyGroups = _db.CreateCommand();
                 legacyGroups.CommandText =
                     "UPDATE journal_entries SET group_id = lower(hex(randomblob(16))) WHERE group_id = ''";
                 legacyGroups.ExecuteNonQuery();
+            }
 
-                // Before: RebuildBuckets() here rebuilt every bucket synchronously in
-                // the constructor — 2.6–6.1 s on the UI thread for a 100k-entry DB.
-                // File-backed stores schedule the same rebuild once on a worker and
-                // leave reads open via a separate WAL connection. In-memory stores
-                // are always empty at open, so their rebuild is trivial and immediate.
-                if (string.Equals(databasePath, ":memory:", StringComparison.Ordinal))
-                {
-                    RebuildBuckets();
-                    using var done = _db.CreateCommand();
-                    done.CommandText = "UPDATE journal_meta SET value = '1' WHERE name = 'buckets_built'";
-                    done.ExecuteNonQuery();
-                    _bucketBuildState = JournalBucketBuildState.Complete;
-                }
-                else
-                {
-                    _bucketBuildState = JournalBucketBuildState.Pending;
-                    _ = StartBucketRebuildAsync();
-                }
+            // Before: RebuildBuckets() here rebuilt every bucket synchronously in
+            // the constructor — 2.6–6.1 s on the UI thread for a 100k-entry DB.
+            // File-backed stores schedule the same rebuild once on a worker and
+            // leave reads open via a separate WAL connection. In-memory stores
+            // are always empty at open, so their rebuild is trivial and immediate.
+            if (isMemory)
+            {
+                RebuildBuckets();
+                using var done = _db.CreateCommand();
+                done.CommandText = "UPDATE journal_meta SET value = '1' WHERE name = 'buckets_built'";
+                done.ExecuteNonQuery();
+                _bucketBuildState = JournalBucketBuildState.Complete;
+            }
+            else
+            {
+                _bucketBuildState = JournalBucketBuildState.Pending;
+                _ = StartBucketRebuildAsync();
             }
         }
     }
@@ -166,6 +196,12 @@ public sealed class JournalStore : IAsyncDisposable
     public Task? BucketBuildTask
     {
         get { lock (_bucketBuildSync) return _bucketBuildTask; }
+    }
+
+    /// <summary>The one-off legacy character backfill task, or null when none was needed.</summary>
+    public Task? BackfillTask
+    {
+        get { lock (_backfillSync) return _backfillTask; }
     }
 
     /// <summary>
@@ -188,10 +224,111 @@ public sealed class JournalStore : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Starts (or returns) the one-off legacy character backfill. Idempotent: the
+    /// constructor and any explicit caller get the same worker task. The UPDATE runs
+    /// on its own WAL connection under the shared write gate, so the caller's thread
+    /// is never blocked by the correlated scan.
+    /// </summary>
+    private Task StartBackfill()
+    {
+        lock (_backfillSync)
+        {
+            if (_backfillTask is not null) return _backfillTask;
+            _backfillTask = Task.Run(BackfillOnWorkerAsync, CancellationToken.None);
+            return _backfillTask;
+        }
+    }
+
+    /// <summary>
+    /// The legacy backfill SQL, preserved verbatim: ambiguous ids stay empty, a
+    /// non-empty session character wins, and only rows with exactly one distinct
+    /// session character are moved. ix_journal_sessions_session_id makes the two
+    /// correlated subqueries index seeks rather than a scan per row.
+    /// </summary>
+    private const string BackfillSql = """
+        UPDATE journal_entries SET character_name =
+            COALESCE((SELECT s.character_name FROM journal_sessions s
+                      WHERE COALESCE(s.session_id, '') = journal_entries.session_id
+                        AND s.character_name IS NOT NULL AND s.character_name <> ''
+                      LIMIT 1), '')
+        WHERE character_name = ''
+          AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1))) FROM journal_sessions s
+               WHERE COALESCE(s.session_id, '') = journal_entries.session_id) = 1;
+        """;
+
+    private async Task BackfillOnWorkerAsync()
+    {
+        BackfillCommitHook?.Invoke(_databasePath);
+        await _writeGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = _databasePath,
+                Pooling = false,
+                DefaultTimeout = 5
+            };
+            await using var connection = new SqliteConnection(builder.ToString());
+            await connection.OpenAsync().ConfigureAwait(false);
+            using (var pragma = connection.CreateCommand())
+            {
+                pragma.CommandText = "PRAGMA busy_timeout=5000;";
+                pragma.ExecuteNonQuery();
+            }
+
+            using var transaction = connection.BeginTransaction();
+            await using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = BackfillSql;
+                await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+            }
+            transaction.Commit();
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// True when at least one empty-character entry resolves to exactly one non-empty
+    /// session character — the same predicate the backfill UPDATE moves. A row with no
+    /// session, or a NULL-only/ambiguous id, never matches and is deliberately skipped
+    /// on every later open instead of repeating the scan forever. The probe uses
+    /// ix_journal_sessions_session_id, so it stays cheap on the constructor's thread.
+    /// </summary>
+    private bool HasResolvableEmptyRows(SqliteTransaction transaction)
+    {
+        using var command = _db.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT EXISTS(
+                SELECT 1 FROM journal_entries e
+                WHERE e.character_name = ''
+                  AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1)))
+                       FROM journal_sessions s
+                       WHERE COALESCE(s.session_id, '') = e.session_id) = 1
+                  AND EXISTS(
+                       SELECT 1 FROM journal_sessions s
+                       WHERE COALESCE(s.session_id, '') = e.session_id
+                         AND s.character_name IS NOT NULL AND s.character_name <> '')
+            );
+            """;
+        return Convert.ToInt64(command.ExecuteScalar()) != 0;
+    }
+
     private async Task RebuildBucketsOnWorkerAsync(CancellationToken cancellationToken)
     {
         try
         {
+            // Buckets are keyed by character. The backfill may still be running on
+            // its own worker, so wait for it before aggregating or the totals would
+            // reflect the pre-backfill owners.
+            var backfill = BackfillTask;
+            if (backfill is not null) await backfill.ConfigureAwait(false);
+
             // Hold only the write gate: normal reads keep using _db.Gate on the main
             // connection and see either the old or the committed totals, never a
             // half-rebuilt table. No write can interleave with the aggregate.
@@ -330,7 +467,11 @@ public sealed class JournalStore : IAsyncDisposable
     {
         // Totals are exactly what the one-off post-migration rebuild computes. A
         // caller opening an older DB must never observe the pre-rebuild buckets;
-        // grid/detail reads stay open on the main connection while it runs.
+        // grid/detail reads stay open on the main connection while it runs. The
+        // rebuild itself waits for the backfill, but wait here too so a summary
+        // never reflects pre-backfill owners even if no rebuild was scheduled.
+        var backfill = BackfillTask;
+        if (backfill is not null) await backfill.ConfigureAwait(false);
         var rebuild = BucketBuildTask;
         if (rebuild is not null) await rebuild.ConfigureAwait(false);
 
@@ -380,6 +521,9 @@ public sealed class JournalStore : IAsyncDisposable
         string? characterName = null,
         CancellationToken cancellationToken = default)
     {
+        var backfill = BackfillTask;
+        if (backfill is not null) await backfill.ConfigureAwait(false);
+
         var resolved = await ResolveKeyAsync(period, key, cancellationToken).ConfigureAwait(false);
         var (where, parameters) = WhereClause(period, resolved, characterName);
 
@@ -924,6 +1068,50 @@ public sealed class JournalStore : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Writes a whole batch in ONE transaction (one gate/write-lease acquisition instead of
+    /// one per leg). CSV imports use this so 100k rows do not pay 100k transaction commits.
+    /// All-or-nothing: a cancellation or failure rolls back every leg in the batch.
+    /// </summary>
+    public async Task<int> AddDetailedBatchAsync(IReadOnlyList<JournalEntryInput> entries,
+        CancellationToken cancellationToken = default)
+    {
+        if (entries.Count == 0) return 0;
+        foreach (var entry in entries)
+            if (string.IsNullOrWhiteSpace(entry.SessionId))
+                throw new ArgumentException("A journal entry requires a session id.", nameof(entries));
+
+        using var writeLease = await EnterWriteAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var transaction = _db.Connection.BeginTransaction();
+            foreach (var entry in entries)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await InsertDetailedAsync(transaction, entry, cancellationToken).ConfigureAwait(false);
+                var utc = entry.Timestamp.ToUniversalTime();
+                foreach (var (period, key) in KeysFor(utc, entry.SessionId))
+                {
+                    if (entry.RealizedSilver != 0)
+                        await UpsertBucketAsync(transaction, period, key, entry.CharacterId,
+                            nameof(ProfitBasis.Realized), entry.RealizedSilver, entry.RealizedSilver, 0,
+                            utc.ToUnixTimeMilliseconds(), cancellationToken).ConfigureAwait(false);
+                    if (entry.ProjectedSilver != 0)
+                        await UpsertBucketAsync(transaction, period, key, entry.CharacterId,
+                            nameof(ProfitBasis.Projected), entry.ProjectedSilver, 0, entry.ProjectedSilver,
+                            utc.ToUnixTimeMilliseconds(), cancellationToken).ConfigureAwait(false);
+                }
+            }
+            transaction.Commit();
+            return entries.Count;
+        }
+        finally
+        {
+            _db.Gate.Release();
+        }
+    }
+
     private async Task<long> InsertDetailedAsync(SqliteTransaction transaction, JournalEntryInput entry,
         CancellationToken cancellationToken)
     {
@@ -974,6 +1162,9 @@ public sealed class JournalStore : IAsyncDisposable
         int limit = 0,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        var backfill = BackfillTask;
+        if (backfill is not null) await backfill.ConfigureAwait(false);
+
         await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -1337,6 +1528,19 @@ public sealed class JournalStore : IAsyncDisposable
         // is NOT part of this transaction and intentionally survives a later rollback.
         using var transaction = _db.Connection.BeginTransaction();
 
+        // Finding 1: the legacy character backfill correlates every entry against
+        // journal_sessions by session_id, but the table only had a composite
+        // (character_name, session_id) key, forcing a scan per row (6.2 s at 100k).
+        // An idempotent single-column index turns that into an index seek. Kept in
+        // the migration path so every open of a legacy database repairs it.
+        using (var sessionIndex = _db.CreateCommand())
+        {
+            sessionIndex.Transaction = transaction;
+            sessionIndex.CommandText =
+                "CREATE INDEX IF NOT EXISTS ix_journal_sessions_session_id ON journal_sessions(session_id);";
+            sessionIndex.ExecuteNonQuery();
+        }
+
         var addedCharacter = false;
         foreach (var (name, definition) in missing)
         {
@@ -1440,35 +1644,14 @@ public sealed class JournalStore : IAsyncDisposable
             numbers.ExecuteNonQuery();
         }
 
-        // Backfill whenever legacy/empty rows exist, not only on the migration that
-        // added the column. An id shared by multiple characters is ambiguous: leave it
-        // empty so the character-scoped prune can never delete the wrong owner's row.
-        using (var pending = _db.CreateCommand())
-        {
-            pending.Transaction = transaction;
-            pending.CommandText = "SELECT EXISTS(SELECT 1 FROM journal_entries WHERE character_name = '')";
-            if (addedCharacter || Convert.ToInt64(pending.ExecuteScalar()) != 0)
-            {
-                using var backfill = _db.CreateCommand();
-                backfill.Transaction = transaction;
-                backfill.CommandText = """
-                    UPDATE journal_entries SET character_name =
-                        COALESCE((SELECT s.character_name FROM journal_sessions s
-                                  WHERE COALESCE(s.session_id, '') = journal_entries.session_id
-                                    AND s.character_name IS NOT NULL AND s.character_name <> ''
-                                  LIMIT 1), '')
-                    WHERE character_name = ''
-                      AND (SELECT COUNT(DISTINCT COALESCE(s.character_name, char(1))) FROM journal_sessions s
-                           WHERE COALESCE(s.session_id, '') = journal_entries.session_id) = 1;
-                    """;
-                // A backfill moves existing rows to a different character, so the
-                // pre-aggregated buckets are stale even when no column was added and the
-                // buckets_built marker already reads '1'. Force the same rebuild path the
-                // column migrations use; ExecuteNonQuery reports how many rows actually
-                // changed so a no-op backfill leaves the buckets alone.
-                if (backfill.ExecuteNonQuery() > 0) changed = true;
-            }
-        }
+        // The legacy character backfill moves rows between owners, so it must finish
+        // before the bucket rebuild aggregates. Run it on a worker, not here on the
+        // calling (UI) thread. Only rows that can actually resolve are flagged: a row
+        // with no session (or a NULL-only/ambiguous id) never matches this probe and is
+        // skipped on every later open instead of repeating the 6 s scan forever.
+        // Ambiguous ids stay empty and a non-empty session character still wins,
+        // exactly as the preserved BackfillSql has always done.
+        _backfillPending = addedCharacter || HasResolvableEmptyRows(transaction);
 
         // Buckets are rebuilt from entries at startup, so the old table can simply be replaced.
         if (replaceTotals)
@@ -1598,6 +1781,15 @@ public sealed class JournalStore : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        var backfill = BackfillTask;
+        if (backfill is not null && !backfill.IsCompleted)
+        {
+            // The backfill owns its own WAL connection and write-gate lease; never
+            // dispose the gate or main connection out from under a live worker.
+            try { await backfill.WaitAsync(RebuildDisposeTimeout).ConfigureAwait(false); }
+            catch (Exception) { /* a failed/cancelled backfill is not fatal */ }
+        }
+
         var rebuild = BucketBuildTask;
         if (rebuild is not null && !rebuild.IsCompleted)
         {

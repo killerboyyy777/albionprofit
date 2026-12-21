@@ -546,9 +546,14 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable, IDi
         CsvPath = dialog.FileName;
         return RunAsync("Importing CSV…", async token =>
         {
-            var count = await AppServices.JournalService.ImportCsvAsync(CsvPath, token).ConfigureAwait(true);
+            // ImportCsvResultAsync runs the write loop on a worker like export, so the
+            // dispatcher stays free and Cancel remains clickable for a large journal.
+            var result = await AppServices.JournalService.ImportCsvResultAsync(CsvPath, token)
+                .ConfigureAwait(true);
             await RefreshAsync(token).ConfigureAwait(true);
-            Status = $"Imported {count} entries from {CsvPath}";
+            Status = result.Skipped == 0
+                ? $"Imported {result.Imported} entries from {CsvPath}"
+                : $"Imported {result.Imported} entries from {CsvPath}; skipped {result.Skipped} invalid rows";
         });
     }
 

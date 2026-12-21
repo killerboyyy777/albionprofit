@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using AlbionProfit.App.Calc;
@@ -187,15 +188,18 @@ public sealed class CookingViewModel : INotifyPropertyChanged
         return ActualCostBasis.From(trades);
     }
 
-    private static string BasisText(ActualBasis actual, double estimatedCost, long estimatedSell)
+    internal static string BasisText(ActualBasis actual, double estimatedCost, long estimatedSell)
     {
         if (!actual.HasBuy && !actual.HasSell) return "Snapshot estimate only - no actual trades recorded.";
-        string Format(double? price) => price is > 0 ? price.Value.ToString("N0") : "n/a";
+        // The UI is pinned to en-US, so every figure here must use the same invariant
+        // grouping (",") as the grids even when the thread culture is de-DE (".").
+        string Format(double? price) => price is > 0 ? price.Value.ToString("N0", CultureInfo.InvariantCulture) : "n/a";
         // "Estimated buy" used to be a bare sum of material unit prices; this is the
         // calculator's per-unit cost. The label states which actual figure is shown.
-        return $"Estimated cost {estimatedCost:N0} / sell {estimatedSell:N0}; "
-               + $"actual buy {Format(actual.BuyPrice)} / sell {Format(actual.SellPrice)} "
-               + $"({ActualProfitBasis.CraftLabel}).";
+        return string.Format(CultureInfo.InvariantCulture,
+            "Estimated cost {0:N0} / sell {1:N0}; actual buy {2} / sell {3} ({4}).",
+            estimatedCost, estimatedSell, Format(actual.BuyPrice), Format(actual.SellPrice),
+            ActualProfitBasis.CraftLabel);
     }
 
     private CraftInput Input(string id, IReadOnlyDictionary<string, long> prices, int spec, string city,

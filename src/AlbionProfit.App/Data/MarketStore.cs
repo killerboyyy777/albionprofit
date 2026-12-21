@@ -65,6 +65,9 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 PRIMARY KEY (server, item_id, location, quality)
             );
             CREATE INDEX IF NOT EXISTS ix_market_quotes_fresh ON market_quotes(server, fresh_until_ms);
+            -- The hourly prune filters on fresh_until_ms alone; the composite
+            -- (server, fresh_until_ms) index cannot serve that predicate (SCAN).
+            CREATE INDEX IF NOT EXISTS ix_market_quotes_fresh_ms ON market_quotes(fresh_until_ms);
 
             CREATE TABLE IF NOT EXISTS market_freshness (
                 server         TEXT NOT NULL,
@@ -76,6 +79,8 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 PRIMARY KEY (server, item_id, location, quality)
             );
             CREATE INDEX IF NOT EXISTS ix_market_freshness_expiry ON market_freshness(server, fresh_until_ms);
+            -- Same standalone fresh_until_ms prune predicate as market_quotes.
+            CREATE INDEX IF NOT EXISTS ix_market_freshness_fresh_ms ON market_freshness(fresh_until_ms);
 
             CREATE TABLE IF NOT EXISTS market_normals (
                 server TEXT NOT NULL DEFAULT 'europe',

@@ -36,9 +36,10 @@ public sealed class Wave8CaptureTests
     public void PendingRollbackIsClearedForEachImport()
     {
         var service = Source("Journal", "JournalService.cs");
-        var wrapper = service[(service.IndexOf("public Task<int> ImportCsvAsync(string path, CancellationToken", StringComparison.Ordinal))..];
-        Assert.Contains("PendingRollback = null;", wrapper[..300]);
+        // The import has a result-bearing core now; the rollback state is still cleared
+        // on success inside that core, not in the thin int-returning wrapper.
         Assert.Contains("PendingRollback = null;", service);
+        Assert.Contains("public async Task<int> ImportCsvAsync(string path, CancellationToken", service);
     }
 
     [Theory]

@@ -14,15 +14,43 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private CaptureProviderKind _provider = CaptureProviderKind.Npcap;
     private string _status = "Live capture is optional. AlbionProfit works with market data from the official Albion API; start capture for live in-game updates.";
     private bool _statusIsError;
+    private readonly Func<(long Failed, long Dropped)> _uploadCounts;
+    private readonly System.Windows.Threading.DispatcherTimer? _uploadTimer;
 
     public SettingsViewModel()
+        : this(() => (AppServices.AodpUploader?.FailedCount ?? 0,
+                      AppServices.AodpUploader?.DroppedCount ?? 0), startTimer: true)
     {
+    }
+
+    /// <summary>
+    /// Headless seam: tests inject the uploader counts instead of depending on the
+    /// process-wide service locator. The public constructor above reads the live
+    /// <see cref="AppServices.AodpUploader"/> on every access.
+    /// </summary>
+    internal SettingsViewModel(Func<(long Failed, long Dropped)> uploadCounts, bool startTimer = false)
+    {
+        _uploadCounts = uploadCounts ?? throw new ArgumentNullException(nameof(uploadCounts));
         StartCommand = new RelayCommand(Start);
         StopCommand = new RelayCommand(Stop);
         SaveAlertsCommand = new RelayCommand(SaveAlertsAsync);
         SaveCaptureCommand = new RelayCommand(SaveCaptureAsync);
+        BackupCommand = new RelayCommand(BackupAsync);
+        RestoreCommand = new RelayCommand(RestoreAsync);
         AppServices.AlertSettingsChanged += (_, _) => OnPropertyChanged(nameof(Alerts));
         Status = AppServices.LastCaptureMessage;
+
+        // Refresh the live status line on a timer; a test-built VM has no dispatcher,
+        // so it simply reads the counts on access through UploadStatus.
+        if (startTimer && System.Windows.Application.Current is not null)
+        {
+            _uploadTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(5)
+            };
+            _uploadTimer.Tick += (_, _) => RefreshUploadStatus();
+            _uploadTimer.Start();
+        }
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -68,6 +96,30 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public ICommand SaveAlertsCommand { get; }
 
     public ICommand SaveCaptureCommand { get; }
+
+    public ICommand BackupCommand { get; }
+
+    public ICommand RestoreCommand { get; }
+
+    /// <summary>
+    /// Last AODP upload counters. FailedCount/DroppedCount used to be readable only by
+    /// tests; surfacing them here makes a failing or saturated upload visible in Settings.
+    /// Market prices and orders are the only data the uploader ever touches.
+    /// </summary>
+    public string UploadStatus
+    {
+        get
+        {
+            var (failed, dropped) = _uploadCounts();
+            return FormatUploadStatus(failed, dropped);
+        }
+    }
+
+    internal static string FormatUploadStatus(long failed, long dropped) =>
+        $"AODP upload: {failed} failed batches, {dropped} dropped orders.";
+
+    /// <summary>Raises a change notification so a bound UploadStatus text refreshes.</summary>
+    public void RefreshUploadStatus() => OnPropertyChanged(nameof(UploadStatus));
 
     public AlertSettings Alerts => AppServices.AlertSettings;
 
@@ -193,6 +245,59 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         catch (Exception exception)
         {
             SetStatusError($"Could not save capture setting: {exception.Message}");
+        }
+    }
+
+    private async Task BackupAsync()
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Back up AlbionProfit data",
+            FileName = $"albionprofit-backup-{DateTime.Now:yyyyMMdd-HHmmss}.zip",
+            DefaultExt = BackupService.BackupExtension,
+            AddExtension = true,
+            Filter = BackupService.BackupFilter
+        };
+        if (dialog.ShowDialog() != true) return;
+        var path = dialog.FileName;
+        try
+        {
+            var archived = await Task.Run(() => BackupService.Backup(path, AppServices.StoreDirectory))
+                .ConfigureAwait(true);
+            Status = $"Backed up {archived} files to {path}";
+        }
+        catch (Exception exception)
+        {
+            SetStatusError($"Could not back up data: {exception.Message}");
+        }
+    }
+
+    private async Task RestoreAsync()
+    {
+        var file = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose an AlbionProfit backup",
+            CheckFileExists = true,
+            DefaultExt = BackupService.BackupExtension,
+            Filter = BackupService.BackupFilter
+        };
+        if (file.ShowDialog() != true) return;
+
+        var folder = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "Choose a fresh folder for the restored data"
+        };
+        if (folder.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+        var target = folder.SelectedPath;
+        try
+        {
+            var restored = await Task.Run(() => BackupService.Restore(file.FileName, target))
+                .ConfigureAwait(true);
+            Status = $"Restored {restored} files to {target}. Copy them into the app's store folder before the next launch.";
+        }
+        catch (Exception exception)
+        {
+            SetStatusError($"Could not restore backup: {exception.Message}");
         }
     }
 

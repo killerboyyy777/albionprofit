@@ -576,8 +576,12 @@ public static class AppServices
         }
     }
 
+    // Only a genuinely corrupt (11) or non-database (26) file may be recreated. BUSY,
+    // FULL, IOERR, READONLY, CANTOPEN and friends are operational failures: deleting a
+    // valid store for one would lose all of the user's data.
     private static bool IsCorruption(Exception exception) =>
-        exception is SqliteException or JsonException;
+        exception is JsonException
+        || (exception is SqliteException sqlite && sqlite.SqliteErrorCode is 11 or 26);
 
     private static void DeleteDatabaseFiles(string path)
     {

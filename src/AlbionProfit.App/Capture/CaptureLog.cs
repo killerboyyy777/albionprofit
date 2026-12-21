@@ -134,7 +134,9 @@ public static class CaptureLog
 
     private static void Write(string level, Type? source, string message)
     {
-        var line = $"[{DateTimeOffset.UtcNow:O}] [{level}] {source?.Name}: {message}";
+        // Every call site, including WriteWarn's interpolated paths, is sanitized here so
+        // no absolute user path can reach app.log regardless of how a message was built.
+        var line = $"[{DateTimeOffset.UtcNow:O}] [{level}] {source?.Name}: {SanitizePaths(message)}";
         if (IsAttached) Debug.WriteLine(line);
         // Test runs deliberately exercise failure paths: keep LastError and the debugger
         // line, but never append exception text to the user's real application log.

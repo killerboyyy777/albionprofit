@@ -19,6 +19,10 @@
                       Foreground="{StaticResource SolidColorBrush.Text.1}" />
             <TextBlock Margin="0,6,0,0" Style="{StaticResource ModuleDescriptionStyle}"
                        Text="Shares captured market orders (item, city, quality and prices only) with the Albion Online Data Project. No character, wallet or personal data is sent. Takes effect immediately." />
+            <TextBlock Margin="0,4,0,0" Style="{StaticResource ModuleDescriptionStyle}" TextWrapping="NoWrap"
+                       Text="Only market prices and orders are uploaded; never character, wallet, storage, loot or journal data." />
+            <TextBlock Margin="0,4,0,0" Style="{StaticResource StatusTextStyle}"
+                       Text="{Binding UploadStatus}" />
             <Button Tag="Save capture settings" Margin="0,8,0,0" Content="Save capture settings" Style="{StaticResource SecondaryButtonStyle}"
                     Command="{Binding SaveCaptureCommand}" />
             <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
@@ -81,6 +85,17 @@
                           Foreground="{StaticResource SolidColorBrush.Text.1}" />
                 <CheckBox Tag="Laborers" Content="Laborers" IsChecked="{Binding Alerts.Laborers}"
                           Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            </WrapPanel>
+
+            <TextBlock Margin="0,20,0,6" Style="{StaticResource SectionHeadingStyle}"
+                       Text="Backup and restore (all local data)" />
+            <TextBlock Margin="0,0,0,6" Style="{StaticResource ModuleDescriptionStyle}" TextWrapping="Wrap"
+                       Text="A full backup copies every local store into one zip: account and character settings, tax rate, server, premium, specs and filters, watchlist and rules, optimizer weights and presets, actual trades, journal sessions and entries, trade and gathering history, and all alert, capture and retention settings. Restore writes into a fresh folder; copy those files into the app's store folder before the next launch." />
+            <WrapPanel>
+                <Button Tag="Back up all data" Content="Back up all data" Style="{StaticResource PrimaryButtonStyle}"
+                        Command="{Binding BackupCommand}" />
+                <Button Tag="Restore from backup" Margin="10,0,0,0" Content="Restore from backup" Style="{StaticResource SecondaryButtonStyle}"
+                        Command="{Binding RestoreCommand}" />
             </WrapPanel>
 
             <TextBlock Margin="0,16,0,0" Foreground="{StaticResource SolidColorBrush.Text.3}"

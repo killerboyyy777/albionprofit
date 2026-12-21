@@ -57,7 +57,7 @@ public sealed class Batch4DisplayTests
         Assert.Contains("BasisText(actual, Result.CostPerUnit,", vm);
         Assert.DoesNotContain("prices.Values.Sum()", vm);
         Assert.DoesNotContain("estimatedBuy", vm);
-        Assert.Contains("Estimated cost {estimatedCost:N0} / sell {estimatedSell:N0}", vm);
+        Assert.Contains("Estimated cost {0:N0} / sell {1:N0}", vm);
         Assert.Contains("ActualProfitBasis.CraftLabel", vm);
     }
 

@@ -117,8 +117,7 @@ public sealed class ProfileStore : IAsyncDisposable
                     account.Server = reader.GetString(0);
                     account.Premium = reader.GetInt64(1) != 0;
                     account.DefaultTaxRate = reader.GetDouble(2);
-                    account.Channels = JsonSerializer.Deserialize<MarketChannelPair>(
-                        reader.GetString(3), Json) ?? MarketChannelPair.Default;
+                    account.Channels = ReadJson(reader, "channels", MarketChannelPair.Default);
                 }
             }
 
@@ -138,8 +137,7 @@ public sealed class ProfileStore : IAsyncDisposable
                         WalletSilver = reader.GetInt64(reader.GetOrdinal("wallet_silver")),
                         MaterialsOnHand = ReadLongMap(reader, "materials"),
                         OnlyAffordable = reader.GetInt64(reader.GetOrdinal("only_affordable")) != 0,
-                        Filters = JsonSerializer.Deserialize<DoabilityFilters>(
-                            reader.GetString(reader.GetOrdinal("doability")), Json) ?? new DoabilityFilters(),
+                        Filters = ReadJson(reader, "doability", new DoabilityFilters()),
                         FocusPool = (int)reader.GetInt64(reader.GetOrdinal("focus_pool")),
                         City = reader.GetString(reader.GetOrdinal("city")),
                         Budget = reader.GetDouble(reader.GetOrdinal("budget")),
@@ -153,10 +151,10 @@ public sealed class ProfileStore : IAsyncDisposable
                         SpecLevels = ReadMap(reader, "spec_levels"),
                         LaborerCounts = ReadMap(reader, "laborer_counts"),
                         LearnedPreferences = ReadStringMap(reader, "preferences"),
-                        CalculatorChannels = JsonSerializer.Deserialize<Dictionary<string, MarketChannelPair>>(
-                            reader.GetString(reader.GetOrdinal("calc_channels")), Json) ?? new(StringComparer.Ordinal),
-                        CalculatorCities = JsonSerializer.Deserialize<Dictionary<string, CityPair>>(
-                            reader.GetString(reader.GetOrdinal("calc_cities")), Json) ?? new(StringComparer.Ordinal)
+                        CalculatorChannels = ReadJson(reader, "calc_channels",
+                            new Dictionary<string, MarketChannelPair>(StringComparer.Ordinal)),
+                        CalculatorCities = ReadJson(reader, "calc_cities",
+                            new Dictionary<string, CityPair>(StringComparer.Ordinal))
                     };
                     characters.Add(character);
                     if (reader.GetInt64(reader.GetOrdinal("is_active")) != 0) active = character;
@@ -339,17 +337,32 @@ public sealed class ProfileStore : IAsyncDisposable
         command.Parameters.AddWithValue("$updated", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
     }
 
+    /// <summary>
+    /// One corrupt JSON column must not discard the whole profile state. Substitute only
+    /// that column's default so every other character/account setting survives the open.
+    /// </summary>
+    private static T ReadJson<T>(SqliteDataReader reader, string column, T fallback)
+    {
+        try
+        {
+            var raw = reader.GetString(reader.GetOrdinal(column));
+            return string.IsNullOrWhiteSpace(raw) ? fallback
+                : JsonSerializer.Deserialize<T>(raw, Json) ?? fallback;
+        }
+        catch (JsonException)
+        {
+            return fallback;
+        }
+    }
+
     private static Dictionary<string, int> ReadMap(SqliteDataReader reader, string column) =>
-        JsonSerializer.Deserialize<Dictionary<string, int>>(reader.GetString(reader.GetOrdinal(column)), Json)
-        ?? new Dictionary<string, int>(StringComparer.Ordinal);
+        ReadJson(reader, column, new Dictionary<string, int>(StringComparer.Ordinal));
 
     private static Dictionary<string, long> ReadLongMap(SqliteDataReader reader, string column) =>
-        JsonSerializer.Deserialize<Dictionary<string, long>>(reader.GetString(reader.GetOrdinal(column)), Json)
-        ?? new Dictionary<string, long>(StringComparer.Ordinal);
+        ReadJson(reader, column, new Dictionary<string, long>(StringComparer.Ordinal));
 
     private static Dictionary<string, string> ReadStringMap(SqliteDataReader reader, string column) =>
-        JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(reader.GetOrdinal(column)), Json)
-        ?? new Dictionary<string, string>(StringComparer.Ordinal);
+        ReadJson(reader, column, new Dictionary<string, string>(StringComparer.Ordinal));
 
     private static string Serialize(Dictionary<string, int> map) =>
         JsonSerializer.Serialize(map ?? new Dictionary<string, int>(StringComparer.Ordinal), Json);

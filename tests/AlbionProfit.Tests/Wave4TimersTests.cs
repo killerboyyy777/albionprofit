@@ -120,7 +120,7 @@ public sealed class Wave4TimersTests
         Assert.Contains("cts.Cancel()", source);
         // Progress and success feedback, including the CSV round-trip messages.
         Assert.Contains("Importing CSV", source);
-        Assert.Contains("Imported {count} entries", source);
+        Assert.Contains("Imported {result.Imported} entries", source);
         Assert.Contains("Exported {exported} entries", source);
     }
 

@@ -12,11 +12,29 @@ public sealed record JournalFilter(
     string? Session = null,
     string? Kind = null);
 
+/// <summary>Outcome of a CSV import: legs committed and data rows rejected as malformed.</summary>
+public sealed record JournalImportResult(int Imported, int Skipped);
+
+/// <summary>
+/// A session carried by a full CSV export. Import recreates these rows so the journal
+/// backfill can resolve a character for entries whose own character column was empty.
+/// </summary>
+public sealed record JournalSessionRecord(
+    string Character, string Session, DateTimeOffset Started, DateTimeOffset? Closed);
+
 /// <summary>Application-facing journal: entries, filtered queries, KPIs and CSV round-trip.</summary>
 public sealed class JournalService
 {
     private const string CurrentHeader =
         "group_id,timestamp_utc,character,session,kind,item,qty,realized,projected,notes";
+    // Appended after the entry rows by the full (backup) export. '#' cannot start a
+    // data row, so import can switch modes without ever mistaking it for a header.
+    private const string SessionSectionMarker =
+        "#journal_sessions:character,session,started_utc,closed_utc";
+    private const string SessionSectionPrefix = "#journal_sessions:";
+    // The store owns one transaction per AddDetailedAsync, so the batch is the unit at
+    // which import checks cancellation and hands control back between writes.
+    internal const int ImportBatchSize = 50;
     // Pre-e58971b exports. The first predates per-character entries; the second is
     // the final legacy shape, which already carried the character name.
     private const string LegacyHeader =
@@ -134,50 +152,147 @@ public sealed class JournalService
         return await Task.Run(async () =>
         {
             await using var writer = new StreamWriter(path, false, Encoding.UTF8);
-            await writer.WriteLineAsync("group_id,timestamp_utc,character,session,kind,item,qty,realized,projected,notes");
+            await writer.WriteLineAsync(CurrentHeader);
             if (!valid) return 0; // same header-only file as the old QueryAsync([]) path
             var count = 0;
             await foreach (var entry in _store.StreamDetailedAsync(character, session, year, month, kind,
                                cancellationToken: cancellationToken).ConfigureAwait(false))
             {
-                await writer.WriteLineAsync(string.Join(",", new[]
-                {
-                    CsvOut.Quote(entry.GroupId),
-                    entry.Timestamp.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
-                    CsvOut.Quote(entry.CharacterId), CsvOut.Quote(entry.SessionId), CsvOut.Quote(entry.Kind), CsvOut.Quote(entry.ItemId),
-                    entry.Quantity.ToString("R", CultureInfo.InvariantCulture),
-                    entry.RealizedSilver.ToString("R", CultureInfo.InvariantCulture),
-                    entry.ProjectedSilver.ToString("R", CultureInfo.InvariantCulture),
-                    CsvOut.Quote(entry.Notes)
-                }));
+                await writer.WriteLineAsync(FormatEntryRow(entry));
                 count++;
             }
             return count;
         }, CancellationToken.None).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Full backup export: every journal row regardless of the UI filter, followed by a
+    /// session section. The ordinary <see cref="ExportCsvAsync"/> is unchanged for the
+    /// current UI button; this is the method a backup service should call. Sessions are
+    /// reconstructed from the exported entries (character/session/first/last timestamp)
+    /// because JournalStore exposes no session-row enumerator. On import those rows
+    /// recreate <c>journal_sessions</c> so a fresh database's backfill can resolve a
+    /// character for legacy entries that carried no character column.
+    /// </summary>
+    public async Task<int> ExportFullCsvAsync(string path, CancellationToken cancellationToken = default)
+    {
+        // Same off-dispatcher streaming path as the filtered export.
+        return await Task.Run(async () =>
+        {
+            var sessions = new Dictionary<(string Character, string Session), (DateTimeOffset Start, DateTimeOffset End)>();
+            await using var writer = new StreamWriter(path, false, Encoding.UTF8);
+            await writer.WriteLineAsync(CurrentHeader);
+            var count = 0;
+            await foreach (var entry in _store.StreamDetailedAsync(cancellationToken: cancellationToken)
+                               .ConfigureAwait(false))
+            {
+                await writer.WriteLineAsync(FormatEntryRow(entry));
+                var key = (entry.CharacterId, entry.SessionId);
+                if (sessions.TryGetValue(key, out var span))
+                    sessions[key] = (span.Start < entry.Timestamp ? span.Start : entry.Timestamp,
+                        span.End > entry.Timestamp ? span.End : entry.Timestamp);
+                else
+                    sessions[key] = (entry.Timestamp, entry.Timestamp);
+                count++;
+            }
+            await writer.WriteLineAsync(SessionSectionMarker);
+            foreach (var ((character, session), span) in sessions)
+                await writer.WriteLineAsync(string.Join(",",
+                    CsvOut.Quote(character), CsvOut.Quote(session),
+                    FormatTimestamp(span.Start), FormatTimestamp(span.End)));
+            return count;
+        }, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private static string FormatEntryRow(JournalDetail entry) => string.Join(",", new[]
+    {
+        CsvOut.Quote(entry.GroupId),
+        FormatTimestamp(entry.Timestamp),
+        CsvOut.Quote(entry.CharacterId), CsvOut.Quote(entry.SessionId), CsvOut.Quote(entry.Kind), CsvOut.Quote(entry.ItemId),
+        entry.Quantity.ToString("R", CultureInfo.InvariantCulture),
+        entry.RealizedSilver.ToString("R", CultureInfo.InvariantCulture),
+        entry.ProjectedSilver.ToString("R", CultureInfo.InvariantCulture),
+        CsvOut.Quote(entry.Notes)
+    });
+
+    private static string FormatTimestamp(DateTimeOffset value) =>
+        value.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+
     /// <summary>Rollback task from the most recent failed import, for shutdown to await.</summary>
     public Task? PendingRollback { get; private set; }
 
-    public Task<int> ImportCsvAsync(string path, CancellationToken cancellationToken = default)
-    {
-        // Clear a previous import's rollback so shutdown never awaits a stale task.
-        PendingRollback = null;
-        return ImportCsvAsync(path, null, cancellationToken);
-    }
+    /// <summary>Imports the CSV and returns the number of committed legs (existing callers).</summary>
+    public async Task<int> ImportCsvAsync(string path, CancellationToken cancellationToken = default) =>
+        (await ImportCsvResultAsync(path, cancellationToken).ConfigureAwait(false)).Imported;
+
+    /// <summary>
+    /// Imports the CSV and reports both committed legs and data rows skipped as malformed.
+    /// Use this when the caller needs to tell the user that rows were dropped.
+    /// </summary>
+    public Task<JournalImportResult> ImportCsvResultAsync(
+        string path, CancellationToken cancellationToken = default) =>
+        ImportCsvResultAsync(path, null, cancellationToken);
 
     /// <summary>
     /// Imports the CSV; <paramref name="afterLeg"/> is an optional test seam invoked
-    /// right after each committed leg so cancellation can be forced mid-group.
+    /// right after each committed leg so cancellation can be forced mid-group. Kept for
+    /// the cancellation/rollback tests and shares the worker core with the public API.
     /// </summary>
     internal async Task<int> ImportCsvAsync(string path, Action<string>? afterLeg,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        (await ImportCsvResultAsync(path, afterLeg, cancellationToken).ConfigureAwait(false)).Imported;
+
+    /// <summary>
+    /// Single off-load entry point. Microsoft.Data.Sqlite's "async" calls complete
+    /// synchronously, so without Task.Run a large import pins the dispatcher and the
+    /// Cancel button cannot even be clicked. Export already works this way.
+    /// </summary>
+    internal Task<JournalImportResult> ImportCsvResultAsync(
+        string path, Action<string>? afterLeg, CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(path)) return 0;
+        // Clear a previous import's rollback so shutdown never awaits a stale task.
+        PendingRollback = null;
+        // None here on purpose: the core still sees the caller's token and must be
+        // allowed to run its rollback before rethrowing OperationCanceledException.
+        return Task.Run(() => RunImportAsync(path, afterLeg, cancellationToken), CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Writes one batch of legs through the store's existing per-entry API. The store
+    /// commits a transaction per entry, so the batch is the checkpoint at which import
+    /// checks cancellation and reports progress; a store-level batch writer can replace
+    /// this loop without changing the import's group/rollback logic.
+    /// </summary>
+    internal async Task<int> AddBatchAsync(
+        IReadOnlyList<JournalEntryInput> entries, Action<string>? afterLeg, CancellationToken cancellationToken)
+    {
+        // Production writes the whole batch as one transaction. The test seam keeps the
+        // per-leg path so cancellation can still be forced after a specific leg.
+        if (afterLeg is null)
+            return await _store.AddDetailedBatchAsync(entries, cancellationToken).ConfigureAwait(false);
+
+        var added = 0;
+        foreach (var entry in entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await AddAsync(entry, cancellationToken).ConfigureAwait(false);
+            afterLeg?.Invoke(entry.GroupId ?? "");
+            added++;
+        }
+        return added;
+    }
+
+    private async Task<JournalImportResult> RunImportAsync(
+        string path, Action<string>? afterLeg, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path)) return new JournalImportResult(0, 0);
         var text = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
         // Stage and validate the whole file in memory before writing anything. A bad
         // numeric value must never leave a partially imported journal behind.
         var rows = new List<(string Group, string Body, JournalEntryInput Entry)>();
+        var sessions = new List<JournalSessionRecord>();
+        var skipped = 0;
+        var inSessionSection = false;
         var allFields = ParseCsv(text);
         // A data row carries a parseable timestamp in field 1; a header does not.
         // Only drop the first row when it is a header, so a headerless file keeps
@@ -195,9 +310,26 @@ public sealed class JournalService
         };
         foreach (var fields in firstIsHeader ? allFields.Skip(1) : allFields)
         {
-            if (fields.Count < minimumFields || fields.All(field => field.Length == 0)) continue;
+            // A full backup export appends the session section after the entry rows.
+            if (fields.Count > 0 && fields[0].StartsWith(SessionSectionPrefix, StringComparison.Ordinal))
+            {
+                inSessionSection = true;
+                continue; // the marker is not a data row and is not "skipped"
+            }
+            if (inSessionSection)
+            {
+                if (fields.Count < 4 || fields.All(field => field.Length == 0)) { skipped++; continue; }
+                var character = UnescapeFormula(fields[0]);
+                var session = UnescapeFormula(fields[1]);
+                var started = ParseTimestamp(fields[2]);
+                var closed = ParseTimestamp(fields[3]);
+                if (string.IsNullOrWhiteSpace(session) || started is null) { skipped++; continue; }
+                sessions.Add(new JournalSessionRecord(character, session, started.Value, closed));
+                continue;
+            }
+            if (fields.Count < minimumFields || fields.All(field => field.Length == 0)) { skipped++; continue; }
             var timestamp = ParseTimestamp(fields[1]);
-            if (timestamp is null) continue;
+            if (timestamp is null) { skipped++; continue; }
 
             // Only text columns were passed through CsvOut.Quote; numeric and timestamp
             // columns must keep their leading '-' or '+' verbatim. Extra unquoted
@@ -213,7 +345,7 @@ public sealed class JournalService
             var quantity = Parse(row[6]);
             var realized = Parse(row[7]);
             var projected = Parse(row[8]);
-            if (quantity is null || realized is null || projected is null) continue;
+            if (quantity is null || realized is null || projected is null) { skipped++; continue; }
 
             var groupId = string.IsNullOrWhiteSpace(row[0])
                 ? StableGroupId(row).ToString("N")
@@ -234,14 +366,17 @@ public sealed class JournalService
         // Completeness means every planned leg is already stored, not merely that the
         // row count matches: a reused group id with different or duplicate bodies must
         // be repaired rather than skipped.
-        var plannedByGroup = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        // Multiset counts, not a set: two identical planned legs must require two stored
+        // legs, and three stored duplicates must not satisfy a two-leg plan.
+        var plannedByGroup = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
         var plannedBodies = new HashSet<string>(StringComparer.Ordinal);
         foreach (var row in rows)
         {
             if (bodiesPerGroup[row.Group] > 1 && !plannedBodies.Add(row.Group + "\u001f" + row.Body)) continue;
             if (!plannedByGroup.TryGetValue(row.Group, out var signatures))
-                plannedByGroup[row.Group] = signatures = new HashSet<string>(StringComparer.Ordinal);
-            signatures.Add(LegSignature(row.Entry));
+                plannedByGroup[row.Group] = signatures = new Dictionary<string, int>(StringComparer.Ordinal);
+            var signature = LegSignature(row.Entry);
+            signatures[signature] = signatures.GetValueOrDefault(signature) + 1;
         }
         var seenBodies = new HashSet<string>(StringComparer.Ordinal);
         var checkedGroups = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -254,6 +389,7 @@ public sealed class JournalService
                 throw new ArgumentException("Every journal import row requires a session id.", nameof(path));
 
         var imported = 0;
+        var batch = new List<JournalEntryInput>(ImportBatchSize);
         try
         {
             foreach (var row in rows)
@@ -270,23 +406,46 @@ public sealed class JournalService
                 {
                     var stored = await _store.QueryDetailedAsync(group: row.Group,
                         cancellationToken: cancellationToken).ConfigureAwait(false);
-                    complete = plannedByGroup[row.Group].SetEquals(
-                        stored.Select(LegSignature).ToHashSet(StringComparer.Ordinal));
+                    var storedCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+                    foreach (var signature in stored.Select(LegSignature))
+                        storedCounts[signature] = storedCounts.GetValueOrDefault(signature) + 1;
+                    var plannedCounts = plannedByGroup[row.Group];
+                    complete = plannedCounts.Count == storedCounts.Count
+                               && plannedCounts.All(pair =>
+                                   storedCounts.TryGetValue(pair.Key, out var count) && count == pair.Value);
                     checkedGroups[row.Group] = complete;
                     if (!complete && stored.Count > 0)
                         await DeleteAsync(row.Group, cancellationToken).ConfigureAwait(false);
                 }
                 if (complete) continue;
 
-                // Remember the group before writing its first leg: each leg commits its
+                // Remember the group before queuing its first leg: each leg commits its
                 // own transaction, so cancellation must be able to undo a partial group.
                 pendingGroups.Add(row.Group);
-                await AddAsync(row.Entry, cancellationToken).ConfigureAwait(false);
-                afterLeg?.Invoke(row.Group);
-                imported++;
+                batch.Add(row.Entry);
+                if (batch.Count >= ImportBatchSize)
+                {
+                    imported += await AddBatchAsync(batch, afterLeg, cancellationToken).ConfigureAwait(false);
+                    batch.Clear();
+                    cancellationToken.ThrowIfCancellationRequested(); // checkpoint between batches
+                }
+            }
+            if (batch.Count > 0)
+                imported += await AddBatchAsync(batch, afterLeg, cancellationToken).ConfigureAwait(false);
+
+            // Restore the full export's sessions only after every entry committed, so a
+            // cancelled or failed import leaves neither partial groups nor session rows.
+            foreach (var session in sessions)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await _store.StartSessionAsync(session.Character, session.Session, session.Started,
+                    cancellationToken).ConfigureAwait(false);
+                if (session.Closed is { } closed)
+                    await _store.CloseSessionAsync(session.Character, session.Session, closed,
+                        cancellationToken).ConfigureAwait(false);
             }
             PendingRollback = null;
-            return imported;
+            return new JournalImportResult(imported, skipped);
         }
         catch (Exception)
         {
@@ -401,12 +560,22 @@ public sealed class JournalService
         return new Guid(hash.AsSpan(0, 16).ToArray());
     }
 
-    /// <summary>Parses a finite number, or null for a malformed/non-finite error row.</summary>
-    private static double? Parse(string value) =>
-        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result)
-        && double.IsFinite(result)
-            ? result
-            : null;
+    /// <summary>
+    /// Parses a finite number, or null for a malformed/non-finite error row. A comma-decimal
+    /// spreadsheet (e.g. de-DE Excel) rewrites 1.5 as 1,5; InvariantCulture would read that
+    /// as a thousands grouping (15), so when the field has no '.' the comma is the decimal
+    /// separator and is replaced before parsing.
+    /// </summary>
+    private static double? Parse(string value)
+    {
+        var text = value.Contains(',') && !value.Contains('.')
+            ? value.Replace(',', '.')
+            : value;
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var result)
+            && double.IsFinite(result)
+                ? result
+                : null;
+    }
 
     
 
