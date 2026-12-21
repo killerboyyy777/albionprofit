@@ -81,5 +81,8 @@ public sealed class ConfirmPrecisionResidualTests
         var uncTrailing = (string)sanitize.Invoke(null, [@"\\server\share\"])!;
         Assert.DoesNotContain("server", uncTrailing, StringComparison.Ordinal);
         Assert.Equal("b", (string)sanitize.Invoke(null, [@"C:\a\b\"])!);
+        Assert.Equal("a", (string)sanitize.Invoke(null, [@"C:\a\"])!);
+        Assert.Equal("Users", (string)sanitize.Invoke(null, [@"C:\Users\"])!);
+        Assert.Equal("Program Files", (string)sanitize.Invoke(null, [@"C:\Program Files\"])!);
     }
 }
