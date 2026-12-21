@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using AlbionProfit.App.Data;
 
@@ -212,9 +213,17 @@ public static class TransportCalculator
             // what the wallet or the mount can actually carry.
             while (quantity > 0 && quantity * route.WeightPerUnit > route.CarryWeight) quantity--;
             if (route.Budget > 0)
-                // The product is a long; promoting it to double loses silver above 2^53
-                // and lets a one-silver overshoot survive. Compare in decimal instead.
-                while (quantity > 0 && (decimal)quantity * (decimal)route.BuyPrice > (decimal)route.Budget) quantity--;
+            {
+                // The product is a long; promoting it to double loses silver above 2^53.
+                // A direct Decimal(double) keeps only 15 significant digits, so above ~1e15
+                // it can still shrink the budget by tens of silver and empty the haul. Parse
+                // the round-trippable "R" representation to preserve the exact value.
+                var budget = decimal.Parse(route.Budget.ToString("R", CultureInfo.InvariantCulture),
+                    CultureInfo.InvariantCulture);
+                var unitCost = decimal.Parse(route.BuyPrice.ToString("R", CultureInfo.InvariantCulture),
+                    CultureInfo.InvariantCulture);
+                while (quantity > 0 && quantity * unitCost > budget) quantity--;
+            }
         }
 
         var gross = quantity * (route.SellPrice - (double)route.BuyPrice);
