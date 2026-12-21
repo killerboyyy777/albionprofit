@@ -1020,6 +1020,29 @@ public sealed class JournalStore : IAsyncDisposable
         return result;
     }
 
+    /// <summary>
+    /// Oldest journal entry timestamp in one MIN aggregate; no rows are materialised.
+    /// Null means the journal is empty. Open sessions have no timestamp column of their
+    /// own, so the entry timestamp is the same signal the legacy check always used.
+    /// </summary>
+    public async Task<DateTimeOffset?> OldestTimestampAsync(CancellationToken cancellationToken = default)
+    {
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _db.CreateCommand();
+            command.CommandText = "SELECT MIN(ts_ms) FROM journal_entries;";
+            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return result is null || result is DBNull
+                ? null
+                : DateTimeOffset.FromUnixTimeMilliseconds((long)result);
+        }
+        finally
+        {
+            _db.Gate.Release();
+        }
+    }
+
     private async Task<JournalEntryInput?> ReadEntryAsync(long id, SqliteTransaction transaction,
         CancellationToken cancellationToken)
     {

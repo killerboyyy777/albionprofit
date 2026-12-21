@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using AlbionProfit.App.Calc;
 
 namespace AlbionProfit.App.Profile;
@@ -98,6 +99,43 @@ public sealed class CharacterProfile
     public double CarryWeight { get; set; } = 400;
 
     public int IslandSize { get; set; } = 1;
+
+    // These three are mirrored into the preference map as well as their own columns.
+    // Whole-row saves persist a detached clone from ProfileStateAccess, whose copy
+    // predates these values; keeping the string form in LearnedPreferences lets that
+    // clone carry them across profile switches and every save path.
+    private const string TripHoursKey = "transport.trip_hours";
+    private const string RiskWeightKey = "transport.risk_weight";
+    private const string WormToggleKey = "island.premium_doubles_earthworms";
+
+    /// <summary>Hours per haul in the Transport tab; the optimizer prices the same trip.</summary>
+    public double TripHours
+    {
+        get => double.TryParse(LearnedPreferences?.GetValueOrDefault(TripHoursKey),
+            NumberStyles.Float, CultureInfo.InvariantCulture, out var hours) ? hours : 1;
+        set => (LearnedPreferences ??= new(StringComparer.Ordinal))[TripHoursKey] =
+            value.ToString("R", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Risk weight given to a haul in the Transport tab.</summary>
+    public double RiskWeight
+    {
+        get => double.TryParse(LearnedPreferences?.GetValueOrDefault(RiskWeightKey),
+            NumberStyles.Float, CultureInfo.InvariantCulture, out var weight) ? weight : 1;
+        set => (LearnedPreferences ??= new(StringComparer.Ordinal))[RiskWeightKey] =
+            value.ToString("R", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Wiki prose says Premium doubles earthworms; kept off by default until that
+    /// value is verified against game data.
+    /// </summary>
+    public bool PremiumDoublesEarthworms
+    {
+        get => bool.TryParse(LearnedPreferences?.GetValueOrDefault(WormToggleKey), out var on) && on;
+        set => (LearnedPreferences ??= new(StringComparer.Ordinal))[WormToggleKey] =
+            value ? "true" : "false";
+    }
 
     public Dictionary<string, int> TierCaps { get; set; } = new(StringComparer.Ordinal);
 

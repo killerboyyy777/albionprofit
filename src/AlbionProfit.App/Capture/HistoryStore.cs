@@ -185,6 +185,34 @@ public sealed class HistoryStore : IAsyncDisposable
     }
 
     /// <summary>
+    /// Oldest timestamp across every retention-managed table in this store, read with
+    /// a single MIN aggregate and no row materialisation. Null means the store is empty.
+    /// </summary>
+    public async Task<DateTimeOffset?> OldestTimestampAsync(CancellationToken cancellationToken = default)
+    {
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _db.CreateCommand();
+            command.CommandText = """
+                SELECT MIN(m) FROM (
+                    SELECT MIN(ts_ms) AS m FROM storage_changes
+                    UNION ALL
+                    SELECT MIN(ts_ms) AS m FROM gathering_records
+                );
+                """;
+            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return result is null || result is DBNull
+                ? null
+                : DateTimeOffset.FromUnixTimeMilliseconds((long)result);
+        }
+        finally
+        {
+            _db.Gate.Release();
+        }
+    }
+
+    /// <summary>
     /// Counts and newest balance for the full filtered set in one SQL query. The
     /// balance subquery uses the same ORDER BY as the grid so the displayed value
     /// stays identical to the first row of the unlimited export.

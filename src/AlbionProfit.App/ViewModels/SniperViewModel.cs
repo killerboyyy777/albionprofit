@@ -105,12 +105,14 @@ public sealed class SniperViewModel : INotifyPropertyChanged
     /// <summary>
     /// The sniper checks the entry order's age; the Black Market exit needs the same
     /// treatment. A bid older than the filter window must not keep a deal alive.
+    /// An undated bid is missing (stale) because its age cannot be verified - the same
+    /// one rule as FreshPrice.IsStale and SnapshotPrices.IsFresh - so it never falls
+    /// back to the observation timestamp to count as fresh.
     /// </summary>
     internal static long FreshBlackMarketBid(MarketQuote? bm, DateTimeOffset now, TimeSpan maxAge)
     {
-        if (bm is null || bm.BuyPriceMax <= 0) return 0;
-        var at = bm.BuyPriceMaxAt ?? bm.ObservedUtc;
-        return now - at <= maxAge ? bm.BuyPriceMax : 0;
+        if (bm is null || bm.BuyPriceMax <= 0 || bm.BuyPriceMaxAt is null) return 0;
+        return now - bm.BuyPriceMaxAt.Value <= maxAge ? bm.BuyPriceMax : 0;
     }
 
     private void SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

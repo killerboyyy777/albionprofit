@@ -83,6 +83,8 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         {
             CarryWeight = profile.CarryWeight;
             Budget = profile.Budget;
+            TripHours = profile.TripHours;
+            RiskWeight = profile.RiskWeight;
             BuyCity = TradePreferences.Cities(profile, ModuleKey).Buy;
             SellCity = TradePreferences.Cities(profile, ModuleKey).Sell;
             var channels = TradePreferences.Channels(profile, AppServices.Account, ModuleKey);
@@ -232,9 +234,27 @@ public sealed class TransportViewModel : INotifyPropertyChanged
 
     public bool PostSellOrder { get => _postSellOrder; set => SetProperty(ref _postSellOrder, value); }
 
-    public double TripHours { get => _tripHours; set => SetProperty(ref _tripHours, value); }
+    /// <summary>Hours per haul; persisted so the optimizer prices the same trip as the tab.</summary>
+    public double TripHours
+    {
+        get => _tripHours;
+        set
+        {
+            if (SetProperty(ref _tripHours, value))
+                PersistProfileValue(profile => profile.TripHours = value);
+        }
+    }
 
-    public double RiskWeight { get => _riskWeight; set => SetProperty(ref _riskWeight, value); }
+    /// <summary>Risk weight of a haul; persisted so the optimizer scores the same risk.</summary>
+    public double RiskWeight
+    {
+        get => _riskWeight;
+        set
+        {
+            if (SetProperty(ref _riskWeight, value))
+                PersistProfileValue(profile => profile.RiskWeight = value);
+        }
+    }
 
     public TransportResult? SelectedRow
     {
@@ -330,7 +350,7 @@ public sealed class TransportViewModel : INotifyPropertyChanged
                 BuyCity, target, ItemId, buyPrice, sellPrice, weightPerUnit, CarryWeight, Budget,
                 AppServices.Premium, SellChannel == MarketChannel.Order,
                 TimeSpan.FromHours(Math.Max(0.01, TripHours)), RiskWeight,
-                BuyChannel: BuyChannel, SellChannel: SellChannel);
+                BuyChannel: BuyChannel, SellChannel: SellChannel, TaxRate: taxRate);
             var result = TransportCalculator.Calculate(route) with { Basis = basis };
             if (result.Quantity > 0) results.Add(result);
         }

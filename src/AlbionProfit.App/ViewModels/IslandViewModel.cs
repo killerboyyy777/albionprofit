@@ -67,6 +67,7 @@ public sealed class IslandViewModel : INotifyPropertyChanged
             Plots = profile?.IslandSize ?? 1;
             FocusPool = profile?.FocusPool ?? 30_000;
             FarmingSpec = profile?.SpecLevels.GetValueOrDefault("island", 0) ?? 0;
+            PremiumDoublesEarthworms = profile?.PremiumDoublesEarthworms ?? false;
 
             // An island is reachable only from its own city, so both trade legs default
             // to it. Per-character overrides win; channels come from the account default.
@@ -194,7 +195,11 @@ public sealed class IslandViewModel : INotifyPropertyChanged
     public bool PremiumDoublesEarthworms
     {
         get => _premiumDoublesEarthworms;
-        set => SetProperty(ref _premiumDoublesEarthworms, value);
+        set
+        {
+            if (SetProperty(ref _premiumDoublesEarthworms, value))
+                PersistProfileValue(profile => profile.PremiumDoublesEarthworms = value);
+        }
     }
 
     /// <summary>Store the active city/channel choice under the Island module key.</summary>

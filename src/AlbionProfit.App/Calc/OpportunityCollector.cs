@@ -9,6 +9,9 @@ namespace AlbionProfit.App.Calc;
 /// <summary>Turns each module's results into the common opportunity shape.</summary>
 public sealed class OpportunityCollector
 {
+    /// <summary>The Transport tab's "rank every target" sentinel, not a real city.</summary>
+    private const string AllTargets = "All (ranked)";
+
     public async Task<IReadOnlyList<Opportunity>> CollectAsync(CancellationToken cancellationToken = default)
     {
         var opportunities = new List<Opportunity>();
@@ -152,11 +155,22 @@ public sealed class OpportunityCollector
     }
 
     /// <summary>
+    /// The Island tab's Premium rule: the active character wins, the account is only a
+    /// fallback. Pure helpers are also called headlessly before ProfileState is loaded,
+    /// so those callers fall back to the account flag rather than dereferencing null.
+    /// </summary>
+    private static bool ActivePremium(AccountSettings account) =>
+        AppServices.ProfileState is null
+            ? account.Premium
+            : AppServices.ActiveCharacter?.Premium ?? account.Premium;
+
+    /// <summary>
     /// Island inputs come from the profile the same way the Island tab reads them:
     /// host city and trade channels through TradePreferences, spec/plots/focus from the
     /// character, with the tab's defaults when a value is unset. Offspring are sold at
-    /// the sell-side prices supplied by the collector, not at the buy-leg ask, and the
-    /// tab's Premium-doubles-earthworms toggle flows through as well.
+    /// the sell-side prices supplied by the collector, not at the buy-leg ask. Premium
+    /// is resolved per character first (the tab's rule), and the persisted
+    /// Premium-doubles-earthworms toggle flows through from the caller.
     /// </summary>
     public static IslandInput IslandInputFor(string activityId, CharacterProfile profile,
         AccountSettings account, IReadOnlyDictionary<string, long> prices,
@@ -173,26 +187,28 @@ public sealed class OpportunityCollector
             IslandCity: islandCity,
             PostSell: channels.Sell == MarketChannel.Order,
             BuyChannel: channels.Buy, SellChannel: channels.Sell,
-            Premium: profile.Premium || account.Premium,
+            Premium: ActivePremium(account),
             PremiumDoublesEarthworms: premiumDoublesEarthworms,
             SellPrices: sellBids);
     }
 
     /// <summary>
     /// One haul, with the real dataset weight per unit instead of a guessed 1 kg.
-    /// The buy city and the module's channel overrides come from the character rather
-    /// than a hard-coded Bridgewatch/Instant route. Trip time and risk weight are
-    /// view-local values in the Transport tab (defaults 1 h and 1), so the optimizer
-    /// uses those same defaults; the full overload lets callers supply the real values.
+    /// The buy/sell cities, the module's channel overrides and the trip time/risk weight
+    /// all come from the character, so the optimizer prices the route the Transport tab
+    /// shows instead of a hard-coded Bridgewatch/Black Market 1 h haul. The full
+    /// overload lets callers supply an explicit route and tax rate.
     /// </summary>
     public static TransportResult EvaluateTransport(string id, long buyPrice, long sellPrice,
         CharacterProfile profile, bool premium, double kgPerUnit)
     {
         var cities = TradePreferences.Cities(profile, "Transport");
         var channels = profile.CalculatorChannels.GetValueOrDefault("Transport", MarketChannelPair.Default);
+        var toCity = string.IsNullOrWhiteSpace(cities.Sell) || cities.Sell == AllTargets
+            ? "Black Market" : cities.Sell;
         return EvaluateTransport(id, buyPrice, sellPrice, profile, premium, kgPerUnit,
-            string.IsNullOrWhiteSpace(cities.Buy) ? "Bridgewatch" : cities.Buy, "Black Market",
-            channels, TimeSpan.FromHours(1), 1);
+            string.IsNullOrWhiteSpace(cities.Buy) ? "Bridgewatch" : cities.Buy, toCity,
+            channels, TimeSpan.FromHours(Math.Max(0.01, profile.TripHours)), profile.RiskWeight);
     }
 
     /// <summary>Evaluate one haul on the same route, channels, trip time and risk as the tab.</summary>
@@ -443,11 +459,11 @@ public sealed class OpportunityCollector
         {
             try
             {
-                // The tab's Premium-doubles-earthworms switch is a view-local default-off
-                // toggle; the optimizer mirrors that default (the helper accepts the flag
-                // explicitly so callers and tests can turn it on).
+                // The tab's Premium-doubles-earthworms switch is persisted on the
+                // character; pass that value so the optimizer and the tab value
+                // byproduct revenue the same way.
                 var input = IslandInputFor(activity.Id, profile, account, legs.Prices, legs.SellPrices,
-                    premiumDoublesEarthworms: false);
+                    premiumDoublesEarthworms: profile.PremiumDoublesEarthworms);
                 var result = IslandCalculator.Calculate(input);
                 Add(target, "Island", activity.IsPasture ? "pasture" : "plot", activity.Id, activity.OutputId,
                     result.TotalIslandProfit, result.SeedCost > 0 ? result.ProfitPerDay / result.SeedCost * 100 : 0,
@@ -470,13 +486,24 @@ public sealed class OpportunityCollector
         // Transport buy city, never a hard-coded Bridgewatch.
         var cities = TradePreferences.Cities(profile, "Transport");
         var fromCity = string.IsNullOrWhiteSpace(cities.Buy) ? "Bridgewatch" : cities.Buy;
+        // The sell city is already a per-character Transport preference. "All (ranked)"
+        // is the tab's multi-target sentinel; the optimizer needs one real exit.
+        var toCity = string.IsNullOrWhiteSpace(cities.Sell) || cities.Sell == AllTargets
+            ? "Black Market" : cities.Sell;
+        var isBlackMarket = string.Equals(toCity, "Black Market", StringComparison.Ordinal);
         var channels = TradePreferences.Channels(profile, account, "Transport");
         var pricesByItem = await SnapshotPrices.LoadAsync(
             AppServices.Market, server, targets, fromCity, ct).ConfigureAwait(true);
         var bidsByItem = await SnapshotPrices.BuyOrdersAsync(
             AppServices.Market, server, targets, fromCity, ct).ConfigureAwait(true);
-        var sellByItem = await SnapshotPrices.BuyOrdersAsync(
-            AppServices.Market, server, targets, "Black Market", ct).ConfigureAwait(true);
+        // Black Market has no posted orders: fill its standing buy order. A normal
+        // city uses the same sell-channel pricing the Transport tab uses.
+        var sellBids = await SnapshotPrices.BuyOrdersAsync(
+            AppServices.Market, server, targets, toCity, ct).ConfigureAwait(true);
+        var sellAsks = isBlackMarket
+            ? new Dictionary<string, long>(StringComparer.Ordinal)
+            : await SnapshotPrices.LoadAsync(
+                AppServices.Market, server, targets, toCity, ct).ConfigureAwait(true);
         var character = AppServices.Sessions?.CurrentCharacter ?? profile.Name;
         var premium = AppServices.Premium;
         var taxRate = TaxResolver.RateFor(premium, account.DefaultTaxRate);
@@ -484,7 +511,10 @@ public sealed class OpportunityCollector
         {
             try
             {
-                var sell = sellByItem.GetValueOrDefault(id);
+                var sell = isBlackMarket
+                    ? sellBids.GetValueOrDefault(id)
+                    : ChannelPricing.PriceFor(channels.Sell, false,
+                        sellAsks.GetValueOrDefault(id), sellBids.GetValueOrDefault(id));
                 var basis = await LookupBasisAsync(character, id, ct).ConfigureAwait(false);
                 // A recorded real buy prices the haul; otherwise use the buy leg the tab
                 // selected (ask when instant, bid when posting a buy order).
@@ -493,11 +523,12 @@ public sealed class OpportunityCollector
                     : ChannelPricing.PriceFor(channels.Buy, true,
                         pricesByItem.GetValueOrDefault(id), bidsByItem.GetValueOrDefault(id));
                 var result = EvaluateTransport(id, buy, sell, profile, premium, ItemWeights.KgPerUnit(id),
-                    fromCity, "Black Market", channels, TimeSpan.FromHours(1), 1, taxRate);
+                    fromCity, toCity, channels,
+                    TimeSpan.FromHours(Math.Max(0.01, profile.TripHours)), profile.RiskWeight, taxRate);
                 var capital = result.Quantity * (double) Math.Max(0, buy);
                 var actual = ActualProfitBasis.Haul(basis, sell, result.Quantity,
                     result.BuyChannel, result.SellChannel, taxRate);
-                Add(target, "Transport", "haul", id, "Black Market", result.NetProfit,
+                Add(target, "Transport", "haul", id, toCity, result.NetProfit,
                     capital > 0 ? result.NetProfit / capital * 100 : 0,
                     result.SilverPerHour, result.RiskWeight, 2, now, 0.8,
                     requiredSilver: (long) capital, requiredWeight: result.RequiredWeight,

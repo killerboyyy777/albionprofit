@@ -44,6 +44,9 @@ public sealed class ProfileStore : IAsyncDisposable
                 budget          REAL NOT NULL DEFAULT 1000000,
                 carry_weight    REAL NOT NULL DEFAULT 400,
                 island_size     INTEGER NOT NULL DEFAULT 1,
+                trip_hours      REAL NOT NULL DEFAULT 1,
+                risk_weight     REAL NOT NULL DEFAULT 1,
+                premium_doubles_earthworms INTEGER NOT NULL DEFAULT 0,
                 tier_caps       TEXT NOT NULL DEFAULT '{}',
                 enchant_caps    TEXT NOT NULL DEFAULT '{}',
                 spec_levels     TEXT NOT NULL DEFAULT '{}',
@@ -70,7 +73,10 @@ public sealed class ProfileStore : IAsyncDisposable
                      ("wallet_silver", "INTEGER NOT NULL DEFAULT 0"),
                      ("materials", "TEXT NOT NULL DEFAULT '{}'"),
                      ("only_affordable", "INTEGER NOT NULL DEFAULT 0"),
-                     ("doability", "TEXT NOT NULL DEFAULT '{}'")
+                     ("doability", "TEXT NOT NULL DEFAULT '{}'"),
+                     ("trip_hours", "REAL NOT NULL DEFAULT 1"),
+                     ("risk_weight", "REAL NOT NULL DEFAULT 1"),
+                     ("premium_doubles_earthworms", "INTEGER NOT NULL DEFAULT 0")
                  })
         {
             if (columns.Contains(name, StringComparer.Ordinal)) continue;
@@ -139,6 +145,9 @@ public sealed class ProfileStore : IAsyncDisposable
                         Budget = reader.GetDouble(reader.GetOrdinal("budget")),
                         CarryWeight = reader.GetDouble(reader.GetOrdinal("carry_weight")),
                         IslandSize = (int)reader.GetInt64(reader.GetOrdinal("island_size")),
+                        TripHours = reader.GetDouble(reader.GetOrdinal("trip_hours")),
+                        RiskWeight = reader.GetDouble(reader.GetOrdinal("risk_weight")),
+                        PremiumDoublesEarthworms = reader.GetInt64(reader.GetOrdinal("premium_doubles_earthworms")) != 0,
                         TierCaps = ReadMap(reader, "tier_caps"),
                         EnchantCaps = ReadMap(reader, "enchant_caps"),
                         SpecLevels = ReadMap(reader, "spec_levels"),
@@ -206,12 +215,13 @@ public sealed class ProfileStore : IAsyncDisposable
                     (name, player_id, premium, wallet_silver, materials, only_affordable,
                      focus_pool, city, budget, carry_weight, island_size,
                      tier_caps, enchant_caps, spec_levels, laborer_counts, preferences, doability,
-                     calc_channels, calc_cities, is_active, updated_utc)
+                     calc_channels, calc_cities, trip_hours, risk_weight, premium_doubles_earthworms,
+                     is_active, updated_utc)
                 VALUES
                     ($name, $player, $premium, $wallet, $materials, $affordable,
                      $focus, $city, $budget, $weight, $island,
                      $tiers, $enchants, $specs, $laborers, $preferences, $doability,
-                     $calc_channels, $calc_cities,
+                     $calc_channels, $calc_cities, $trip_hours, $risk_weight, $worms,
                      CASE WHEN NOT EXISTS (SELECT 1 FROM characters WHERE is_active = 1) THEN 1 ELSE 0 END,
                      $updated)
                 ON CONFLICT(name) DO UPDATE SET
@@ -224,7 +234,9 @@ public sealed class ProfileStore : IAsyncDisposable
                     tier_caps = excluded.tier_caps, enchant_caps = excluded.enchant_caps,
                     spec_levels = excluded.spec_levels, laborer_counts = excluded.laborer_counts,
                     preferences = excluded.preferences, updated_utc = excluded.updated_utc,
-                    calc_channels = excluded.calc_channels, calc_cities = excluded.calc_cities;
+                    calc_channels = excluded.calc_channels, calc_cities = excluded.calc_cities,
+                    trip_hours = excluded.trip_hours, risk_weight = excluded.risk_weight,
+                    premium_doubles_earthworms = excluded.premium_doubles_earthworms;
                 """;
             AddCharacterParameters(command, character);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -321,6 +333,9 @@ public sealed class ProfileStore : IAsyncDisposable
             JsonSerializer.Serialize(character.CalculatorChannels ?? new Dictionary<string, MarketChannelPair>(StringComparer.Ordinal), Json));
         command.Parameters.AddWithValue("$calc_cities",
             JsonSerializer.Serialize(character.CalculatorCities ?? new Dictionary<string, CityPair>(StringComparer.Ordinal), Json));
+        command.Parameters.AddWithValue("$trip_hours", character.TripHours);
+        command.Parameters.AddWithValue("$risk_weight", character.RiskWeight);
+        command.Parameters.AddWithValue("$worms", character.PremiumDoublesEarthworms ? 1 : 0);
         command.Parameters.AddWithValue("$updated", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
     }
 

@@ -115,8 +115,10 @@ public sealed class Batch4CollectorTests
         Assert.Equal(650, quoted.Prices[worm]);
         Assert.Equal(650, quoted.SellPrices[worm]);
 
-        var profile = new CharacterProfile { Premium = true };
-        var account = new AccountSettings();
+        // Premium now resolves per character first, falling back to the account when
+        // ProfileState is not loaded (the headless test host), so set the account flag.
+        var profile = new CharacterProfile { Name = "Alice", Premium = true };
+        var account = new AccountSettings { Premium = true };
         var input = OpportunityCollector.IslandInputFor(baby, profile, account,
             legs.Prices, legs.SellPrices, premiumDoublesEarthworms: true);
 

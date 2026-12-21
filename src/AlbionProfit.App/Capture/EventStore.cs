@@ -270,6 +270,34 @@ public sealed class EventStore : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Oldest timestamp across every retention-managed table in this store, read with a
+    /// single MIN aggregate and no row materialisation. Null means the store is empty.
+    /// </summary>
+    public async Task<DateTimeOffset?> OldestTimestampAsync(CancellationToken cancellationToken = default)
+    {
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = _db.CreateCommand();
+            command.CommandText = """
+                SELECT MIN(m) FROM (
+                    SELECT MIN(ts_ms) AS m FROM trade_events
+                    UNION ALL
+                    SELECT MIN(ts_ms) AS m FROM loot_events
+                );
+                """;
+            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return result is null || result is DBNull
+                ? null
+                : DateTimeOffset.FromUnixTimeMilliseconds((long)result);
+        }
+        finally
+        {
+            _db.Gate.Release();
+        }
+    }
+
     /// <summary>Whole-set loot counts in one SQL query, without materialising any row.</summary>
     public async Task<LootTotals> GetLootTotalsAsync(
         string? character = null, string? itemPrefix = null, CancellationToken cancellationToken = default)

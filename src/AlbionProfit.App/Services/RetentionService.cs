@@ -94,39 +94,52 @@ public sealed class RetentionService
     }
 
     /// <summary>
+    /// Reads the oldest timestamp from each retention-managed store with one MIN query
+    /// per store, without materialising any row. Null entries are empty stores.
+    /// </summary>
+    private async Task<(DateTimeOffset? Events, DateTimeOffset? History, DateTimeOffset? Journal)>
+        OldestTimestampsAsync(CancellationToken cancellationToken)
+    {
+        var events = await _events.OldestTimestampAsync(cancellationToken).ConfigureAwait(false);
+        var history = await _history.OldestTimestampAsync(cancellationToken).ConfigureAwait(false);
+        var journal = await _journal.OldestTimestampAsync(cancellationToken).ConfigureAwait(false);
+        return (events, history, journal);
+    }
+
+    /// <summary>
     /// Read-only check for upgrade safety: true when any retention-managed store still
-    /// holds a row older than the cutoff. Each query is ordered newest first, so the
-    /// last row is the oldest. Nothing is deleted here; the caller decides the default.
+    /// holds a row older than the cutoff. Driven by the per-store MIN timestamps, so it
+    /// never materialises a store's rows just to inspect the oldest one. Nothing is
+    /// deleted here; the caller decides the default.
     /// </summary>
     public async Task<bool> HasDataOlderThanAsync(DateTimeOffset cutoff,
         CancellationToken cancellationToken = default)
     {
-        var trades = await _events.QueryTradesAsync(cancellationToken: cancellationToken, limit: 0)
-            .ConfigureAwait(false);
-        if (trades.Count > 0 && trades[^1].Timestamp < cutoff) return true;
+        var (events, history, journal) = await OldestTimestampsAsync(cancellationToken).ConfigureAwait(false);
+        return IsOlder(events, cutoff) || IsOlder(history, cutoff) || IsOlder(journal, cutoff);
+    }
 
-        var loots = await _events.QueryLootsAsync(cancellationToken: cancellationToken, limit: 0)
-            .ConfigureAwait(false);
-        if (loots.Count > 0 && loots[^1].Timestamp < cutoff) return true;
+    private static bool IsOlder(DateTimeOffset? oldest, DateTimeOffset cutoff) =>
+        oldest.HasValue && oldest.Value < cutoff;
 
-        var storage = await _history.QueryStorageAsync(cancellationToken: cancellationToken, limit: 0)
-            .ConfigureAwait(false);
-        if (storage.Count > 0 && storage[^1].Timestamp < cutoff) return true;
-
-        var gathering = await _history.QueryGatheringAsync(cancellationToken: cancellationToken, limit: 0)
-            .ConfigureAwait(false);
-        if (gathering.Count > 0 && gathering[^1].Timestamp < cutoff) return true;
-
-        var journal = await _journal.QueryDetailedAsync(limit: 0, cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
-        return journal.Count > 0 && journal[^1].Timestamp < cutoff;
+    /// <summary>
+    /// True when any retention-managed store holds at least one row, regardless of its
+    /// age. Used by the first-creation guard: any pre-existing data means a legacy
+    /// upgrade, not a fresh install.
+    /// </summary>
+    public async Task<bool> HasAnyDataAsync(CancellationToken cancellationToken = default)
+    {
+        var (events, history, journal) = await OldestTimestampsAsync(cancellationToken).ConfigureAwait(false);
+        return events.HasValue || history.HasValue || journal.HasValue;
     }
 
     /// <summary>
     /// First-creation upgrade guard. When retention.db was just created on a store that
-    /// already holds data older than the default window, KeepForever is turned on and
-    /// persisted before any prune runs. A fresh install with no old data keeps the
-    /// normal 365-day, retention-on default. Returns the settings now in force.
+    /// already holds any data, KeepForever is turned on and persisted before any prune
+    /// runs. Age is deliberately ignored: a store whose rows are all younger than the
+    /// default window would otherwise be silently pruned once they cross it, with no
+    /// opt-in from the user. A genuinely empty install keeps the normal 365-day,
+    /// retention-on default. Returns the settings now in force.
     /// </summary>
     public async Task<RetentionSettings> ApplyFirstCreationSafetyAsync(
         bool wasCreatedNow, IRetentionSettingsStore store, RetentionSettings current,
@@ -136,14 +149,16 @@ public sealed class RetentionService
         var safe = new RetentionSettings { Days = current.Days, KeepForever = true };
         try
         {
-            var cutoff = now - TimeSpan.FromDays(DefaultRetentionDays);
-            if (!await HasDataOlderThanAsync(cutoff, cancellationToken).ConfigureAwait(false)) return current;
+            // Any non-empty store is legacy. Comparing against 'now' is unnecessary and
+            // unsafe: recent rows would be left on a retention-ON default and pruned
+            // later without an explicit opt-in.
+            if (!await HasAnyDataAsync(cancellationToken).ConfigureAwait(false)) return current;
 
             await store.SaveAsync(safe, cancellationToken).ConfigureAwait(false);
             CaptureLog.WriteWarn(typeof(RetentionService),
-                $"retention.db was created on a store with data older than {DefaultRetentionDays} days; "
-                + "KeepForever was set so no trade, loot, storage or journal history is deleted "
-                + "until retention is enabled explicitly.");
+                "retention.db was created on a store that already holds trades, loot, storage or "
+                + "journal history; KeepForever was set so none of it is deleted until retention "
+                + "is enabled explicitly.");
             return safe;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -157,6 +172,19 @@ public sealed class RetentionService
             CaptureLog.WriteWarn(typeof(RetentionService),
                 $"Could not verify legacy data before the first retention pass ({exception.Message}); "
                 + "KeepForever was set until retention is enabled explicitly.");
+            // Persist best-effort so the next launch does not fall back to the 365-day
+            // retention default and prune the very history we just decided to protect.
+            // A failed save must not undo this run's in-memory safety or crash startup.
+            try
+            {
+                await store.SaveAsync(safe, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception saveException)
+            {
+                CaptureLog.WriteWarn(typeof(RetentionService),
+                    $"Could not persist KeepForever after the failed legacy check ({saveException.Message}); "
+                    + "history stays protected for this run.");
+            }
             return safe;
         }
     }
