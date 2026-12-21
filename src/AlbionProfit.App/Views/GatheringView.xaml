@@ -7,10 +7,10 @@
             <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
                        Text="Gathered resources with per-resource totals and valuation." />
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <CheckBox Content="This session only" IsChecked="{Binding ThisSession}"
+                <CheckBox Tag="This session only" Content="This session only" IsChecked="{Binding ThisSession}"
                           VerticalAlignment="Center" Foreground="{StaticResource SolidColorBrush.Text.1}" />
                 <Label Content="Tier" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <ComboBox Width="80" Style="{StaticResource FormComboBoxStyle}"
+                <ComboBox Tag="Tier" Width="80" Style="{StaticResource FormComboBoxStyle}"
                           ItemsSource="{Binding Tiers}" DisplayMemberPath="Label"
                           SelectedValuePath="Value" SelectedValue="{Binding Tier}" />
                 <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
@@ -23,7 +23,7 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Grid Grid.Column="0">
-                <DataGrid x:Name="GatheringGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
+                <DataGrid Tag="Gathering table" x:Name="GatheringGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
                           IsReadOnly="True" CanUserSortColumns="True">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="150" />

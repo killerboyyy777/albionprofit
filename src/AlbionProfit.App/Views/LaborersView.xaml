@@ -8,21 +8,21 @@
                        Text="Journal fill costs, fame per resource and labourer types." />
             <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
             <Label Content="Tier" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="60" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Tier" Width="60" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Tiers}" SelectedItem="{Binding Tier}" />
             <Label Content="Buy city" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="130" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Buy city" Width="130" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding BuyCities}" SelectedItem="{Binding BuyCity}" />
             <Label Content="Sell city" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="130" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Sell city" Width="130" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding SellCities}" SelectedItem="{Binding SellCity}" />
             <Label Content="Buy" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="90" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Buy" Width="90" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Channels}" SelectedItem="{Binding BuyChannel}" />
             <Label Content="Sell" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="90" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Sell" Width="90" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Channels}" SelectedItem="{Binding SellChannel}" />
-            <Button Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
+            <Button Tag="Calculate" Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding CalculateCommand}" />
             <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
                        Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
@@ -30,30 +30,30 @@
         </StackPanel>
         <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,10">
             <Label Content="Resources/day" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="80" Style="{StaticResource FormTextBoxStyle}" Text="{Binding ResourcesPerDay}" />
+            <TextBox Tag="Resources/day" Width="80" Style="{StaticResource FormTextBoxStyle}" Text="{Binding ResourcesPerDay}" />
             <Label Content="Laborers/house" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding LaborersPerHouse}" />
+            <TextBox Tag="Laborers/house" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding LaborersPerHouse}" />
             <Label Content="Houses" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Houses}" />
+            <TextBox Tag="Houses" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Houses}" />
             <Label Content="House tier" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="60" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="House tier" Width="60" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding HouseTiers}" SelectedItem="{Binding HouseTier}" />
-            <CheckBox Margin="10,0,0,0" Content="Guild hall" IsChecked="{Binding GuildHall}"
+            <CheckBox Tag="Guild hall" Margin="10,0,0,0" Content="Guild hall" IsChecked="{Binding GuildHall}"
                       VerticalAlignment="Center" Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <CheckBox Margin="10,0,0,0" Content="Post full journal" IsChecked="{Binding PostJournal}"
+            <CheckBox Tag="Post full journal" Margin="10,0,0,0" Content="Post full journal" IsChecked="{Binding PostJournal}"
                       VerticalAlignment="Center" Foreground="{StaticResource SolidColorBrush.Text.1}" />
         </WrapPanel>
         <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,10">
             <Label Content="Extra bed happiness" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding BedHappiness}" />
+            <TextBox Tag="Extra bed happiness" Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding BedHappiness}" />
             <Label Content="Extra table happiness" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TableHappiness}" />
+            <TextBox Tag="Extra table happiness" Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TableHappiness}" />
             <Label Content="Trophy happiness" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TrophyHappiness}" />
+            <TextBox Tag="Trophy happiness" Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TrophyHappiness}" />
         </WrapPanel>
 
         <Grid>
-            <DataGrid x:Name="RowsGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
+            <DataGrid Tag="Rows table" x:Name="RowsGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
                       CanUserSortColumns="True">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Laborer" Binding="{Binding BranchId}" Width="*" />

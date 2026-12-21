@@ -56,6 +56,20 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>Row cap used when the Optimizer's weights are unavailable or TopN is invalid.</summary>
+    private const int DefaultRowLimit = 20;
+
+    /// <summary>
+    /// Match the Optimizer's own TopN so both tabs show the same number of rows.
+    /// A missing weights object (or Optimizer) or a non-positive TopN falls back
+    /// to the default instead of showing nothing or everything.
+    /// </summary>
+    private static int RowLimit()
+    {
+        var topN = AppServices.OptimizerViewModel?.Weights?.TopN ?? 0;
+        return topN > 0 ? topN : DefaultRowLimit;
+    }
+
     /// <summary>Rebuild the visible rows for the selected module without waiting for Refresh.</summary>
     private void ApplyModuleFilter()
     {
@@ -67,7 +81,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             ? ranked
             : ranked.Where(entry => string.Equals(entry.Opportunity.Module, FilterModule, StringComparison.Ordinal)).ToArray();
         Rows.Clear();
-        foreach (var row in shown.Take(20)) Rows.Add(row);
+        foreach (var row in shown.Take(RowLimit())) Rows.Add(row);
         RowsView.Refresh();
     }
 

@@ -8,10 +8,10 @@
                        Text="Loot events, valuation, player totals and CSV export." />
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                 <Label Content="Tier" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TierFilter}" />
-                <Button Margin="10,0,0,0" Content="Refresh" Style="{StaticResource GhostButtonStyle}"
+                <TextBox Tag="Tier" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TierFilter}" />
+                <Button Tag="Refresh" Margin="10,0,0,0" Content="Refresh" Style="{StaticResource GhostButtonStyle}"
                         Command="{Binding RefreshCommand}" />
-                <Button Margin="8,0,0,0" Content="Export CSV" Style="{StaticResource GhostButtonStyle}"
+                <Button Tag="Export CSV" Margin="8,0,0,0" Content="Export CSV" Style="{StaticResource GhostButtonStyle}"
                         Command="{Binding ExportCommand}" />
                 <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
                            Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
@@ -23,7 +23,7 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Grid Grid.Column="0">
-                <DataGrid x:Name="LootGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
+                <DataGrid Tag="Loot table" x:Name="LootGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
                           IsReadOnly="True" CanUserSortColumns="True">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="150" />

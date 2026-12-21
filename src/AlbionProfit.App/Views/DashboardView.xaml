@@ -8,11 +8,11 @@
                        Text="Best opportunities now, snapshot age and capture state." />
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                 <Label Content="Module" Style="{StaticResource FormLabelStyle}" />
-                <ComboBox Width="150" Style="{StaticResource FormComboBoxStyle}"
+                <ComboBox Tag="Module" Width="150" Style="{StaticResource FormComboBoxStyle}"
                           ItemsSource="{Binding Modules}" SelectedItem="{Binding FilterModule}" />
-                <Button Margin="14,0,0,0" Content="Refresh" Style="{StaticResource GhostButtonStyle}"
+                <Button Tag="Refresh" Margin="14,0,0,0" Content="Refresh" Style="{StaticResource GhostButtonStyle}"
                         Command="{Binding RefreshCommand}" />
-                <Button Margin="8,0,0,0" Content="Dismiss note" Command="{Binding DismissFirstRunCommand}">
+                <Button Tag="Dismiss note" Margin="8,0,0,0" Content="Dismiss note" Command="{Binding DismissFirstRunCommand}">
                     <Button.Style>
                         <Style TargetType="{x:Type Button}" BasedOn="{StaticResource GhostButtonStyle}">
                             <Setter Property="Visibility" Value="Visible" />
@@ -44,7 +44,7 @@
         </StackPanel>
 
         <Grid>
-            <DataGrid x:Name="DashboardGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
+            <DataGrid Tag="Dashboard table" x:Name="DashboardGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
                       CanUserSortColumns="True">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Module" Binding="{Binding Opportunity.Module}" Width="120" />

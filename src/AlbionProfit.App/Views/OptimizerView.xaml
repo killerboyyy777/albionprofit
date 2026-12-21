@@ -9,31 +9,31 @@
                        Text="Ranked opportunities with configurable weights and presets." />
             <WrapPanel Orientation="Horizontal" Margin="0,12,0,0">
                 <Label Content="Silver/h" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.SilverPerHour}" />
+                <TextBox Tag="Silver/h" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.SilverPerHour}" />
                 <Label Content="ROI" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.Roi}" />
+                <TextBox Tag="ROI" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.Roi}" />
                 <Label Content="Profit" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.AbsoluteProfit}" />
+                <TextBox Tag="Profit" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.AbsoluteProfit}" />
                 <Label Content="Risk" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.Risk}" />
+                <TextBox Tag="Risk" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.Risk}" />
                 <Label Content="Effort" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.Effort}" />
+                <TextBox Tag="Effort" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.Effort}" />
                 <Label Content="Top N" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.TopN}" />
+                <TextBox Tag="Top N" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Weights.TopN}" />
             </WrapPanel>
             <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
                 <!-- Presets are global (keyed by name); only the weights they hold are per account/character. -->
                 <Label Content="Load preset" Style="{StaticResource FormLabelStyle}"
                        ToolTip="Presets are shared across all accounts and characters." />
-                <ComboBox Width="150" Style="{StaticResource FormComboBoxStyle}"
+                <ComboBox Tag="Load preset" Width="150" Style="{StaticResource FormComboBoxStyle}"
                           ToolTip="Presets are shared across all accounts and characters."
                           ItemsSource="{Binding Presets}" SelectedItem="{Binding PresetName}" />
                 <Label Content="Preset name" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="150" Margin="6,0,0,0" Style="{StaticResource FormTextBoxStyle}"
+                <TextBox Tag="Preset name" Width="150" Margin="6,0,0,0" Style="{StaticResource FormTextBoxStyle}"
                          Text="{Binding PresetName}" />
-                <Button Margin="10,0,0,0" Content="Recalculate" Style="{StaticResource PrimaryButtonStyle}"
+                <Button Tag="Recalculate" Margin="10,0,0,0" Content="Recalculate" Style="{StaticResource PrimaryButtonStyle}"
                         Command="{Binding RecalculateCommand}" />
-                <Button Margin="8,0,0,0" Content="Save preset" Style="{StaticResource SecondaryButtonStyle}"
+                <Button Tag="Save preset" Margin="8,0,0,0" Content="Save preset" Style="{StaticResource SecondaryButtonStyle}"
                         Command="{Binding SaveCommand}" />
                 <ToggleButton Margin="8,0,0,0" Content="Show hidden" Style="{StaticResource ToggleButtonBaseStyle}"
                               IsChecked="{Binding ShowHidden, Mode=TwoWay}" />
@@ -46,7 +46,7 @@
         </StackPanel>
 
         <Grid>
-            <DataGrid x:Name="OptimizerGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
+            <DataGrid Tag="Optimizer table" x:Name="OptimizerGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
                       CanUserSortColumns="True">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Module" Binding="{Binding Opportunity.Module}" Width="120" />

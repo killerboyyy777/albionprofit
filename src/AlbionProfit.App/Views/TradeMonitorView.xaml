@@ -7,9 +7,9 @@
             <TextBlock Style="{StaticResource ModuleDescriptionStyle}"
                        Text="Captured sales, purchases and mails with item and hourly ranking." />
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <CheckBox Content="This session only" IsChecked="{Binding MineOnly}"
+                <CheckBox Tag="This session only" Content="This session only" IsChecked="{Binding MineOnly}"
                           VerticalAlignment="Center" Foreground="{StaticResource SolidColorBrush.Text.1}" />
-                <Button Margin="14,0,0,0" Content="Refresh" Style="{StaticResource GhostButtonStyle}"
+                <Button Tag="Refresh" Margin="14,0,0,0" Content="Refresh" Style="{StaticResource GhostButtonStyle}"
                         Command="{Binding RefreshCommand}" />
                 <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
                            Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
@@ -25,7 +25,7 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <Grid Grid.Column="0">
-                <DataGrid x:Name="TradeGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
+                <DataGrid Tag="Trade table" x:Name="TradeGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False"
                           IsReadOnly="True" CanUserSortColumns="True">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="160" />

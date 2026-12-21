@@ -6,6 +6,8 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <Style x:Key="NavigationMenuToggleButtonStyle" TargetType="{x:Type ToggleButton}">
+        <!-- The ToolTip alone leaves the UIA name empty; give the toggle a real name. -->
+        <Setter Property="AutomationProperties.Name" Value="Toggle navigation menu" />
         <Setter Property="Width" Value="{Binding DataContext.NavigationMenuWidth, RelativeSource={RelativeSource AncestorType=TabControl}}" />
         <Setter Property="Height" Value="30" />
         <Setter Property="Margin" Value="0,0,0,4" />
@@ -16,7 +18,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type ToggleButton}">
-                    <Border Background="{TemplateBinding Background}"
+                    <Border x:Name="ToggleBorder" Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}">
                         <TextBlock x:Name="ToggleGlyph" Text="&#xE76C;" FontFamily="Segoe MDL2 Assets"
@@ -29,6 +31,19 @@
                         </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter Property="Background" Value="{StaticResource SolidColorBrush.Accent.Blue.Transparent.5}" />
+                        </Trigger>
+                        <!-- Keyboard focus must be visible even when the mouse is elsewhere. -->
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="ToggleBorder" Property="BorderBrush"
+                                    Value="{StaticResource SolidColorBrush.Border.Focus}" />
+                            <Setter TargetName="ToggleBorder" Property="BorderThickness" Value="0,0,0,2" />
+                            <Setter TargetName="ToggleGlyph" Property="Foreground"
+                                    Value="{StaticResource SolidColorBrush.Border.Focus}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="ToggleBorder" Property="BorderBrush"
+                                    Value="{StaticResource SolidColorBrush.Border.Focus}" />
+                            <Setter TargetName="ToggleBorder" Property="BorderThickness" Value="0,0,0,2" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

@@ -9,39 +9,39 @@
                        Text="Farming plots and pastures, with processing buildings to come." />
             <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
             <Label Content="City" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="City" Width="140" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Cities}" SelectedItem="{Binding City}" />
             <Label Content="Buy city" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="130" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Buy city" Width="130" Style="{StaticResource FormComboBoxStyle}"
                       ToolTip="City whose order book prices seeds and feed"
                       ItemsSource="{Binding Cities}" SelectedItem="{Binding BuyCity}" />
             <Label Content="Sell city" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="130" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Sell city" Width="130" Style="{StaticResource FormComboBoxStyle}"
                       ToolTip="City whose order book prices the harvest"
                       ItemsSource="{Binding Cities}" SelectedItem="{Binding SellCity}" />
             <Label Content="Buy" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="100" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Buy" Width="100" Style="{StaticResource FormComboBoxStyle}"
                       ToolTip="Instant fills an ask; Order posts a bid"
                       ItemsSource="{Binding Channels}" SelectedItem="{Binding BuyChannel}" />
             <Label Content="Sell" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="100" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Sell" Width="100" Style="{StaticResource FormComboBoxStyle}"
                       ToolTip="Instant fills a bid; Order posts an ask"
                       ItemsSource="{Binding Channels}" SelectedItem="{Binding SellChannel}" />
-            <CheckBox Margin="10,0,0,0" Content="Premium worm ×2"
+            <CheckBox Tag="Premium worm ×2" Margin="10,0,0,0" Content="Premium worm ×2"
                       ToolTip="Wiki says Premium gives 2 earthworms per seed; off by default"
                       IsChecked="{Binding PremiumDoublesEarthworms}"
                       VerticalAlignment="Center" Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <CheckBox Margin="12,0,0,0" Content="Water" IsChecked="{Binding Watered}"
+            <CheckBox Tag="Water" Margin="12,0,0,0" Content="Water" IsChecked="{Binding Watered}"
                       VerticalAlignment="Center" Foreground="{StaticResource SolidColorBrush.Text.1}" />
             <Label Content="Spec level" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding FarmingSpec}" />
+            <TextBox Tag="Spec level" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding FarmingSpec}" />
             <Label Content="Plots" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Plots}" />
+            <TextBox Tag="Plots" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Plots}" />
             <Label Content="Focus" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="80" Style="{StaticResource FormTextBoxStyle}" Text="{Binding FocusPool}" />
-            <Button Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
+            <TextBox Tag="Focus" Width="80" Style="{StaticResource FormTextBoxStyle}" Text="{Binding FocusPool}" />
+            <Button Tag="Calculate" Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding CalculateCommand}" />
-            <Button Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource SecondaryButtonStyle}"
+            <Button Tag="Mark taken" Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource SecondaryButtonStyle}"
                     ToolTip="Select a row first. Marking needs a selected plot."
                     ToolTipService.ShowOnDisabled="True"
                     Command="{Binding MarkTakenCommand}" />
@@ -55,7 +55,7 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <DataGrid Grid.Row="0" x:Name="PlotsGrid" ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
+            <DataGrid Tag="Plots table" Grid.Row="0" x:Name="PlotsGrid" ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
                       AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="True">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Activity" Binding="{Binding ActivityId}" Width="*" />

@@ -9,10 +9,10 @@
                        Text="Rune, soul and relic steps with quality kept." />
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                 <Label Content="Item" Style="{StaticResource FormLabelStyle}" />
-                <ComboBox Width="210" Style="{StaticResource FormComboBoxStyle}"
+                <ComboBox Tag="Item" Width="210" Style="{StaticResource FormComboBoxStyle}"
                           ItemsSource="{Binding Items}" SelectedItem="{Binding ItemId}" />
                 <Label Content="Sell" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <ComboBox Width="180" Style="{StaticResource FormComboBoxStyle}"
+                <ComboBox Tag="Sell" Width="180" Style="{StaticResource FormComboBoxStyle}"
                           ItemsSource="{Binding ExitStrategies}"
                           SelectedValuePath="Value" SelectedValue="{Binding SellChannel}"
                           ToolTip="Fill a standing buy order, or post a sell order and pay the 2.5% setup fee.">
@@ -22,7 +22,7 @@
                         </DataTemplate>
                     </ComboBox.ItemTemplate>
                 </ComboBox>
-                <Button Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
+                <Button Tag="Calculate" Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
                         Command="{Binding CalculateCommand}" />
                 <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
                            Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
@@ -34,7 +34,7 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <DataGrid x:Name="StepsGrid" ItemsSource="{Binding Result.Steps}" AutoGenerateColumns="False" IsReadOnly="True"
+            <DataGrid Tag="Steps table" x:Name="StepsGrid" ItemsSource="{Binding Result.Steps}" AutoGenerateColumns="False" IsReadOnly="True"
                       CanUserSortColumns="True">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Step" Binding="{Binding Level}" Width="70"

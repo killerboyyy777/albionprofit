@@ -16,7 +16,7 @@ public sealed class OpportunityCollector
     {
         var opportunities = new List<Opportunity>();
         var now = DateTimeOffset.UtcNow;
-        var ids = AppServices.CurrentHotSet.Take(20).ToArray();
+        var ids = PricedIds(AppServices.CurrentHotSet, AppServices.WatchlistHotIds);
         if (ids.Length == 0) return opportunities;
 
         var account = AppServices.Account;
@@ -32,6 +32,15 @@ public sealed class OpportunityCollector
         await AddTransportAsync(opportunities, now, ids, account, profile, server, cancellationToken).ConfigureAwait(false);
         return opportunities;
     }
+
+    /// <summary>
+    /// The ids the collector prices: the hot set's top 20 UNION every watchlist id.
+    /// The union is deliberate. A watched item beyond rank 20 must still be priced so
+    /// its watchlist rule can raise an alert and the opportunity can reach Dashboard
+    /// and Optimizer, regardless of how the hot set happens to be ordered.
+    /// </summary>
+    internal static string[] PricedIds(IReadOnlyList<string> hotSet, IReadOnlyList<string> watchlistIds) =>
+        hotSet.Take(20).Concat(watchlistIds).Distinct(StringComparer.Ordinal).ToArray();
 
     private static void Add(
         List<Opportunity> target, string module, string kind, string item, string destination,

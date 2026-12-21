@@ -26,6 +26,13 @@ public sealed class DealAlert
     public bool Dismissed { get; set; }
 
     public DateTimeOffset? SnoozedUntil { get; set; }
+
+    /// <summary>
+    /// Visibility last announced to Changed subscribers. Snooze/dismiss set it false;
+    /// the dedup scan compares it with visibility now so an expired snooze fires Changed
+    /// exactly once on the transition back to visible (never on every scan).
+    /// </summary>
+    public bool VisibleAtLastScan { get; set; } = true;
 }
 
 /// <summary>In-app alert list with deduplication, dismiss and snooze.</summary>
@@ -89,6 +96,21 @@ public sealed class AlertCenter
             {
                 if (!existing.Dismissed) existing.Roi = opportunity.RoiPercent;
                 result = existing; // deduplicated (and dismissal honoured) until profit moves materially
+
+                // An expired snooze makes this alert visible again, but the dedup path
+                // used to return quietly so no subscriber refreshed. Detect the
+                // hidden->visible transition by comparing the visibility last announced
+                // with visibility now, and fire Changed once (outside the lock below).
+                // "was visible then, is visible now" guards against firing on every scan.
+                var isVisibleNow = !existing.Dismissed
+                    && (existing.SnoozedUntil is null || existing.SnoozedUntil <= now);
+                if (!existing.VisibleAtLastScan && isVisibleNow
+                    && !existing.Dismissed && existing.SnoozedUntil is not null)
+                {
+                    changed = true;
+                }
+                existing.VisibleAtLastScan = isVisibleNow;
+
                 // Only an active snooze still needs expiry tracking in the newest-only
                 // list. A dismissed record is already suppressed by fingerprint and must
                 // NOT be reinserted: doing so would permanently evict a newer alert on
@@ -119,8 +141,10 @@ public sealed class AlertCenter
                     RaisedAt = now,
                     Fingerprint = fingerprint,
                     // A material profit move replaces the alert but must not silently
-                    // discard a snooze the user set on the previous record.
-                    SnoozedUntil = existing?.SnoozedUntil
+                    // discard a snooze the user set on the previous record, nor its
+                    // pending "hidden by snooze" announcement.
+                    SnoozedUntil = existing?.SnoozedUntil,
+                    VisibleAtLastScan = existing?.VisibleAtLastScan ?? true
                 };
                 _alerts.Insert(0, result);
                 TrimNewest();
@@ -175,6 +199,7 @@ public sealed class AlertCenter
             if (alert is not null)
             {
                 alert.Dismissed = true;
+                alert.VisibleAtLastScan = false;
                 TrackSuppressed(alert);
             }
         }
@@ -191,6 +216,9 @@ public sealed class AlertCenter
             if (alert is not null)
             {
                 alert.SnoozedUntil = until;
+                // Snooze's Changed event tells subscribers the alert is now hidden; the
+                // next scan that finds the snooze expired fires Changed once to reveal it.
+                alert.VisibleAtLastScan = false;
                 TrackSuppressed(alert);
             }
         }

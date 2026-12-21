@@ -17,25 +17,25 @@
                    Text="Batch meals and potions with nutrition and focus." />
         <WrapPanel Margin="0,12,0,0">
             <Label Content="Item" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="210" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Item" Width="210" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Items}" SelectedItem="{Binding ItemId}" />
             <Label Content="City" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="City" Width="140" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Cities}" SelectedItem="{Binding City}" />
-            <CheckBox Margin="12,0,0,0" Content="Focus" IsChecked="{Binding Focus}"
+            <CheckBox Tag="Focus" Margin="12,0,0,0" Content="Focus" IsChecked="{Binding Focus}"
                       VerticalAlignment="Center" Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <CheckBox Margin="12,0,0,0" Content="Specialty" IsChecked="{Binding Specialty}"
+            <CheckBox Tag="Specialty" Margin="12,0,0,0" Content="Specialty" IsChecked="{Binding Specialty}"
                       VerticalAlignment="Center" Foreground="{StaticResource SolidColorBrush.Text.1}" />
-            <Button Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
+            <Button Tag="Calculate" Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding CalculateCommand}" />
         </WrapPanel>
         <WrapPanel Margin="0,8,0,0">
             <Label Content="Daily %" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding DailyBonus}" />
+            <TextBox Tag="Daily %" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding DailyBonus}" />
             <Label Content="Fee per 100 nutrition" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Fee}" />
+            <TextBox Tag="Fee per 100 nutrition" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Fee}" />
             <Label Content="Spec level" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding SpecLevel}" />
+            <TextBox Tag="Spec level" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding SpecLevel}" />
         </WrapPanel>
         <TextBlock Margin="0,8,0,0" Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
         <TextBlock Margin="0,4,0,0" Style="{StaticResource ModuleDescriptionStyle}"

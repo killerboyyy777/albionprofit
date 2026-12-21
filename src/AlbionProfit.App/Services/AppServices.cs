@@ -243,6 +243,15 @@ public static class AppServices
 
     public static IReadOnlyList<string> CurrentHotSet => _hotSet;
 
+    /// <summary>
+    /// Watchlist ids currently folded into the hot set. The collector unions these with
+    /// its top-20 price cut so a watched item can never be dropped by ranking alone.
+    /// </summary>
+    public static IReadOnlyList<string> WatchlistHotIds => _watchlistIds;
+
+    /// <summary>Headless seam: inject watchlist ids without a live capture or watchlist store.</summary>
+    internal static void SetWatchlistHotIds(IReadOnlyList<string> ids) => _watchlistIds = ids.ToArray();
+
     /// <summary>Hot-set provider passed to SnapshotService; always follows the active character.</summary>
     public static Func<CancellationToken, Task<IReadOnlyList<string>>> HotSetProvider =>
         _ => Task.FromResult(_hotSet);
@@ -624,8 +633,26 @@ public static class AppServices
         // UI-bound character collection (or its dictionaries) while it is being edited.
         var snapshot = ProfileStateAccess.SnapshotActive(ProfileState, Sessions?.CurrentCharacter);
         var derived = snapshot is null ? [] : ProfileHotSet.Derive(Catalog, snapshot, 250);
-        _hotSet = derived.Concat(_watchlistIds).Distinct(StringComparer.Ordinal).Take(500).ToArray();
+        RefreshHotSet(derived);
     }
+
+    /// <summary>
+    /// Installs a hot set composed from explicit profile-derived ids and the watchlist
+    /// ids already loaded. This overload is the headless seam: it lets tests refresh the
+    /// hot set without a live capture, profile store or item catalogue.
+    /// </summary>
+    internal static void RefreshHotSet(IReadOnlyList<string> derivedIds) =>
+        _hotSet = ComposeHotSet(derivedIds, _watchlistIds);
+
+    /// <summary>
+    /// Watchlist ids FIRST, then profile-derived ids, de-duplicated and capped at 500.
+    /// Putting watched items ahead of the derived set keeps them inside the collector's
+    /// top-20 price cut (and every view's top-150 read) rather than appending them behind
+    /// up to 250 derived ids where ranking could hide them from alerts and the optimizer.
+    /// </summary>
+    internal static IReadOnlyList<string> ComposeHotSet(
+        IReadOnlyList<string> derivedIds, IReadOnlyList<string> watchlistIds) =>
+        watchlistIds.Concat(derivedIds).Distinct(StringComparer.Ordinal).Take(500).ToArray();
 
     /// <summary>Seam for the ported capture: auto-switch uses detected, manual selection does not.</summary>
     public static void OnCharacterDetected(string characterName) => Sessions.DetectedChange(characterName);

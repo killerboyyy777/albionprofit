@@ -8,27 +8,27 @@
                        Text="Routes with carry weight, budget and tax." />
             <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
             <Label Content="Buy city" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="130" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Buy city" Width="130" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding BuyCities}" SelectedItem="{Binding BuyCity}" />
             <Label Content="Sell city" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Sell city" Width="140" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding SellCities}" SelectedItem="{Binding SellCity}" />
             <Label Content="Buy" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="90" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Buy" Width="90" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Channels}" SelectedItem="{Binding BuyChannel}" />
             <Label Content="Sell" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="90" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Sell" Width="90" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Channels}" SelectedItem="{Binding SellChannel}" />
             <Label Content="Item" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="170" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Item" Width="170" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Items}" SelectedItem="{Binding ItemId}" />
-            <Button Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
+            <Button Tag="Calculate" Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding CalculateCommand}" />
-            <Button Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource SecondaryButtonStyle}"
+            <Button Tag="Mark taken" Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource SecondaryButtonStyle}"
                     ToolTip="Select a row first. Marking needs a selected route."
                     ToolTipService.ShowOnDisabled="True"
                     Command="{Binding MarkTakenCommand}" />
-            <Button Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource SecondaryButtonStyle}"
+            <Button Tag="Mark placed" Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource SecondaryButtonStyle}"
                     ToolTip="Select a row first. Marking needs a selected route."
                     ToolTipService.ShowOnDisabled="True"
                     Command="{Binding MarkPlacedCommand}" />
@@ -38,21 +38,21 @@
         </StackPanel>
         <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,10">
             <Label Content="Mount" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="110" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="Mount" Width="110" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding MountPresets}" SelectedItem="{Binding MountPreset}" />
             <Label Content="Carry weight (kg)" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="80" Style="{StaticResource FormTextBoxStyle}" Text="{Binding CarryWeight}"
+            <TextBox Tag="Carry weight (kg)" Width="80" Style="{StaticResource FormTextBoxStyle}" Text="{Binding CarryWeight}"
                      ToolTip="Base 50 kg + bag + mount; preset buttons set it. 400 is the user-entered default." />
             <Label Content="Budget" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="110" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Budget}" />
+            <TextBox Tag="Budget" Width="110" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Budget}" />
             <Label Content="Hours/trip" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TripHours}" />
+            <TextBox Tag="Hours/trip" Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TripHours}" />
             <Label Content="Risk" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding RiskWeight}" />
+            <TextBox Tag="Risk" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding RiskWeight}" />
         </WrapPanel>
 
         <Grid>
-            <DataGrid x:Name="HaulsGrid" ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
+            <DataGrid Tag="Hauls table" x:Name="HaulsGrid" ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
                       AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="True">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="From" Binding="{Binding From}" Width="120" />

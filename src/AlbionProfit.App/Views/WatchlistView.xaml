@@ -13,7 +13,7 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <DataGrid x:Name="RulesGrid" Grid.Row="0" ItemsSource="{Binding Rules}" SelectedItem="{Binding Selected}"
+            <DataGrid Tag="Rules table" x:Name="RulesGrid" Grid.Row="0" ItemsSource="{Binding Rules}" SelectedItem="{Binding Selected}"
                       AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="True">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Item" Binding="{Binding ItemId}" Width="190" />
@@ -40,19 +40,19 @@
             </TextBlock>
             <WrapPanel Grid.Row="1" Margin="0,12,0,0">
                 <Label Content="Item" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="170" Style="{StaticResource FormTextBoxStyle}" Text="{Binding ItemId}" />
+                <TextBox Tag="Item" Width="170" Style="{StaticResource FormTextBoxStyle}" Text="{Binding ItemId}" />
                 <Label Content="Quality" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <ComboBox Width="60" Style="{StaticResource FormComboBoxStyle}"
+                <ComboBox Tag="Quality" Width="60" Style="{StaticResource FormComboBoxStyle}"
                           ItemsSource="{Binding Qualities}" SelectedItem="{Binding Quality}" />
                 <Label Content="City" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <ComboBox Width="130" Style="{StaticResource FormComboBoxStyle}"
+                <ComboBox Tag="City" Width="130" Style="{StaticResource FormComboBoxStyle}"
                           ItemsSource="{Binding Cities}" SelectedItem="{Binding City}" />
                 <Label Content="Max buy" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="100" Style="{StaticResource FormTextBoxStyle}" Text="{Binding MaxBuy}" />
+                <TextBox Tag="Max buy" Width="100" Style="{StaticResource FormTextBoxStyle}" Text="{Binding MaxBuy}" />
                 <Label Content="Min margin %" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="80" Style="{StaticResource FormTextBoxStyle}" Text="{Binding MinMargin}" />
-                <Button Margin="10,0,0,0" Content="Add" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding AddCommand}" />
-                <Button Margin="8,0,0,0" Content="Remove" Style="{StaticResource DangerButtonStyle}" Command="{Binding RemoveCommand}" />
+                <TextBox Tag="Min margin %" Width="80" Style="{StaticResource FormTextBoxStyle}" Text="{Binding MinMargin}" />
+                <Button Tag="Add" Margin="10,0,0,0" Content="Add" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding AddCommand}" />
+                <Button Tag="Remove" Margin="8,0,0,0" Content="Remove" Style="{StaticResource DangerButtonStyle}" Command="{Binding RemoveCommand}" />
             </WrapPanel>
         </Grid>
     </DockPanel>

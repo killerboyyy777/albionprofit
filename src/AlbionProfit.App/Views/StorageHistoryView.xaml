@@ -8,20 +8,20 @@
                        Text="Container changes, running balances and materials on hand." />
             <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
             <Label Content="Container" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="130" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Container}" />
+            <TextBox Tag="Container" Width="130" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Container}" />
             <Label Content="City" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <ComboBox Width="120" Style="{StaticResource FormComboBoxStyle}"
+            <ComboBox Tag="City" Width="120" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Cities}" SelectedItem="{Binding City}" />
             <Label Content="Item" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-            <TextBox Width="150" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Item}" />
-            <Button Margin="10,0,0,0" Content="Export" Style="{StaticResource GhostButtonStyle}"
+            <TextBox Tag="Item" Width="150" Style="{StaticResource FormTextBoxStyle}" Text="{Binding Item}" />
+            <Button Tag="Export" Margin="10,0,0,0" Content="Export" Style="{StaticResource GhostButtonStyle}"
                     Command="{Binding ExportCommand}" />
             <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
                        Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
             </WrapPanel>
         </StackPanel>
         <Grid>
-            <DataGrid x:Name="StorageGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
+            <DataGrid Tag="Storage table" x:Name="StorageGrid" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" IsReadOnly="True"
                       CanUserSortColumns="True">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="160" />

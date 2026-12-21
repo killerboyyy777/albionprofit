@@ -27,108 +27,108 @@
                 </Grid.RowDefinitions>
 
                 <Label Grid.Row="0" Grid.Column="0" Content="Character" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Grid.Row="0" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
+                <TextBox Tag="Character" Grid.Row="0" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
                          Text="{Binding ActiveCharacter.Name, Mode=OneWay}" IsReadOnly="True"
                          ToolTip="The name is the storage key; it cannot be renamed here." />
 
                 <Label Grid.Row="1" Grid.Column="0" Content="Albion game ID" Style="{StaticResource FormLabelStyle}"
                        ToolTip="Albion game ID, resolved from the official gameinfo API." />
                 <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal">
-                    <TextBox Width="170" Style="{StaticResource FormTextBoxStyle}"
+                    <TextBox Tag="Albion game ID" Width="170" Style="{StaticResource FormTextBoxStyle}"
                              Text="{Binding ActiveCharacter.PlayerId}"
                              ToolTip="Albion game ID, resolved from the official gameinfo API." />
-                    <Button Margin="8,0,0,0" Padding="8,0" Content="Resolve"
+                    <Button Tag="Resolve" Margin="8,0,0,0" Padding="8,0" Content="Resolve"
                             Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ResolveIdentityCommand}" />
                 </StackPanel>
 
                 <Label Grid.Row="2" Grid.Column="0" Content="Server (account)" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Grid.Row="2" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
+                <TextBox Tag="Server (account)" Grid.Row="2" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
                          Text="{Binding Server}" />
 
                 <Label Grid.Row="3" Grid.Column="0" Content="Premium (legacy account flag)" Style="{StaticResource FormLabelStyle}"
                        ToolTip="Legacy only: calculators use the per-character Premium toggle below. Kept because older settings still store it." />
-                <CheckBox Grid.Row="3" Grid.Column="1" VerticalAlignment="Center"
+                <CheckBox Tag="Unused by calculators (legacy)" Grid.Row="3" Grid.Column="1" VerticalAlignment="Center"
                           IsChecked="{Binding Account.Premium}"
                           Foreground="{StaticResource SolidColorBrush.Text.1}" Content="Unused by calculators (legacy)"
                           ToolTip="Legacy account premium. Calculations use Premium on the selected character; this value is retained for older settings only." />
 
                 <Label Grid.Row="4" Grid.Column="0" Content="Default tax (account)" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Grid.Row="4" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
+                <TextBox Tag="Default tax (account)" Grid.Row="4" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
                          Text="{Binding Account.DefaultTaxRate}" />
 
                 <Label Grid.Row="5" Grid.Column="0" Content="Focus pool" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Grid.Row="5" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
+                <TextBox Tag="Focus pool" Grid.Row="5" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
                          Text="{Binding ActiveCharacter.FocusPool}" />
 
                 <Label Grid.Row="6" Grid.Column="0" Content="Home city" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Grid.Row="6" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
+                <TextBox Tag="Home city" Grid.Row="6" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
                          Text="{Binding ActiveCharacter.City}" />
 
                 <Label Grid.Row="7" Grid.Column="0" Content="Budget" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Grid.Row="7" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
+                <TextBox Tag="Budget" Grid.Row="7" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
                          Text="{Binding ActiveCharacter.Budget}" />
 
                 <Label Grid.Row="8" Grid.Column="0" Content="Carry weight" Style="{StaticResource FormLabelStyle}" />
                 <StackPanel Grid.Row="8" Grid.Column="1" Orientation="Horizontal">
-                    <TextBox Width="110" Style="{StaticResource FormTextBoxStyle}"
+                    <TextBox Tag="Carry weight" Width="110" Style="{StaticResource FormTextBoxStyle}"
                              Text="{Binding ActiveCharacter.CarryWeight}"
                              ToolTip="Maximum carry weight for this character." />
                     <Label Content="Island size" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                    <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}"
+                    <TextBox Tag="Island size" Width="70" Style="{StaticResource FormTextBoxStyle}"
                              Text="{Binding ActiveCharacter.IslandSize}"
                              ToolTip="Island size in plots." />
                 </StackPanel>
 
                 <Label Grid.Row="9" Grid.Column="0" Content="Default buy channel (account)" Style="{StaticResource FormLabelStyle}"
                        ToolTip="Instant fills an existing sell order; Order posts a buy order. Applies until a calculator overrides it." />
-                <ComboBox Grid.Row="9" Grid.Column="1" Width="170" HorizontalAlignment="Left"
+                <ComboBox Tag="Default buy channel (account)" Grid.Row="9" Grid.Column="1" Width="170" HorizontalAlignment="Left"
                           ItemsSource="{Binding ChannelOptions}" SelectedItem="{Binding GlobalBuyChannel}" />
 
                 <Label Grid.Row="10" Grid.Column="0" Content="Default sell channel (account)" Style="{StaticResource FormLabelStyle}"
                        ToolTip="Instant fills an existing buy order; Order posts a sell order. Applies until a calculator overrides it." />
-                <ComboBox Grid.Row="10" Grid.Column="1" Width="170" HorizontalAlignment="Left"
+                <ComboBox Tag="Default sell channel (account)" Grid.Row="10" Grid.Column="1" Width="170" HorizontalAlignment="Left"
                           ItemsSource="{Binding ChannelOptions}" SelectedItem="{Binding GlobalSellChannel}" />
             </Grid>
 
             <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
-                <CheckBox Content="Premium (this character only)" IsChecked="{Binding ActiveCharacter.Premium}"
+                <CheckBox Tag="Premium (this character only)" Content="Premium (this character only)" IsChecked="{Binding ActiveCharacter.Premium}"
                           Foreground="{StaticResource SolidColorBrush.Text.1}"
                           ToolTip="Character premium: calculators use this value, not the legacy account flag." />
-                <CheckBox Margin="20,0,0,0" Content="Only show what I can do"
+                <CheckBox Tag="Only show what I can do" Margin="20,0,0,0" Content="Only show what I can do"
                           IsChecked="{Binding OnlyShowWhatICanDo}"
                           Foreground="{StaticResource SolidColorBrush.Text.1}" />
             </StackPanel>
 
             <StackPanel Margin="0,8,0,0" Orientation="Horizontal">
                 <Label Content="Wallet (silver)" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="140" Style="{StaticResource FormTextBoxStyle}" Text="{Binding ActiveCharacter.WalletSilver}" />
+                <TextBox Tag="Wallet (silver)" Width="140" Style="{StaticResource FormTextBoxStyle}" Text="{Binding ActiveCharacter.WalletSilver}" />
             </StackPanel>
             <Expander Margin="0,10,0,0" Header="Advanced" Foreground="{StaticResource SolidColorBrush.Text.2}">
                 <StackPanel Margin="10,6,0,0" Orientation="Horizontal">
                     <Label Content="Materials on hand (JSON)" Style="{StaticResource FormLabelStyle}"
                            ToolTip="Optional: amounts already in your storage, used by the doability filters." />
-                    <TextBox Width="260" Style="{StaticResource FormTextBoxStyle}" Text="{Binding MaterialsJson}"
+                    <TextBox Tag="Materials on hand (JSON)" Width="260" Style="{StaticResource FormTextBoxStyle}" Text="{Binding MaterialsJson}"
                              ToolTip="A JSON object of item id to amount, for example {&quot;T4_WOOD&quot;: 100}." />
                 </StackPanel>
             </Expander>
 
             <Expander Margin="0,14,0,0" Header="Doability filters (per character, all off)" Foreground="{StaticResource SolidColorBrush.Text.2}">
                 <StackPanel Margin="10,6,0,0">
-                    <CheckBox Content="Master: only show what I can do" IsChecked="{Binding ActiveCharacter.Filters.Master}"
+                    <CheckBox Tag="Master: only show what I can do" Content="Master: only show what I can do" IsChecked="{Binding ActiveCharacter.Filters.Master}"
                               Foreground="{StaticResource SolidColorBrush.Text.1}" />
-                    <CheckBox Content="Affordability (cost vs wallet + materials)" IsChecked="{Binding ActiveCharacter.Filters.Affordability}"
+                    <CheckBox Tag="Affordability (cost vs wallet + materials)" Content="Affordability (cost vs wallet + materials)" IsChecked="{Binding ActiveCharacter.Filters.Affordability}"
                               Foreground="{StaticResource SolidColorBrush.Text.1}" />
-                    <CheckBox Content="Craft mastery / tier" IsChecked="{Binding ActiveCharacter.Filters.CraftMastery}"
+                    <CheckBox Tag="Craft mastery / tier" Content="Craft mastery / tier" IsChecked="{Binding ActiveCharacter.Filters.CraftMastery}"
                               Foreground="{StaticResource SolidColorBrush.Text.1}" />
-                    <CheckBox Content="Refine mastery / tier" IsChecked="{Binding ActiveCharacter.Filters.RefineMastery}"
+                    <CheckBox Tag="Refine mastery / tier" Content="Refine mastery / tier" IsChecked="{Binding ActiveCharacter.Filters.RefineMastery}"
                               Foreground="{StaticResource SolidColorBrush.Text.1}" />
-                    <CheckBox Content="Materials vs money" IsChecked="{Binding ActiveCharacter.Filters.MaterialsVsMoney}"
+                    <CheckBox Tag="Materials vs money" Content="Materials vs money" IsChecked="{Binding ActiveCharacter.Filters.MaterialsVsMoney}"
                               Foreground="{StaticResource SolidColorBrush.Text.1}" />
-                    <CheckBox Content="Carry weight" IsChecked="{Binding ActiveCharacter.Filters.CarryWeight}"
+                    <CheckBox Tag="Carry weight" Content="Carry weight" IsChecked="{Binding ActiveCharacter.Filters.CarryWeight}"
                               Foreground="{StaticResource SolidColorBrush.Text.1}" />
-                    <CheckBox Content="Island size" IsChecked="{Binding ActiveCharacter.Filters.IslandSize}"
+                    <CheckBox Tag="Island size" Content="Island size" IsChecked="{Binding ActiveCharacter.Filters.IslandSize}"
                               Foreground="{StaticResource SolidColorBrush.Text.1}" />
-                    <CheckBox Content="Laborer slots" IsChecked="{Binding ActiveCharacter.Filters.LaborerSlots}"
+                    <CheckBox Tag="Laborer slots" Content="Laborer slots" IsChecked="{Binding ActiveCharacter.Filters.LaborerSlots}"
                               Foreground="{StaticResource SolidColorBrush.Text.1}" />
                 </StackPanel>
             </Expander>
@@ -169,15 +169,15 @@
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Grid.Column="0" Text="{Binding Calculator}" ToolTip="{Binding Hint}"
                                                    Foreground="{StaticResource SolidColorBrush.Text.2}" VerticalAlignment="Center" />
-                                        <ComboBox Grid.Column="1" Width="110" HorizontalAlignment="Left"
+                                        <ComboBox Tag="Buy Channel" Grid.Column="1" Width="110" HorizontalAlignment="Left"
                                                   ItemsSource="{Binding DataContext.ChannelOptions, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
                                                   SelectedItem="{Binding BuyChannel}" />
-                                        <ComboBox Grid.Column="2" Width="110" HorizontalAlignment="Left"
+                                        <ComboBox Tag="Sell Channel" Grid.Column="2" Width="110" HorizontalAlignment="Left"
                                                   ItemsSource="{Binding DataContext.ChannelOptions, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
                                                   SelectedItem="{Binding SellChannel}" />
-                                        <TextBox Grid.Column="3" Width="130" Style="{StaticResource FormTextBoxStyle}"
+                                        <TextBox Tag="Empty means the character's city." Grid.Column="3" Width="130" Style="{StaticResource FormTextBoxStyle}"
                                                  Text="{Binding BuyCity}" ToolTip="Empty means the character's city." />
-                                        <TextBox Grid.Column="4" Width="130" Style="{StaticResource FormTextBoxStyle}"
+                                        <TextBox Tag="Empty means the character's city." Grid.Column="4" Width="130" Style="{StaticResource FormTextBoxStyle}"
                                                  Text="{Binding SellCity}" ToolTip="Empty means the character's city." />
                                     </Grid>
                                 </DataTemplate>
@@ -194,24 +194,24 @@
                 <StackPanel Margin="10,6,0,0">
                     <WrapPanel Orientation="Horizontal">
                         <Label Content="Item id" Style="{StaticResource FormLabelStyle}" />
-                        <TextBox Width="170" Style="{StaticResource FormTextBoxStyle}"
+                        <TextBox Tag="Item id" Width="170" Style="{StaticResource FormTextBoxStyle}"
                                  Text="{Binding NewTradeItemId}" ToolTip="For example T4_CLOTH." />
                         <Label Margin="12,0,0,0" Content="Side" Style="{StaticResource FormLabelStyle}" />
-                        <ComboBox Width="80" ItemsSource="{Binding SideOptions}" SelectedItem="{Binding NewTradeSide}" />
+                        <ComboBox Tag="Side" Width="80" ItemsSource="{Binding SideOptions}" SelectedItem="{Binding NewTradeSide}" />
                         <Label Margin="12,0,0,0" Content="Qty" Style="{StaticResource FormLabelStyle}" />
-                        <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding NewTradeQuantity}" />
+                        <TextBox Tag="Qty" Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding NewTradeQuantity}" />
                         <Label Margin="12,0,0,0" Content="Unit price" Style="{StaticResource FormLabelStyle}" />
-                        <TextBox Width="100" Style="{StaticResource FormTextBoxStyle}" Text="{Binding NewTradeUnitPrice}" />
+                        <TextBox Tag="Unit price" Width="100" Style="{StaticResource FormTextBoxStyle}" Text="{Binding NewTradeUnitPrice}" />
                     </WrapPanel>
                     <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
                         <Label Content="City" Style="{StaticResource FormLabelStyle}" />
-                        <TextBox Width="140" Style="{StaticResource FormTextBoxStyle}"
+                        <TextBox Tag="City" Width="140" Style="{StaticResource FormTextBoxStyle}"
                                  Text="{Binding NewTradeCity}" ToolTip="Blank uses the character's city." />
                         <Label Margin="12,0,0,0" Content="Channel" Style="{StaticResource FormLabelStyle}" />
-                        <ComboBox Width="110" ItemsSource="{Binding ChannelOptions}" SelectedItem="{Binding NewTradeChannel}" />
-                        <Button Margin="12,0,0,0" Content="Add trade" Style="{StaticResource PrimaryButtonStyle}"
+                        <ComboBox Tag="Channel" Width="110" ItemsSource="{Binding ChannelOptions}" SelectedItem="{Binding NewTradeChannel}" />
+                        <Button Tag="Add trade" Margin="12,0,0,0" Content="Add trade" Style="{StaticResource PrimaryButtonStyle}"
                                 Command="{Binding AddActualTradeCommand}" />
-                        <Button Margin="8,0,0,0" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}"
+                        <Button Tag="Refresh" Margin="8,0,0,0" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}"
                                 Command="{Binding RefreshActualTradesCommand}" />
                         <TextBlock Margin="12,0,0,0" VerticalAlignment="Center"
                                    Foreground="{StaticResource SolidColorBrush.Accent.Green.3}"
@@ -291,13 +291,13 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="{Binding Category}" Foreground="{StaticResource SolidColorBrush.Text.2}"
                                            VerticalAlignment="Center" />
-                                <TextBox Grid.Column="1" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TierCap}"
+                                <TextBox Tag="Max tier" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}" Text="{Binding TierCap}"
                                          ToolTip="Max tier" />
-                                <TextBox Grid.Column="2" Style="{StaticResource FormTextBoxStyle}" Text="{Binding EnchantCap}"
+                                <TextBox Tag="Max enchantment" Grid.Column="2" Style="{StaticResource FormTextBoxStyle}" Text="{Binding EnchantCap}"
                                          ToolTip="Max enchantment" />
-                                <TextBox Grid.Column="3" Style="{StaticResource FormTextBoxStyle}" Text="{Binding SpecLevel}"
+                                <TextBox Tag="Spec level" Grid.Column="3" Style="{StaticResource FormTextBoxStyle}" Text="{Binding SpecLevel}"
                                          ToolTip="Spec level" />
-                                <TextBox Grid.Column="4" Style="{StaticResource FormTextBoxStyle}" Text="{Binding LaborerCount}"
+                                <TextBox Tag="Laborer count" Grid.Column="4" Style="{StaticResource FormTextBoxStyle}" Text="{Binding LaborerCount}"
                                          ToolTip="Laborer count" />
                             </Grid>
                         </DataTemplate>
@@ -320,14 +320,14 @@
             </Grid>
 
             <StackPanel Margin="0,18,0,0" Orientation="Horizontal">
-                <TextBox Width="180" Style="{StaticResource FormTextBoxStyle}"
+                <TextBox Tag="New character name" Width="180" Style="{StaticResource FormTextBoxStyle}"
                          Text="{Binding NewCharacterName}" ToolTip="New character name" />
-                <Button Margin="8,0,0,0" Content="Add character" Style="{StaticResource PrimaryButtonStyle}"
+                <Button Tag="Add character" Margin="8,0,0,0" Content="Add character" Style="{StaticResource PrimaryButtonStyle}"
                         Command="{Binding AddCharacterCommand}" />
             </StackPanel>
 
             <StackPanel Margin="0,20,0,0" Orientation="Horizontal">
-                <Button Content="Save profile" Style="{StaticResource PrimaryButtonStyle}"
+                <Button Tag="Save profile" Content="Save profile" Style="{StaticResource PrimaryButtonStyle}"
                         Command="{Binding SaveCommand}" />
                 <TextBlock Margin="14,0,0,0" VerticalAlignment="Center"
                            Foreground="{StaticResource SolidColorBrush.Accent.Green.3}"

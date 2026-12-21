@@ -8,14 +8,14 @@
                        Text="City-to-city and city-to-Black-Market arbitrage from the snapshot." />
             <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
                 <Label Content="Buy at" Style="{StaticResource FormLabelStyle}" />
-                <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"
+                <ComboBox Tag="Buy at" Width="140" Style="{StaticResource FormComboBoxStyle}"
                           ItemsSource="{Binding Cities}" SelectedItem="{Binding BuyCity}" />
                 <Label Content="Sell at" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"
+                <ComboBox Tag="Sell at" Width="140" Style="{StaticResource FormComboBoxStyle}"
                           ItemsSource="{Binding Cities}" SelectedItem="{Binding SellCity}" />
                 <Label Content="Exit strategy" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}"
                        ToolTip="How the exit leg is executed. Fill a standing buy order, or post a sell order." />
-                <ComboBox Width="150" Style="{StaticResource FormComboBoxStyle}"
+                <ComboBox Tag="Exit strategy" Width="150" Style="{StaticResource FormComboBoxStyle}"
                           ItemsSource="{Binding ExitStrategies}"
                           SelectedValuePath="Value" SelectedValue="{Binding Gesture}"
                           ToolTip="How the exit leg is executed. Fill a standing buy order, or post a sell order.">
@@ -25,7 +25,7 @@
                         </DataTemplate>
                     </ComboBox.ItemTemplate>
                 </ComboBox>
-                <Button Margin="14,0,0,0" Content="Scan" Style="{StaticResource PrimaryButtonStyle}"
+                <Button Tag="Scan" Margin="14,0,0,0" Content="Scan" Style="{StaticResource PrimaryButtonStyle}"
                         Command="{Binding ScanCommand}" />
                 <TextBlock Margin="16,0,0,0" VerticalAlignment="Center" MaxWidth="1000" TextWrapping="Wrap"
                            Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
@@ -38,7 +38,7 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <DataGrid x:Name="FlipGrid" Grid.Row="0"
+            <DataGrid Tag="Flip table" x:Name="FlipGrid" Grid.Row="0"
                       ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
                       AutoGenerateColumns="False" CanUserSortColumns="True" IsReadOnly="True"
                       SelectionMode="Single" SelectionChanged="FlipGrid_SelectionChanged">
@@ -77,13 +77,13 @@
                     BorderBrush="{StaticResource SolidColorBrush.Border.2}" BorderThickness="1">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <Button Content="Add to watchlist" Style="{StaticResource SecondaryButtonStyle}"
+                        <Button Tag="Add to watchlist" Content="Add to watchlist" Style="{StaticResource SecondaryButtonStyle}"
                                 Command="{Binding AddToWatchlistCommand}" />
-                        <Button Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource PrimaryButtonStyle}"
+                        <Button Tag="Mark taken" Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource PrimaryButtonStyle}"
                                 Command="{Binding MarkTakenCommand}"
                                 ToolTip="Select a flip row to mark it taken"
                                 ToolTipService.ShowOnDisabled="True" />
-                        <Button Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource SecondaryButtonStyle}"
+                        <Button Tag="Mark placed" Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource SecondaryButtonStyle}"
                                 Command="{Binding MarkPlacedCommand}" />
                     </StackPanel>
                     <StackPanel>

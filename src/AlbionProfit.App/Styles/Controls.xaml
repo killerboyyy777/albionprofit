@@ -38,8 +38,17 @@
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
 
+    <!-- Accessibility bridge shared by every interactive control. AutomationProperties.Name
+         reads Tag, so a view only has to give each control a meaningful Tag. It lives on the
+         implicit styles (and ButtonBaseStyle) so the named form styles below inherit it via
+         BasedOn and keep their numeric/focus templates intact. -->
+    <Style x:Key="AutomationNamedStyle" TargetType="{x:Type FrameworkElement}">
+        <Setter Property="AutomationProperties.Name" Value="{Binding Tag, RelativeSource={RelativeSource Self}}" />
+    </Style>
+
     <!-- Button base: a real template so hover/press/disabled stay dark. -->
-    <Style x:Key="ButtonBaseStyle" TargetType="{x:Type ButtonBase}">
+    <Style x:Key="ButtonBaseStyle" TargetType="{x:Type ButtonBase}" BasedOn="{StaticResource AutomationNamedStyle}">
+        <Setter Property="AutomationProperties.Name" Value="{Binding Tag, RelativeSource={RelativeSource Self}}" />
         <Setter Property="Height" Value="28" />
         <Setter Property="Padding" Value="12,0" />
         <Setter Property="FontSize" Value="12" />
@@ -180,7 +189,8 @@
     </Style>
 
     <!-- TextBox -->
-    <Style TargetType="{x:Type TextBox}">
+    <Style TargetType="{x:Type TextBox}" BasedOn="{StaticResource AutomationNamedStyle}">
+        <Setter Property="AutomationProperties.Name" Value="{Binding Tag, RelativeSource={RelativeSource Self}}" />
         <Setter Property="Height" Value="24" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.1}" />
@@ -216,7 +226,8 @@
     </Style>
 
     <!-- ComboBox, including its drop-down items -->
-    <Style TargetType="{x:Type ComboBox}">
+    <Style TargetType="{x:Type ComboBox}" BasedOn="{StaticResource AutomationNamedStyle}">
+        <Setter Property="AutomationProperties.Name" Value="{Binding Tag, RelativeSource={RelativeSource Self}}" />
         <Setter Property="Height" Value="24" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.1}" />
@@ -302,7 +313,8 @@
     </Style>
 
     <!-- CheckBox -->
-    <Style TargetType="{x:Type CheckBox}">
+    <Style TargetType="{x:Type CheckBox}" BasedOn="{StaticResource AutomationNamedStyle}">
+        <Setter Property="AutomationProperties.Name" Value="{Binding Tag, RelativeSource={RelativeSource Self}}" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.1}" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -456,7 +468,8 @@
 
     <Style TargetType="{x:Type DataGridColumnHeader}" BasedOn="{StaticResource DataGridColumnHeaderStyle}" />
 
-    <Style TargetType="{x:Type DataGrid}">
+    <Style TargetType="{x:Type DataGrid}" BasedOn="{StaticResource AutomationNamedStyle}">
+        <Setter Property="AutomationProperties.Name" Value="{Binding Tag, RelativeSource={RelativeSource Self}}" />
         <Setter Property="Background" Value="{StaticResource SolidColorBrush.Background.3}" />
         <Setter Property="RowBackground" Value="{StaticResource SolidColorBrush.Background.2}" />
         <Setter Property="AlternatingRowBackground" Value="{StaticResource SolidColorBrush.Background.4}" />

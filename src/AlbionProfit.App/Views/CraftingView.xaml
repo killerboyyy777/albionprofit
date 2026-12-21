@@ -18,37 +18,37 @@
                        Text="Recipe tree with station fee, return rate and focus." />
             <WrapPanel Margin="0,12,0,0">
                 <Label Content="Item" Style="{StaticResource FormLabelStyle}" />
-                <ComboBox Width="210" Style="{StaticResource FormComboBoxStyle}"
+                <ComboBox Tag="Item" Width="210" Style="{StaticResource FormComboBoxStyle}"
                           ItemsSource="{Binding Items}" SelectedItem="{Binding ItemId}" />
                 <Label Content="City" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"
+                <ComboBox Tag="City" Width="140" Style="{StaticResource FormComboBoxStyle}"
                           ItemsSource="{Binding Cities}" SelectedItem="{Binding City}" />
-                <CheckBox Margin="14,0,0,0" VerticalAlignment="Center" Content="Specialty"
+                <CheckBox Tag="Specialty" Margin="14,0,0,0" VerticalAlignment="Center" Content="Specialty"
                           IsChecked="{Binding Specialty}" Foreground="{StaticResource SolidColorBrush.Text.1}" />
-                <CheckBox Margin="12,0,0,0" VerticalAlignment="Center" Content="Focus"
+                <CheckBox Tag="Focus" Margin="12,0,0,0" VerticalAlignment="Center" Content="Focus"
                           IsChecked="{Binding Focus}" Foreground="{StaticResource SolidColorBrush.Text.1}" />
-                <Button Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
+                <Button Tag="Calculate" Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
                         Command="{Binding CalculateCommand}" />
-                <Button Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource SecondaryButtonStyle}"
+                <Button Tag="Mark taken" Margin="8,0,0,0" Content="Mark taken" Style="{StaticResource SecondaryButtonStyle}"
                         ToolTip="Calculate a result first. Marking needs a result."
                         ToolTipService.ShowOnDisabled="True"
                         Command="{Binding MarkTakenCommand}" />
-                <Button Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource SecondaryButtonStyle}"
+                <Button Tag="Mark placed" Margin="8,0,0,0" Content="Mark placed" Style="{StaticResource SecondaryButtonStyle}"
                         ToolTip="Calculate a result first. Marking needs a result."
                         ToolTipService.ShowOnDisabled="True"
                         Command="{Binding MarkPlacedCommand}" />
             </WrapPanel>
             <WrapPanel Margin="0,8,0,0">
                 <Label Content="Daily %" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding DailyBonus}" />
+                <TextBox Tag="Daily %" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding DailyBonus}" />
                 <Label Content="Hideout %" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding HideoutBonus}" />
+                <TextBox Tag="Hideout %" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding HideoutBonus}" />
                 <Label Content="Hideout quality %" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding HideoutQualityBonus}" />
+                <TextBox Tag="Hideout quality %" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding HideoutQualityBonus}" />
                 <Label Content="Fee per 100 nutrition" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding FeePer100Nutrition}" />
+                <TextBox Tag="Fee per 100 nutrition" Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding FeePer100Nutrition}" />
                 <Label Content="Spec level" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
-                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding SpecLevel}" />
+                <TextBox Tag="Spec level" Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding SpecLevel}" />
             </WrapPanel>
             <TextBlock Margin="0,8,0,0" Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
             <TextBlock Margin="0,4,0,0" Style="{StaticResource ModuleDescriptionStyle}"
@@ -62,7 +62,7 @@
             </Grid.ColumnDefinitions>
 
             <Grid Grid.Column="0">
-                <DataGrid x:Name="MaterialsGrid" ItemsSource="{Binding Result.Materials}" AutoGenerateColumns="False"
+                <DataGrid Tag="Materials table" x:Name="MaterialsGrid" ItemsSource="{Binding Result.Materials}" AutoGenerateColumns="False"
                           IsReadOnly="True" CanUserSortColumns="True">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="Material" Binding="{Binding Id}" Width="*" />
