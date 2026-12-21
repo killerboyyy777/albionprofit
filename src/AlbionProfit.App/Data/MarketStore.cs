@@ -276,11 +276,22 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 ON CONFLICT(key) DO UPDATE SET
                     payload = excluded.payload,
                     fetched_utc = excluded.fetched_utc,
-                    expires_utc = excluded.expires_utc;
+                    expires_utc = excluded.expires_utc
+                WHERE excluded.fetched_utc > market_cache.fetched_utc;
                 """;
             command.Parameters.AddWithValue("$key", key);
             command.Parameters.AddWithValue("$payload", payload);
+            // Format() emits fixed-width UTC ISO-8601 ("O"), so the WHERE guard above
+            // compares fetched times lexicographically = chronologically: a write with
+            // an older fetched time cannot overwrite a newer row's payload or timestamp.
             command.Parameters.AddWithValue("$fetched", Format(fetchedAtUtc));
+            // Expiry choice (finding 8): keep the newest row's expires_utc. The WHERE
+            // guard applies to the WHOLE update, not per column, so a rejected older
+            // write cannot change payload, fetched_utc, or expires_utc at all. An
+            // accepted write's expiry is derived from excluded.fetched_utc, which by
+            // the guard is the newest fetch time, hence it equals market_cache.fetched_utc
+            // + ttl once stored. A rejected older fetchedAt never reaches the stored
+            // expiry, so AodpClient cannot serve a stale payload as fresh.
             command.Parameters.AddWithValue("$expires", Format(fetchedAtUtc + ttl));
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             // Cache-only sessions never reach UpsertQuotesAsync, so expire market_cache

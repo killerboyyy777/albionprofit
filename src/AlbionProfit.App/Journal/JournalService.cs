@@ -32,7 +32,11 @@ public sealed class JournalService
     // data row, so import can switch modes without ever mistaking it for a header.
     private const string SessionSectionMarker =
         "#journal_sessions:character,session,started_utc,closed_utc";
-    private const string SessionSectionPrefix = "#journal_sessions:";
+    // ParseCsv splits the marker line on its commas, so the field that reaches import is
+    // its first token. Compare against that exact token (after trim), never StartsWith:
+    // a group id like "#journal_sessions:evil" must stay a data row, not switch modes.
+    private static readonly string SessionSectionToken =
+        SessionSectionMarker[..SessionSectionMarker.IndexOf(',')];
     // The store commits a whole AddDetailedBatchAsync (50 legs) in ONE transaction, so
     // the batch is the unit at which import checks cancellation and yields between
     // writes. The per-leg path exists only as a test seam for the cancellation tests.
@@ -351,7 +355,8 @@ public sealed class JournalService
         foreach (var fields in firstIsHeader ? allFields.Skip(1) : allFields)
         {
             // A full backup export appends the session section after the entry rows.
-            if (fields.Count > 0 && fields[0].StartsWith(SessionSectionPrefix, StringComparison.Ordinal))
+            if (fields.Count > 0
+                && string.Equals(fields[0].Trim(), SessionSectionToken, StringComparison.Ordinal))
             {
                 inSessionSection = true;
                 continue; // the marker is not a data row and is not "skipped"
@@ -392,9 +397,11 @@ public sealed class JournalService
             var projected = Parse(row[8]);
             if (quantity is null || realized is null || projected is null) { skipped++; continue; }
 
+            // Whitespace only decides emptiness; the group id itself is kept verbatim so
+            // import does not silently rewrite "g-trim " into a different group.
             var groupId = string.IsNullOrWhiteSpace(row[0])
                 ? StableGroupId(row).ToString("N")
-                : row[0].Trim();
+                : row[0];
             rows.Add((groupId, string.Join("\u001f", row), new JournalEntryInput(
                 row[4], timestamp.Value, row[2], row[3], row[5],
                 quantity.Value, realized.Value, projected.Value, row[9], groupId)));
@@ -606,18 +613,25 @@ public sealed class JournalService
     }
 
     /// <summary>
-    /// Parses a finite number, or null for a malformed/non-finite error row. A comma is an
-    /// unambiguous decimal separator when the field has no '.' (de-DE Excel rewrites 1.5 as
-    /// 1,5, and a Number parse would read that as a thousands grouping under en-US), so
-    /// that case is resolved first. Then the current culture is tried before invariant:
-    /// de-DE "1.234" means 1234 and "1.234,5" means 1234.5, while invariant still reads
-    /// en-US "1.234" as 1.234 regardless of the ambient culture - the same
-    /// try-current-then-invariant rule WatchlistViewModel uses for numeric inputs.
+    /// Parses a finite number, or null for a malformed/non-finite error row. Our own CSV
+    /// export writes every number with "R"/InvariantCulture, so invariant is tried FIRST:
+    /// under a comma-decimal culture (de-DE) a CurrentCulture-first parse would read the
+    /// exported "1.5"/"1234.5"/"-0.25" as 15/12345/-25 by treating '.' as a group
+    /// separator. Fields invariant rejects go to the earlier comma-decimal-without-dot
+    /// fix, then to CurrentCulture for hand-authored files (de-DE "1.234" grouping,
+    /// "1.234,5" decimal, "1,5" comma decimal).
     /// </summary>
     private static double? Parse(string value)
     {
         var text = value.Trim();
         double result;
+        // App export round-trip: "R" is invariant and never uses a comma separator.
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out result)
+            && double.IsFinite(result))
+            return result;
+        // A comma is an unambiguous decimal separator when the field has no '.' (de-DE
+        // Excel rewrites 1.5 as 1,5, which invariant Float above rejects), so keep
+        // resolving that shape before the group-separator-aware culture parse.
         if (text.Contains(',') && !text.Contains('.'))
         {
             var normalized = text.Replace(',', '.');
@@ -625,12 +639,9 @@ public sealed class JournalService
                 && double.IsFinite(result))
                 return result;
         }
-        // Number (not Float) admits the group separators a spreadsheet writes, so a
-        // de-DE "1.234" is not silently read as the invariant decimal 1.234.
+        // Hand-authored files in the ambient culture: Number (not Float) admits the
+        // group separators a spreadsheet writes, so de-DE "1.234,5" reads as 1234.5.
         if (double.TryParse(text, NumberStyles.Number, CultureInfo.CurrentCulture, out result)
-            && double.IsFinite(result))
-            return result;
-        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out result)
             && double.IsFinite(result))
             return result;
         return null;

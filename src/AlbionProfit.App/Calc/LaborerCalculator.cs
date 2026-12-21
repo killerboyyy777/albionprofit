@@ -196,7 +196,10 @@ public static class LaborerCalculator
         var sourcedTotal = known
             ? Math.Max(0, fractionalBooks * full - sourcedTax - sourcedFee - fractionalBooks * empty)
             : 0d;
-        var workerCount = Math.Max(1, laborers * houses);
+        // laborers and houses are both int; 3 x int.MaxValue overflows to 2147483645
+        // and understates the divisor. Widen before multiplying so a huge house count
+        // divides by the true worker count instead of a wrapped-around one.
+        long workerCount = Math.Max(1L, (long)laborers * houses);
         var sourcedPerLaborer = sourcedTotal / workerCount;
         // No houses means no house-level figure. Dividing by zero here produced NaN
         // (0/0) or Infinity whenever a caller cleared the house count, which then

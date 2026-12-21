@@ -70,10 +70,24 @@ public sealed class OptimizerService
 
     private static (double Min, double Max) Range(IEnumerable<double> values)
     {
-        var array = values.ToArray();
-        return (array.Min(), array.Max());
+        // NaN and infinities poison Min/Max (every comparison against NaN is false),
+        // which used to collapse every row to the neutral 0.5 in Normalize. Consider
+        // only finite values so one bad metric cannot flatten the whole ranking. With
+        // no finite values the degenerate (0,0) range keeps finite rows neutral while
+        // the special cases in Normalize still order +inf above -inf/NaN.
+        var finite = values.Where(double.IsFinite).ToArray();
+        return finite.Length == 0 ? (0d, 0d) : (finite.Min(), finite.Max());
     }
 
-    private static double Normalize(double value, (double Min, double Max) range) =>
-        range.Max > range.Min ? (value - range.Min) / (range.Max - range.Min) : 0.5d;
+    private static double Normalize(double value, (double Min, double Max) range)
+    {
+        // Non-finite metrics bypass the arithmetic: (NaN-min)/(max-min) is NaN and
+        // (inf-min)/(inf-min) is inf/inf = NaN, so both used to poison the score and
+        // sink a genuinely best (+inf) row. Map +inf to the range maximum (best) and
+        // NaN/-inf to the worst slot. Finite values keep the original formula, so
+        // their ordering and tie stability are unchanged.
+        if (double.IsPositiveInfinity(value)) return 1d;
+        if (!double.IsFinite(value)) return 0d; // NaN and -infinity are the worst.
+        return range.Max > range.Min ? (value - range.Min) / (range.Max - range.Min) : 0.5d;
+    }
 }

@@ -604,25 +604,50 @@ public sealed class JournalStore : IAsyncDisposable
         JournalPeriod period, string? key = null, string? characterName = null,
         CancellationToken cancellationToken = default)
     {
-        var entries = await ListAsync(period, key, characterName, cancellationToken).ConfigureAwait(false);
-        var running = new SortedDictionary<DateTime, (double Realized, double Projected)>();
-        foreach (var entry in entries)
-        {
-            var day = entry.Timestamp.UtcDateTime.Date;
-            running.TryGetValue(day, out var totals);
-            running[day] = entry.Basis == ProfitBasis.Realized
-                ? (totals.Realized + entry.Profit, totals.Projected)
-                : (totals.Realized, totals.Projected + entry.Profit);
-        }
+        var backfill = BackfillTask;
+        if (backfill is not null) await backfill.ConfigureAwait(false);
 
-        var realized = 0d;
-        var projected = 0d;
-        return running.Select(pair =>
+        var resolved = await ResolveKeyAsync(period, key, cancellationToken).ConfigureAwait(false);
+        var (where, parameters) = WhereClause(period, resolved, characterName);
+
+        // Both silver figures live on every detailed row: AddDetailedAsync writes
+        // basis='Realized' and profit=realized even when only projected_silver is set.
+        // Reading basis/profit here would silently drop projected-only rows, so sum the
+        // two columns directly under the same filter ListAsync applies.
+        await _db.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            realized += pair.Value.Realized;
-            projected += pair.Value.Projected;
-            return new TallyPoint(new DateTimeOffset(pair.Key, TimeSpan.Zero), realized, projected);
-        }).ToArray();
+            await using var command = _db.CreateCommand();
+            command.CommandText = $"""
+                SELECT ts_ms, realized_silver, projected_silver
+                FROM journal_entries
+                WHERE {where}
+                ORDER BY ts_ms, id;
+                """;
+            foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
+
+            var running = new SortedDictionary<DateTime, (double Realized, double Projected)>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var day = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)).UtcDateTime.Date;
+                running.TryGetValue(day, out var totals);
+                running[day] = (totals.Realized + Number(reader, 1), totals.Projected + Number(reader, 2));
+            }
+
+            var realized = 0d;
+            var projected = 0d;
+            return running.Select(pair =>
+            {
+                realized += pair.Value.Realized;
+                projected += pair.Value.Projected;
+                return new TallyPoint(new DateTimeOffset(pair.Key, TimeSpan.Zero), realized, projected);
+            }).ToArray();
+        }
+        finally
+        {
+            _db.Gate.Release();
+        }
     }
 
     /// <summary>

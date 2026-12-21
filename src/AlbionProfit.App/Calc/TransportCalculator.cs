@@ -204,20 +204,36 @@ public static class TransportCalculator
                 // Clamp in double before casting: casting the budget cap straight to int
                 // overflows to int.MinValue for large budgets, turning the haul negative.
                 quantity = Math.Min(quantity, (int)Math.Min(int.MaxValue, Math.Floor(route.Budget / route.BuyPrice)));
+            // The floor/cast can land one ulp over the cap: 17 x 0.1 = 1.7000000000000002
+            // with a 1.7 kg carry, and the budget quotient can round up past the budget.
+            // Clamp the integer quantity against the real caps so the haul never exceeds
+            // what the wallet or the mount can actually carry.
+            while (quantity > 0 && quantity * route.WeightPerUnit > route.CarryWeight) quantity--;
+            if (route.Budget > 0)
+                while (quantity > 0 && quantity * route.BuyPrice > route.Budget) quantity--;
         }
 
         var gross = quantity * (route.SellPrice - (double)route.BuyPrice);
-        // Each fee is rounded UP once for the whole order, not once per unit.
+        // Each fee is rounded UP once for the whole order, not once per unit. Tax and
+        // setup are still reported separately, but the sell-side charges net as ONE
+        // ceiling on their combined rate: two ceilings can jump by two silver when the
+        // price rises by one (ceil(1,000,001 x 4%) + ceil(1,000,001 x 2.5%) = 50,002),
+        // making a higher sell price pay a worse net. The buy leg rounds on its own.
         var tax = Math.Ceiling(quantity * route.SellPrice * taxRate);
         var fee = Math.Ceiling(quantity * route.SellPrice * feeRate);
         var buyFee = Math.Ceiling(quantity * route.BuyPrice * buyFeeRate);
-        var net = gross - tax - fee - buyFee;
+        var sellFee = Math.Ceiling(quantity * route.SellPrice * (taxRate + feeRate));
+        var net = gross - sellFee - buyFee;
         // The estimate is the same trade on unrounded fees: it is the snapshot
         // basis quoted before the once-per-order ceilings distort the margin.
         var estimatedNet = gross
                            - quantity * route.SellPrice * taxRate
                            - quantity * route.SellPrice * feeRate
                            - quantity * route.BuyPrice * buyFeeRate;
+        // The per-unit test above uses unrounded margins; whole-order rounding can still
+        // turn a positive-looking margin into a loss (2 - 1 - 1 - 1 = -1). Reject that
+        // instead of accepting a route that actually loses silver.
+        if (reason.Length == 0 && quantity > 0 && net <= 0) reason = "No net margin";
         var hours = Math.Max(route.TripTime.TotalHours, 1d / 3600d);
         var budgetOk = quantity > 0 && (route.Budget <= 0 || quantity * route.BuyPrice <= route.Budget);
         var requiredWeight = quantity * route.WeightPerUnit;

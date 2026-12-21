@@ -127,10 +127,10 @@ public sealed class ConfirmExportLocaleTests
     }
 
     // Finding 10: display numbers use one explicit invariant culture, and CSV numbers
-    // try the current culture first (so de-DE grouping/comma decimals read correctly)
-    // before falling back to invariant.
+    // Import parses the app's own invariant export first, then falls back to the current
+    // culture for hand-authored grouped/decimal values.
     [Fact]
-    public async Task DisplayNumbersAreInvariantAndImportParsingFollowsCurrentCultureThenInvariant()
+    public async Task DisplayNumbersAreInvariantAndImportParsingIsInvariantFirst()
     {
         var original = CultureInfo.CurrentCulture;
         var originalUi = CultureInfo.CurrentUICulture;
@@ -147,8 +147,8 @@ public sealed class ConfirmExportLocaleTests
                 0, 0, 0, 0, DateTimeOffset.UnixEpoch, 1);
             Assert.Equal("1,234", viewModel.ProfitDisplay(opportunity));
 
-            // de-DE: "1.234" means 1234, "1.234,5" means 1234.5. Both were misread or
-            // skipped when parsing used InvariantCulture alone.
+            // Invariant first: "1.234" is 1.234 (our own export's decimal), while a
+            // grouped de-DE value like "1.234,5" falls through to the current culture.
             csvPath = WriteCsv([
                 Header,
                 $"g1,{Time(0)},Alice,s1,trade,T4_CLOTH,\"1\",\"1.234\",\"1.234,5\",grouped",
@@ -162,7 +162,7 @@ public sealed class ConfirmExportLocaleTests
                 Assert.Equal(0, result.Skipped);
                 var rows = await service.QueryAsync(new JournalFilter());
                 var grouped = Assert.Single(rows, row => row.GroupId == "g1");
-                Assert.Equal(1234d, grouped.RealizedSilver);
+                Assert.Equal(1.234d, grouped.RealizedSilver);
                 Assert.Equal(1234.5d, grouped.ProjectedSilver);
                 var comma = Assert.Single(rows, row => row.GroupId == "g2");
                 Assert.Equal(1.5d, comma.RealizedSilver);
