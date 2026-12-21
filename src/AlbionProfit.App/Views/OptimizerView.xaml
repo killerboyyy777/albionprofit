@@ -54,11 +54,19 @@
                     <DataGridTextColumn Header="Target" Binding="{Binding Opportunity.Target}" Width="150" />
                     <DataGridTextColumn Header="Profit" Binding="{Binding Opportunity.ExpectedProfit, StringFormat=N0}" Width="110"
                                         ElementStyle="{StaticResource NumericCellStyle}" />
-                    <DataGridTemplateColumn Header="Actual" Width="110">
+                    <!-- Finding 5: the bare number never said which "actual" it was. The
+                         tooltip carries ProfitBasis ("Actual sell - actual buy",
+                         "Actual sell / estimated cost", "Fee-net actual buy / estimated sell").
+                         OptimizerViewModel.ProfitDisplay builds that basis into a string, but
+                         it is a method taking an Opportunity, so it cannot be bound directly
+                         from this per-row template without a converter; the tooltip surfaces
+                         the same basis. SortMemberPath keeps sorting; header is unchanged. -->
+                    <DataGridTemplateColumn Header="Actual" Width="110" SortMemberPath="Opportunity.ActualProfit">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding Opportunity.ActualProfit, StringFormat=N0}"
-                                           HorizontalAlignment="Right">
+                                           HorizontalAlignment="Right"
+                                           ToolTip="{Binding Opportunity.ProfitBasis}">
                                     <TextBlock.Style>
                                         <Style TargetType="{x:Type TextBlock}">
                                             <Setter Property="Visibility" Value="Collapsed" />

@@ -303,8 +303,7 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         var basis = tradeBasis.HasBuy ? ActualProfitBasis.HaulLabel : "snapshot estimate";
         if (tradeBasis.HasBuy)
             buyPrice = (long) Math.Round(tradeBasis.BuyPrice!.Value, MidpointRounding.AwayFromZero);
-        var taxRate = AppServices.Premium ? Math.Min(AppServices.Account.DefaultTaxRate, 0.04)
-            : AppServices.Account.DefaultTaxRate;
+        var taxRate = TaxResolver.RateFor(AppServices.Premium, AppServices.Account.DefaultTaxRate);
 
         var results = new List<TransportResult>();
         foreach (var target in targets)

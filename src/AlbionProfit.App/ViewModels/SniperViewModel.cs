@@ -72,6 +72,8 @@ public sealed class SniperViewModel : INotifyPropertyChanged
         var history = await HistoryStats.LoadAsync(
             AppServices.Aodp, ids, AodpOptions.DefaultLocations, qualities).ConfigureAwait(true);
 
+        var now = DateTimeOffset.UtcNow;
+        var maxAge = AppServices.FlipFilters.MaxPriceAge;
         var computed = new List<SnipeRow>();
         foreach (var quote in quotes.Where(quote => quote.Source == QuoteSource.Live && quote.SellPriceMin > 0))
         {
@@ -86,17 +88,29 @@ public sealed class SniperViewModel : INotifyPropertyChanged
             computed.Add(SniperCalculator.Evaluate(
                 order,
                 baseline,
-                bm?.BuyPriceMax ?? 0,
+                FreshBlackMarketBid(bm, now, maxAge),
                 AppServices.Premium,
                 ExitGesture.FillBuyOrder,
                 AppServices.FlipFilters.MinVolume7d,
-                AppServices.FlipFilters.MaxPriceAge.TotalHours));
+                maxAge.TotalHours,
+                accountRate: AppServices.Account.DefaultTaxRate));
         }
 
         Rows.Clear();
         foreach (var row in computed.OrderByDescending(row => row.Margin)) Rows.Add(row);
         RowsView.Refresh();
         Status = $"{Rows.Count(r => r.IsDeal)} deals · {Rows.Count} live orders";
+    }
+
+    /// <summary>
+    /// The sniper checks the entry order's age; the Black Market exit needs the same
+    /// treatment. A bid older than the filter window must not keep a deal alive.
+    /// </summary>
+    internal static long FreshBlackMarketBid(MarketQuote? bm, DateTimeOffset now, TimeSpan maxAge)
+    {
+        if (bm is null || bm.BuyPriceMax <= 0) return 0;
+        var at = bm.BuyPriceMaxAt ?? bm.ObservedUtc;
+        return now - at <= maxAge ? bm.BuyPriceMax : 0;
     }
 
     private void SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

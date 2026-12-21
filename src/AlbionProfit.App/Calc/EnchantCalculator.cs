@@ -40,7 +40,7 @@ public static class EnchantCalculator
         double taxRate = 0.08,
         EnchantTradeOptions? options = null)
     {
-        var tax = premium ? Math.Min(taxRate, 0.04) : taxRate;
+        var tax = TaxResolver.RateFor(premium, taxRate);
         var trade = options ?? EnchantTradeOptions.Default;
         var setupRate = ChannelPricing.SetupFeeRate(trade.SellChannel);
         data.EnchantRequirements.TryGetValue(targetKey, out var requirement);
@@ -97,7 +97,7 @@ public static class EnchantCalculator
         }
 
         var final = prices.GetValueOrDefault(previous);
-        var tax = premium ? Math.Min(taxRate, 0.04) : taxRate;
+        var tax = TaxResolver.RateFor(premium, taxRate);
         var trade = options ?? EnchantTradeOptions.Default;
         var (taxFee, setupFee) = FlipCalculator.Fees(final, tax,
             ChannelPricing.SetupFeeRate(trade.SellChannel));

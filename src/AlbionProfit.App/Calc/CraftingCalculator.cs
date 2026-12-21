@@ -182,7 +182,7 @@ public static class CraftingCalculator
     }
 
     private static double EffectiveTaxRate(CraftInput input) =>
-        input.Premium ? Math.Min(input.TaxRate, 0.04) : input.TaxRate;
+        TaxResolver.RateFor(input.Premium, input.TaxRate);
 
     /// <summary>
     /// Base focus divided by 2^(min(effective spec × multiplier, cap)/10000). The cap is

@@ -113,7 +113,11 @@ public sealed class PerfUiStyleTests
             var xaml = Read($"src/AlbionProfit.App/Views/{view}.xaml");
             Assert.Contains("ModuleTitleStyle", xaml);
             Assert.Contains("ModuleDescriptionStyle", xaml);
-            Assert.DoesNotContain(" - ", xaml);
+            // The rule is about visible titles and descriptors, not comments that
+            // document the exact basis labels (which legitimately contain " - ").
+            var visible = System.Text.RegularExpressions.Regex.Replace(
+                xaml, "<!--.*?-->", string.Empty, System.Text.RegularExpressions.RegexOptions.Singleline);
+            Assert.DoesNotContain(" - ", visible);
         }
 
         var flipper = Read("src/AlbionProfit.App/Views/FlipperView.xaml");

@@ -222,13 +222,14 @@ public sealed class CraftViewModel : INotifyPropertyChanged
             var prices = await PricedAsync(materials, craftCity, channels.Buy, true).ConfigureAwait(true);
             var sellPrice = (await PricedAsync([ItemId], cities.Sell, channels.Sell, false)
                 .ConfigureAwait(true)).GetValueOrDefault(ItemId);
-            var bmPrice = (await PricedAsync([ItemId], CraftingCalculator.BlackMarketCity, channels.Sell, false)
-                .ConfigureAwait(true)).GetValueOrDefault(ItemId);
+            // The Black Market has no posted orders: its exit is always a standing
+            // bid, never the configured posted-sell ask (which is normally 0 there).
+            var bmPrice = (await PricedAsync([ItemId], CraftingCalculator.BlackMarketCity,
+                MarketChannel.Instant, false).ConfigureAwait(true)).GetValueOrDefault(ItemId);
             var item = AppServices.Catalog.Items.GetValueOrDefault(ItemId);
             var category = ProfileCategories.For(item?.Category, ItemId);
             var spec = SpecLevel > 0 ? SpecLevel : profile?.SpecLevels.GetValueOrDefault(category, 0) ?? 0;
-            var taxRate = AppServices.Premium ? Math.Min(AppServices.Account.DefaultTaxRate, 0.04)
-                : AppServices.Account.DefaultTaxRate;
+            var taxRate = TaxResolver.RateFor(AppServices.Premium, AppServices.Account.DefaultTaxRate);
 
             var input = new CraftInput
             {

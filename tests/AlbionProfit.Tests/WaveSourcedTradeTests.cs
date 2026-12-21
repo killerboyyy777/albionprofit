@@ -70,7 +70,7 @@ public sealed class WaveSourcedTradeTests
     }
 
     [Fact]
-    public async Task BlackMarketTaxIsAConfigurableAssumption()
+    public async Task BlackMarketTaxOverrideCannotBypassTheLegalBand()
     {
         var (store, client, catalog, time, root) = await ScanSetupAsync(ClothItems(), normal: 1000, bmBid: 1900);
         try
@@ -83,8 +83,10 @@ public sealed class WaveSourcedTradeTests
                 taxRateOverride: 0d));
 
             Assert.Equal(152, taxed.Tax); // ceil(1900 * 0.08), not the unverified 0% claim
-            Assert.Equal(0, zeroTax.Tax);
-            Assert.Equal(taxed.NetProfit + 152, zeroTax.NetProfit);
+            // A non-positive override is discarded by the shared resolver, so the
+            // unverified 0% claim still cannot leak into a margin.
+            Assert.Equal(152, zeroTax.Tax);
+            Assert.Equal(taxed.NetProfit, zeroTax.NetProfit);
         }
         finally { Directory.Delete(root, true); }
     }

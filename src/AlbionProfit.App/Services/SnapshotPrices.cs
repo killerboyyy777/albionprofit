@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Windows.Data;
+
 using AlbionProfit.App.Calc;
 using AlbionProfit.App.Data;
 
@@ -6,8 +9,10 @@ namespace AlbionProfit.App.Services;
 /// <summary>
 /// Single price gateway: every view and calculator receives cleaned asks, never raw ones.
 ///
-/// ONE staleness rule applies to all four reads below: a dated quote older than
-/// PriceStaleness.MaxAge is missing (0), never a price. The two-hour default matches
+/// ONE staleness rule applies to all four reads below, and it is the SAME rule as
+/// <see cref="FreshPrice.IsStale"/>: a quote is usable only when it carries a date AND
+/// that date is within PriceStaleness.MaxAge. An undated quote cannot have its age
+/// verified, so it is missing (0), never a price. The two-hour default matches
 /// FlipFilterOptions.MaxPriceAge so snapshots and the flip scanner agree on what is
 /// fresh; callers may widen the window with the optional maxAge parameter. A missing
 /// quote is never borrowed from another city - a city with no quote of its own reads 0.
@@ -138,12 +143,14 @@ public static class SnapshotPrices
     }
 
     /// <summary>
-    /// The one staleness check used by every snapshot read. An undated quote is accepted
-    /// here (PriceCleaner still applies its own age rule when a date exists); a dated
-    /// quote older than the effective window is missing, not a usable price.
+    /// The one staleness check used by every snapshot read. Kept in lock-step with
+    /// <see cref="FreshPrice.IsStale"/>: an undated quote is MISSING because its age
+    /// cannot be verified, and a dated quote older than the effective window is stale.
+    /// Only a dated quote inside the window reaches PriceCleaner (which applies its own,
+    /// wider absolute-age caps after this check).
     /// </summary>
     private static bool IsFresh(DateTimeOffset? asOf, DateTimeOffset now, TimeSpan maxAge) =>
-        !asOf.HasValue || now - asOf.Value <= maxAge;
+        asOf.HasValue && now - asOf.Value <= maxAge;
 
     private static long Normal(IReadOnlyDictionary<string, MarketNormal> normals, string itemId, int quality) =>
         normals.GetValueOrDefault(MarketQuote.KeyFor(itemId, "", quality))?.Normal ?? 0;
@@ -151,4 +158,24 @@ public static class SnapshotPrices
     private static bool IsArtifact(string itemId) =>
         itemId.Contains("ARTEFACT", StringComparison.Ordinal)
         || itemId.Contains("AVALON", StringComparison.Ordinal);
+}
+
+/// <summary>
+/// Display helper for the Journal grid. Notes imported from CSV may contain embedded
+/// CR/LF inside a quoted field (JournalService.ParseCsv keeps them verbatim). The
+/// grid's fixed 24 px row would clip those extra lines, so this collapses separators
+/// into single spaces and trims the result for the cell; the grid's ToolTip binds to
+/// the original Notes so no text is lost. Lives with SnapshotPrices only because this
+/// batch's file set is fixed - it is otherwise independent of price reads.
+/// </summary>
+public sealed class SingleLineNotesConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is string text && !string.IsNullOrWhiteSpace(text)
+            ? string.Join(" ", text.Split(['\r', '\n', '\t'],
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            : string.Empty;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException("Notes are display-only in the grid; editing uses the draft fields.");
 }

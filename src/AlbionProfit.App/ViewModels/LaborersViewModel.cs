@@ -206,7 +206,8 @@ public sealed class LaborersViewModel : INotifyPropertyChanged
             .Select(branch => LaborerCalculator.Calculate(new LaborerInput(
                  branch, Tier, ResourcesPerDay, LaborersPerHouse, Houses, Upkeep, BuyCity,
                  BedHappiness, TableHappiness, TrophyHappiness, HouseTier, GuildHall,
-                 PostJournal || SellChannel == MarketChannel.Order, Premium), AppServices.CraftCatalog))
+                 PostJournal || SellChannel == MarketChannel.Order, Premium,
+                  AppServices.Account.DefaultTaxRate), AppServices.CraftCatalog))
             .OrderByDescending(result => result.SourcedTotalProfit)
             .ToArray();
 

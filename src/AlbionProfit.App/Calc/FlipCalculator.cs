@@ -19,7 +19,7 @@ public static class FlipCalculator
         ArgumentNullException.ThrowIfNull(input);
 
         var at = now ?? DateTimeOffset.UtcNow;
-        var taxRate = input.Premium ? Math.Min(input.TaxRate, 0.04) : input.TaxRate;
+        var taxRate = TaxResolver.RateFor(input.Premium, input.TaxRate);
         var setupRate = input.Gesture == ExitGesture.PostSellOrder ? SetupFeeRate : 0d;
         var (tax, setupFee) = Fees(input.SellPrice, taxRate, setupRate);
         // A posted buy leg pays the same 2.5% setup on its own gross (wiki lists

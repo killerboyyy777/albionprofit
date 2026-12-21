@@ -49,7 +49,7 @@ No view or calculator reads raw asks: `MarketStore.GetQuotesAsync` cleans sell a
 
 ## Filter and wallet invariants
 
-All price inputs pass through `PriceCleaner` before they reach a calculator or table; stale orders are ignored. Profile caps/specs are keyed by the seven `ProfileCategories` groups (which map the 39 dataset categories); a zero spec level means "not learned" and is never persisted as a level. Premium defaults off per character; tax is 4% with premium and 8% without, and the 2.5% setup fee applies to each posted leg and rounds up once on its gross. `DoabilityService` applies only the per-character switches that are enabled, and never drops a reason: hidden rows can be revealed. Wallet changes from capture update the character and write a Journal entry.
+All price inputs pass through `PriceCleaner` before they reach a calculator or table; stale orders are ignored. Profile caps/specs are keyed by the seven `ProfileCategories` groups (which map the 39 dataset categories); a zero spec level means "not learned" and is never persisted as a level. Premium defaults off per character. The account default tax rate is authoritative. Every calculator clamps it into the legal 4% to 8% band and Premium caps it at 4%. The 2.5% setup fee applies to each posted leg and rounds up once on its gross. `DoabilityService` applies only the per-character switches that are enabled, and never drops a reason: hidden rows can be revealed. Wallet changes from capture update the character and write a Journal entry.
 
 ## Lifecycle invariants
 
@@ -69,7 +69,7 @@ Modules emit `Opportunity`, never their own result types, to the collector. `Opt
 
 ## Market math invariants
 
-`FlipCalculator` is the only place that computes flip profit. Sales tax is 8% without premium and 4% with it; the 2.5% setup fee applies to each posted leg, buy or sell, and rounds up once on its gross; filled orders pay no setup fee. ROI is net profit divided by buy price; silver/hour uses a configurable round-trip time. Every opportunity passes volume, age, tier/enchant and troll-median filters before it reaches a view. Black Market flips use orderbook orders when the snapshot is stale.
+`FlipCalculator` is the only place that computes flip profit. Sales tax comes from the account rate, clamped into the 4% to 8% band and capped at 4% under Premium. TaxResolver.RateFor applies that rule in every module. The 2.5% setup fee applies to each posted leg, buy or sell, and rounds up once on its gross. Filled orders pay no setup fee. ROI is net profit divided by buy price; silver/hour uses a configurable round-trip time. Every opportunity passes volume, age, tier/enchant and troll-median filters before it reaches a view. Black Market flips use orderbook orders when the snapshot is stale.
 
 ## Data pipeline invariants
 

@@ -156,7 +156,9 @@ public sealed class CookingViewModel : INotifyPropertyChanged
         }, AppServices.CraftCatalog);
         CheapestCity = bestCity;
         var actual = await ActualBasisAsync(profile).ConfigureAwait(true);
-        BasisLabel = BasisText(actual, prices.Values.Sum(), sell.GetValueOrDefault(ItemId));
+        // Finding 5: a bare sum of material unit prices is not the estimated cost.
+        // Show the calculator's per-unit cost, as CraftViewModel does.
+        BasisLabel = BasisText(actual, Result.CostPerUnit, sell.GetValueOrDefault(ItemId));
         if (Result.MissingMaterial is not null)
             SetStatusError($"No price for {Result.MissingMaterial}.");
         else
@@ -185,12 +187,15 @@ public sealed class CookingViewModel : INotifyPropertyChanged
         return ActualCostBasis.From(trades);
     }
 
-    private static string BasisText(ActualBasis actual, double estimatedBuy, long estimatedSell)
+    private static string BasisText(ActualBasis actual, double estimatedCost, long estimatedSell)
     {
         if (!actual.HasBuy && !actual.HasSell) return "Snapshot estimate only - no actual trades recorded.";
         string Format(double? price) => price is > 0 ? price.Value.ToString("N0") : "n/a";
-        return $"Estimated buy {estimatedBuy:N0} / sell {estimatedSell:N0}; "
-               + $"actual buy {Format(actual.BuyPrice)} / sell {Format(actual.SellPrice)}.";
+        // "Estimated buy" used to be a bare sum of material unit prices; this is the
+        // calculator's per-unit cost. The label states which actual figure is shown.
+        return $"Estimated cost {estimatedCost:N0} / sell {estimatedSell:N0}; "
+               + $"actual buy {Format(actual.BuyPrice)} / sell {Format(actual.SellPrice)} "
+               + $"({ActualProfitBasis.CraftLabel}).";
     }
 
     private CraftInput Input(string id, IReadOnlyDictionary<string, long> prices, int spec, string city,
@@ -204,9 +209,9 @@ public sealed class CookingViewModel : INotifyPropertyChanged
         FeePer100Nutrition = Fee,
         SpecLevel = spec,
         Premium = AppServices.Premium,
-        // The account's configured rate flows through; the calculator applies the
-        // 4% premium cap and the posted-order setup fee from Channels.
-        TaxRate = AppServices.Account.DefaultTaxRate,
+        // Route through TaxResolver like the other calculators: a missing/invalid
+        // account rate falls back to 8% and Premium caps it at 4%.
+        TaxRate = TaxResolver.RateFor(AppServices.Premium, AppServices.Account.DefaultTaxRate),
         Channels = channels,
         Refining = false,
         MaterialPrices = prices,

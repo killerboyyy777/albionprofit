@@ -20,7 +20,9 @@ public sealed record LaborerInput(
     int HouseTier = 0,
     bool GuildHall = false,
     bool PostJournal = false,
-    bool Premium = false);
+    bool Premium = false,
+    /// <summary>Account-level sales tax rate; resolved through <see cref="TaxResolver"/>.</summary>
+    double? AccountTaxRate = null);
 
 public sealed record LaborerResult(
     string BranchId,
@@ -78,8 +80,9 @@ public static class LaborerModel
     public const double GeneralTrophyHappiness = 5d;
     public const double SpecializedTrophyHappiness = 10d;
 
-    public const double StandardTaxRate = 0.08d;
-    public const double PremiumTaxRate = 0.04d;
+    /// <summary>Shims for older callers; the live path resolves through <see cref="TaxResolver"/>.</summary>
+    public const double StandardTaxRate = TaxResolver.StandardRate;
+    public const double PremiumTaxRate = TaxResolver.PremiumCap;
     public const double SetupFeeRate = FlipCalculator.SetupFeeRate;
 
     /// <summary>
@@ -178,7 +181,7 @@ public static class LaborerCalculator
         var maxBooks = LaborerModel.JobsPerDay * laborers * houses;
         fractionalBooks = Math.Min(fractionalBooks, maxBooks);
 
-        var taxRate = input.Premium ? LaborerModel.PremiumTaxRate : LaborerModel.StandardTaxRate;
+        var taxRate = TaxResolver.RateFor(input.Premium, input.AccountTaxRate);
         var feeRate = input.PostJournal ? LaborerModel.SetupFeeRate : 0d;
         // Fees are rounded UP once per order (the whole batch), never per unit.
         var sourcedTax = Math.Ceiling(fractionalBooks * full * taxRate);

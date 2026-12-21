@@ -56,10 +56,10 @@ public sealed class BlackMarketScanner
         var locations = new[] { source, target };
         var qualities = new[] { 1, 2, 3, 4, 5 };
         var now = _time.UtcNow;
-        // Documented configurable assumption: no tax override means the normal sales tax,
-        // NOT the unverified 0% claim. An explicit 0 is a deliberate override.
-        var taxRate = taxRateOverride ?? (profile.Premium
-            ? Math.Min(account.DefaultTaxRate, 0.04) : account.DefaultTaxRate);
+        // Documented configurable assumption: no override means the resolved account
+        // sales tax, NOT the unverified 0% claim. An explicit override still goes through
+        // the shared resolver so the 4% to 8% legal band applies in every module.
+        var taxRate = TaxResolver.RateFor(profile.Premium, taxRateOverride ?? account.DefaultTaxRate);
 
         var quotes = await _store.GetQuotesAsync(server, itemIds, locations, qualities, cancellationToken)
             .ConfigureAwait(false);

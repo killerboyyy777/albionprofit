@@ -1,7 +1,11 @@
 <UserControl x:Class="AlbionProfit.App.Views.JournalView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:journal="clr-namespace:AlbionProfit.App.Journal">
+             xmlns:journal="clr-namespace:AlbionProfit.App.Journal"
+             xmlns:svc="clr-namespace:AlbionProfit.App.Services">
+    <UserControl.Resources>
+        <svc:SingleLineNotesConverter x:Key="SingleLineNotesConverter" />
+    </UserControl.Resources>
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -90,7 +94,24 @@
                                         ElementStyle="{StaticResource NumericCellStyle}" />
                     <DataGridTextColumn Header="Projected" Binding="{Binding ProjectedSilver, StringFormat=N0}" Width="110"
                                         ElementStyle="{StaticResource NumericCellStyle}" />
-                    <DataGridTextColumn Header="Notes" Binding="{Binding Notes}" Width="*" />
+                    <!-- Finding 7: Notes imported from a quoted CSV field can contain
+                         embedded CR/LF (JournalService.ParseCsv keeps them verbatim).
+                         A fixed 24 px row would clip the extra lines, so the cell shows
+                         one whitespace-normalised line while the ToolTip keeps the full
+                         original text. SortMemberPath preserves Notes sorting. Recycling
+                         and the fixed row/header heights that yielded the 293 ms
+                         first-render win (see the Finding 22 note above) are unchanged:
+                         no wrapping template and no variable row height, so that
+                         measurement still applies; no new timing was needed. -->
+                    <DataGridTemplateColumn Header="Notes" Width="*" SortMemberPath="Notes">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           Text="{Binding Notes, Converter={StaticResource SingleLineNotesConverter}}"
+                                           ToolTip="{Binding Notes}" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
                 </DataGrid.Columns>
             </DataGrid>
 

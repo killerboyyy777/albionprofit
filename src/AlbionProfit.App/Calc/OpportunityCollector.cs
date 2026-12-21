@@ -113,15 +113,54 @@ public sealed class OpportunityCollector
         return new CraftLegPrices(priced, exit, bmBids.GetValueOrDefault(outputId));
     }
 
+    /// <summary>Inputs at the buy leg, every output at the sell leg, exactly as the Island tab builds them.</summary>
+    public sealed record IslandTradePrices(
+        IReadOnlyDictionary<string, long> Prices, IReadOnlyDictionary<string, long> SellPrices);
+
+    /// <summary>
+    /// Mirror <c>IslandViewModel.LoadTradePricesAsync</c>: inputs (seed/baby ids) are
+    /// priced on the buy city/channel, every other id - grown animals, eggs/milk, meat
+    /// and earthworms - on the sell city/channel. Earthworms get the documented Europe
+    /// fallback when neither leg has a usable quote, so the byproduct is never silently
+    /// valued at zero or at the buy ask.
+    /// </summary>
+    public static IslandTradePrices PriceIslandLegs(
+        IReadOnlyDictionary<string, long> buyAsks, IReadOnlyDictionary<string, long> buyBids,
+        IReadOnlyDictionary<string, long> sellAsks, IReadOnlyDictionary<string, long> sellBids,
+        IEnumerable<string> inputIds, IEnumerable<string> outputIds, MarketChannelPair channels)
+    {
+        var inputs = inputIds.Distinct(StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+        var prices = new Dictionary<string, long>(StringComparer.Ordinal);
+        var sellPrices = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var id in inputs.Concat(outputIds).Distinct(StringComparer.Ordinal))
+        {
+            var sellPrice = ChannelPricing.PriceFor(channels.Sell, false,
+                sellAsks.GetValueOrDefault(id), sellBids.GetValueOrDefault(id));
+            sellPrices[id] = sellPrice;
+            prices[id] = inputs.Contains(id)
+                ? ChannelPricing.PriceFor(channels.Buy, true,
+                    buyAsks.GetValueOrDefault(id), buyBids.GetValueOrDefault(id))
+                : sellPrice;
+        }
+        var worm = IslandCatalog.EarthwormItemId;
+        if (prices.TryGetValue(worm, out var wormPrice) && wormPrice <= 0)
+        {
+            prices[worm] = IslandCatalog.EarthwormPriceDefaultEurope;
+            sellPrices[worm] = IslandCatalog.EarthwormPriceDefaultEurope;
+        }
+        return new IslandTradePrices(prices, sellPrices);
+    }
+
     /// <summary>
     /// Island inputs come from the profile the same way the Island tab reads them:
     /// host city and trade channels through TradePreferences, spec/plots/focus from the
     /// character, with the tab's defaults when a value is unset. Offspring are sold at
-    /// the sell-side bid prices supplied by the collector, not at the buy-leg ask.
+    /// the sell-side prices supplied by the collector, not at the buy-leg ask, and the
+    /// tab's Premium-doubles-earthworms toggle flows through as well.
     /// </summary>
     public static IslandInput IslandInputFor(string activityId, CharacterProfile profile,
         AccountSettings account, IReadOnlyDictionary<string, long> prices,
-        IReadOnlyDictionary<string, long> sellBids)
+        IReadOnlyDictionary<string, long> sellBids, bool premiumDoublesEarthworms = false)
     {
         var islandCity = string.IsNullOrWhiteSpace(profile.City) ? "Bridgewatch" : profile.City;
         var cities = TradePreferences.IslandCities(profile, "Island", islandCity);
@@ -135,22 +174,43 @@ public sealed class OpportunityCollector
             PostSell: channels.Sell == MarketChannel.Order,
             BuyChannel: channels.Buy, SellChannel: channels.Sell,
             Premium: profile.Premium || account.Premium,
+            PremiumDoublesEarthworms: premiumDoublesEarthworms,
             SellPrices: sellBids);
     }
 
-    /// <summary>One haul, with the real dataset weight per unit instead of a guessed 1 kg.</summary>
+    /// <summary>
+    /// One haul, with the real dataset weight per unit instead of a guessed 1 kg.
+    /// The buy city and the module's channel overrides come from the character rather
+    /// than a hard-coded Bridgewatch/Instant route. Trip time and risk weight are
+    /// view-local values in the Transport tab (defaults 1 h and 1), so the optimizer
+    /// uses those same defaults; the full overload lets callers supply the real values.
+    /// </summary>
     public static TransportResult EvaluateTransport(string id, long buyPrice, long sellPrice,
-        CharacterProfile profile, bool premium, double kgPerUnit) =>
+        CharacterProfile profile, bool premium, double kgPerUnit)
+    {
+        var cities = TradePreferences.Cities(profile, "Transport");
+        var channels = profile.CalculatorChannels.GetValueOrDefault("Transport", MarketChannelPair.Default);
+        return EvaluateTransport(id, buyPrice, sellPrice, profile, premium, kgPerUnit,
+            string.IsNullOrWhiteSpace(cities.Buy) ? "Bridgewatch" : cities.Buy, "Black Market",
+            channels, TimeSpan.FromHours(1), 1);
+    }
+
+    /// <summary>Evaluate one haul on the same route, channels, trip time and risk as the tab.</summary>
+    public static TransportResult EvaluateTransport(string id, long buyPrice, long sellPrice,
+        CharacterProfile profile, bool premium, double kgPerUnit,
+        string fromCity, string toCity, MarketChannelPair channels, TimeSpan tripTime,
+        double riskWeight, double? taxRate = null) =>
         TransportCalculator.Calculate(new TransportRoute(
-            "Bridgewatch", "Black Market", id, buyPrice, sellPrice, kgPerUnit,
-            profile.CarryWeight, profile.Budget, premium, false,
-            TimeSpan.FromHours(1), 2));
+            fromCity, toCity, id, buyPrice, sellPrice, kgPerUnit,
+            profile.CarryWeight, profile.Budget, premium,
+            channels.Sell == MarketChannel.Order, tripTime, riskWeight,
+            BuyChannel: channels.Buy, SellChannel: channels.Sell, TaxRate: taxRate));
 
     private static CraftInput CraftInputFor(string id, IReadOnlyDictionary<string, long> prices,
         AccountSettings account, string city) => new()
     {
         ItemId = id, Specialty = true, Focus = false, FeePer100Nutrition = 8,
-        Premium = AppServices.Premium, TaxRate = AppServices.Premium ? 0.04 : account.DefaultTaxRate,
+        Premium = AppServices.Premium, TaxRate = TaxResolver.RateFor(AppServices.Premium, account.DefaultTaxRate),
         // The optimizer uses the same per-calculator buy/sell channels as the tab.
         Channels = TradePreferences.Channels(
             AppServices.ActiveCharacter ?? new CharacterProfile(), account, "Crafting"),
@@ -241,7 +301,7 @@ public sealed class OpportunityCollector
         var bmBids = await SnapshotPrices.BuyOrdersAsync(
             AppServices.Market, server, samples, "Black Market", ct).ConfigureAwait(true);
         var character = AppServices.Sessions?.CurrentCharacter ?? profile.Name;
-        var taxRate = AppServices.Premium ? Math.Min(account.DefaultTaxRate, 0.04) : account.DefaultTaxRate;
+        var taxRate = TaxResolver.RateFor(AppServices.Premium, account.DefaultTaxRate);
         foreach (var id in samples)
         {
             try
@@ -306,7 +366,7 @@ public sealed class OpportunityCollector
                 foreach (var key in priceIds.Where(key => key.Contains('@', StringComparison.Ordinal)))
                     if (targetPrices.TryGetValue(key, out var exitPrice)) prices[key] = exitPrice;
                 var chain = EnchantCalculator.CalculateChain(id, prices, AppServices.CraftCatalog,
-                    AppServices.Premium, account.DefaultTaxRate, options);
+                    AppServices.Premium, TaxResolver.RateFor(AppServices.Premium, account.DefaultTaxRate), options);
                 if (!chain.AllPricesKnown) continue; // incomplete chains must not reach the optimizer
                 var requirements = chain.Steps
                     .Where(step => step.ResourceId.Length > 0 && step.ResourceCount > 0)
@@ -335,7 +395,8 @@ public sealed class OpportunityCollector
             try
             {
                 var result = LaborerCalculator.Calculate(new LaborerInput(
-                    branch, 4, 500, 4, 2, 100, "Bridgewatch"),
+                    branch, 4, 500, 4, 2, 100, "Bridgewatch",
+                    Premium: AppServices.Premium, AccountTaxRate: account.DefaultTaxRate),
                     AppServices.CraftCatalog);
                 Add(target, "Laborers", "journals", branch, "journals", result.TotalProfit,
                     result.EmptyPrice > 0 ? result.TotalProfit / (result.EmptyPrice * result.BooksPerDay) * 100 : 0,
@@ -354,24 +415,39 @@ public sealed class OpportunityCollector
     private async Task AddIslandAsync(List<Opportunity> target, DateTimeOffset now,
         AccountSettings account, CharacterProfile profile, string server, CancellationToken ct)
     {
-        // Eggs/milk and meat are separate sale legs; include their ids or their
-        // revenue is always zero in the optimizer's island opportunities.
-        var ids = IslandCatalog.Activities
-            .SelectMany(activity => new[] { activity.Id, activity.OutputId, activity.ProductItemId, activity.MeatItemId })
-            .Where(id => id.Length > 0)
+        var inputIds = IslandCatalog.Activities.Select(activity => activity.Id)
             .Distinct(StringComparer.Ordinal).ToArray();
+        // Grown animals, eggs/milk, meat and earthworms are separate sale legs; include
+        // every output id or their revenue is always zero in the optimizer's results.
+        var outputIds = IslandCatalog.Activities
+            .SelectMany(activity => new[] { activity.OutputId, activity.ProductItemId, activity.MeatItemId })
+            .Append(IslandCatalog.EarthwormItemId)
+            .Where(id => !string.IsNullOrEmpty(id))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        var ids = inputIds.Concat(outputIds).Distinct(StringComparer.Ordinal).ToArray();
         var islandCity = string.IsNullOrWhiteSpace(profile.City) ? "Bridgewatch" : profile.City;
         var cities = TradePreferences.IslandCities(profile, "Island", islandCity);
-        var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, ids, cities.Buy, ct)
+        var channels = TradePreferences.Channels(profile, account, "Island");
+        var buyAsks = await SnapshotPrices.LoadAsync(AppServices.Market, server, ids, cities.Buy, ct)
             .ConfigureAwait(true);
-        // Offspring are a sale: value them at the sell city's bid, not the buy-leg ask.
-        var offspringBids = await SnapshotPrices.BuyOrdersAsync(
-            AppServices.Market, server, ids, cities.Sell, ct).ConfigureAwait(true);
+        var buyBids = await SnapshotPrices.BuyOrdersAsync(AppServices.Market, server, ids, cities.Buy, ct)
+            .ConfigureAwait(true);
+        var sellAsks = await SnapshotPrices.LoadAsync(AppServices.Market, server, ids, cities.Sell, ct)
+            .ConfigureAwait(true);
+        var sellBids = await SnapshotPrices.BuyOrdersAsync(AppServices.Market, server, ids, cities.Sell, ct)
+            .ConfigureAwait(true);
+        // Build both legs the way the Island tab does: inputs at the buy price, every
+        // output (including offspring) at the sell price, earthworms with the Europe default.
+        var legs = PriceIslandLegs(buyAsks, buyBids, sellAsks, sellBids, inputIds, outputIds, channels);
         foreach (var activity in IslandCatalog.Activities)
         {
             try
             {
-                var input = IslandInputFor(activity.Id, profile, account, prices, offspringBids);
+                // The tab's Premium-doubles-earthworms switch is a view-local default-off
+                // toggle; the optimizer mirrors that default (the helper accepts the flag
+                // explicitly so callers and tests can turn it on).
+                var input = IslandInputFor(activity.Id, profile, account, legs.Prices, legs.SellPrices,
+                    premiumDoublesEarthworms: false);
                 var result = IslandCalculator.Calculate(input);
                 Add(target, "Island", activity.IsPasture ? "pasture" : "plot", activity.Id, activity.OutputId,
                     result.TotalIslandProfit, result.SeedCost > 0 ? result.ProfitPerDay / result.SeedCost * 100 : 0,
@@ -390,25 +466,34 @@ public sealed class OpportunityCollector
         AccountSettings account, CharacterProfile profile, string server, CancellationToken ct)
     {
         var targets = ids.Take(5).ToArray();
+        // The optimizer's haul starts where the Transport tab's does: the character's
+        // Transport buy city, never a hard-coded Bridgewatch.
+        var cities = TradePreferences.Cities(profile, "Transport");
+        var fromCity = string.IsNullOrWhiteSpace(cities.Buy) ? "Bridgewatch" : cities.Buy;
+        var channels = TradePreferences.Channels(profile, account, "Transport");
         var pricesByItem = await SnapshotPrices.LoadAsync(
-            AppServices.Market, server, targets, "Bridgewatch", ct).ConfigureAwait(true);
+            AppServices.Market, server, targets, fromCity, ct).ConfigureAwait(true);
+        var bidsByItem = await SnapshotPrices.BuyOrdersAsync(
+            AppServices.Market, server, targets, fromCity, ct).ConfigureAwait(true);
         var sellByItem = await SnapshotPrices.BuyOrdersAsync(
             AppServices.Market, server, targets, "Black Market", ct).ConfigureAwait(true);
         var character = AppServices.Sessions?.CurrentCharacter ?? profile.Name;
-        var taxRate = AppServices.Premium ? Math.Min(account.DefaultTaxRate, 0.04) : account.DefaultTaxRate;
+        var premium = AppServices.Premium;
+        var taxRate = TaxResolver.RateFor(premium, account.DefaultTaxRate);
         foreach (var id in targets)
         {
             try
             {
                 var sell = sellByItem.GetValueOrDefault(id);
                 var basis = await LookupBasisAsync(character, id, ct).ConfigureAwait(false);
-                // A recorded real buy prices the haul; otherwise use the snapshot ask,
-                // exactly as the Transport tab does.
+                // A recorded real buy prices the haul; otherwise use the buy leg the tab
+                // selected (ask when instant, bid when posting a buy order).
                 var buy = basis.HasBuy
                     ? (long) Math.Round(basis.BuyPrice!.Value, MidpointRounding.AwayFromZero)
-                    : pricesByItem.GetValueOrDefault(id);
-                var result = EvaluateTransport(id, buy, sell, profile, AppServices.Premium,
-                    ItemWeights.KgPerUnit(id));
+                    : ChannelPricing.PriceFor(channels.Buy, true,
+                        pricesByItem.GetValueOrDefault(id), bidsByItem.GetValueOrDefault(id));
+                var result = EvaluateTransport(id, buy, sell, profile, premium, ItemWeights.KgPerUnit(id),
+                    fromCity, "Black Market", channels, TimeSpan.FromHours(1), 1, taxRate);
                 var capital = result.Quantity * (double) Math.Max(0, buy);
                 var actual = ActualProfitBasis.Haul(basis, sell, result.Quantity,
                     result.BuyChannel, result.SellChannel, taxRate);

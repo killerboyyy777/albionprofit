@@ -38,9 +38,10 @@ public static class SniperCalculator
         ExitGesture exit,
         double minVolume = 10,
         double maxAgeHours = 2,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        double? accountRate = null)
     {
-        var tax = premium ? 0.04 : 0.08;
+        var tax = TaxResolver.RateFor(premium, accountRate);
         var fee = exit == ExitGesture.PostSellOrder ? FlipCalculator.SetupFeeRate : 0d;
         var margin = bmBuy > 0 ? bmBuy * (1d - tax - fee) - order.Price : double.NegativeInfinity;
         var gap = baselineAverage > 0 ? (order.Price / baselineAverage - 1d) * 100d : 0d;

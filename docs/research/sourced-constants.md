@@ -47,16 +47,18 @@ Official wiki: <https://wiki.albiononline.com>. Values below were checked on 202
 
 ## Trading and channels
 
+Every module resolves its sales tax through TaxResolver.RateFor. The account rate is authoritative and is clamped into the legal 4% to 8% band. Premium caps the resolved rate at 4% instead of adding a separate discount. A missing or zero rate falls back to the standard 8%. An explicit override in the Black Market scanner bypasses the resolver.
+
 | Constant | Value | Source / note |
 |---|---|---|
-| Sales tax | 8% without Premium, 4% with Premium | Albion Online market rules |
+| Sales tax | 8% standard, 4% with Premium. The account rate is authoritative, clamped into the 4% to 8% band and capped at 4% under Premium | Albion Online market rules; TaxResolver.RateFor |
 | Setup fee | 2.5% on each posted leg, buy or sell (wiki: "Create a Buy Order | 2.5%"); each leg rounds up once on its own gross | Market rules |
 | Buy instant (fill ask) | lowest standing sell order | Order book model |
 | Buy order (post bid) | highest standing buy order | Order book model |
 | Sell instant (fill bid) | highest standing buy order | Order book model |
 | Sell order (post ask) | lowest standing sell order | Order book model |
 | Default gesture | Instant on both sides | User requirement |
-| Black Market bids | Capped at floor(normal times 2) when read in PriceCleaner.BlackMarket, MarketStore and BlackMarketScanner, not the 1.4x CityAsk cap | Validation item: BM tax 4/8% versus the 0% claim |
+| Black Market bids | Capped at floor(normal times 2) when read in PriceCleaner.BlackMarket, MarketStore and BlackMarketScanner, not the 1.4x CityAsk cap | Validation item: BM tax uses the resolved account rate, capped at 4% under Premium, versus the 0% claim |
 | Below-floor asks | An ask below 0.5 times the normal is returned as missing (value 0) with a suspicious diagnostic, so no calculator prices an item as nearly free | Price cleaning model |
 | Daily bonus | default 0 (featured items only), explicit 10/20 override | Activities window; 9:1 probability note |
 | Exclude `.4` items | documented, quality `.4` supported | Market metadata |
@@ -79,7 +81,7 @@ These values are configurable in code and are not confirmed by an official sourc
 
 | Constant | Value | Source / note |
 |---|---|---|
-| Full-journal sale | taxed 8%/4% + 2.5% when posted | Market rules |
+| Full-journal sale | taxed at the resolved rate, capped at 4% under Premium, plus 2.5% when posted | Market rules; TaxResolver.RateFor |
 | Empty journal cost | min(market price, NPC price) | Journals wiki |
 | Labourer yield | `min(150%, 100% + 0.5% × (happiness − 100 × journalTier))` | Labourers wiki |
 | Happiness | 100 × labourer tier + beds + tables + trophies | ao-bin-dumps furniture attributes |
@@ -96,7 +98,7 @@ These values are configurable in code and are not confirmed by an official sourc
 | Item weight | `@weight` kg from item metadata, not 1 | ao-bin-dumps |
 | Carry weight | base 50 kg + bag + mount; T3 to T8 Ox 1503 to 3200, Mammoth 22521 | Mount metadata; a user-entered 400 is labelled as such |
 | Exit price | `BuyPriceMax` when filling a buy order, `SellPriceMin` when posting | Same as FlipScanner |
-| Tax | 8% / 4% with Premium; no free-form 0 | Market rules |
+| Tax | account rate clamped into the 4% to 8% band and capped at 4% with Premium; no free-form 0 | Market rules; TaxResolver.RateFor |
 | RequiredWeight | quantity × weightPerUnit | Model |
 
 ## In-game validation list (AGENTS.md keeps the authoritative copy)
