@@ -54,6 +54,19 @@ public sealed class ConfirmSanitizerEdgeTests
     }
 
     [Fact]
+    public void DoubledSeparatorInUncRootIsDropped()
+    {
+        Assert.Equal(string.Empty, Sanitize(@"\\server\\share"));
+    }
+
+    [Fact]
+    public void TrailingSeparatorRunIsAbsorbed()
+    {
+        Assert.Equal("b", Sanitize(@"C:\a\b\\"));
+        Assert.Equal(" b", Sanitize(@"\\server\share\a \ b"));
+    }
+
+    [Fact]
     public void DirectoryBeforeProseIsDropped()
     {
         Assert.Equal(" file", Sanitize(@"C:\dir\ file"));
