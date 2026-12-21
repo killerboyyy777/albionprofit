@@ -6,6 +6,7 @@ using AlbionProfit.App.Common;
 using AlbionProfit.App.Data;
 using AlbionProfit.App.Journal;
 using AlbionProfit.App.Profile;
+using AlbionProfit.App.Services.AodpUpload;
 using AlbionProfit.App.ViewModels;
 using AlbionProfit.App.Views;
 
@@ -146,6 +147,9 @@ public static class AppServices
 
     /// <summary>Capture-at-launch preference; defaults to ON.</summary>
     public static CaptureSettings CaptureSettings { get; private set; } = new();
+
+    /// <summary>Background AODP uploader; reads UploadToAodp at publish time.</summary>
+    public static AodpMarketUploader? AodpUploader { get; private set; }
 
     private static CaptureAutoStart? _captureAutoStart;
 
@@ -355,6 +359,10 @@ public static class AppServices
         // (journal writes, session switches) complete before the next queued event.
         CaptureBus.Subscribe<CharacterDetectedEvent>(domainEvent => characterHandler.HandleAsync(domainEvent));
         CaptureBus.Subscribe<MarketOrderEvent>(domainEvent => orderHandler.HandleAsync(domainEvent));
+        // AODP gets market orders only; the delegate re-reads the persisted toggle so a
+        // settings change takes effect at runtime without restarting capture.
+        AodpUploader = new AodpMarketUploader(new AodpIngest(), () => CaptureSettings.UploadToAodp);
+        AodpUploader.Subscribe(CaptureBus);
         CaptureBus.Subscribe<TradeEvent>(domainEvent => TradeEvents.HandleAsync(domainEvent));
         CaptureBus.Subscribe<LootEvent>(domainEvent => LootEvents.HandleAsync(domainEvent));
         CaptureBus.Subscribe<StorageChange>(domainEvent => StorageEvents.HandleAsync(domainEvent));
@@ -491,6 +499,11 @@ public static class AppServices
         _snapshotCts?.Dispose();
         _snapshotCts = null;
         _snapshotTask = null;
+        if (AodpUploader is not null)
+        {
+            await AodpUploader.DisposeAsync().ConfigureAwait(true);
+            AodpUploader = null;
+        }
     }
 
     /// <summary>Checkpoints every SQLite database so shutdown never loses journal data.</summary>

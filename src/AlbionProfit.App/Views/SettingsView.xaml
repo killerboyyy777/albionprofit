@@ -13,6 +13,12 @@
                       Foreground="{StaticResource SolidColorBrush.Text.1}" />
             <TextBlock Margin="0,6,0,0" Style="{StaticResource ModuleDescriptionStyle}"
                        Text="If live capture is not available, the toolkit keeps working from market data supplied by the official API. The status line above explains why." />
+            <CheckBox Margin="0,12,0,0" Content="Upload market data to AODP (on by default)" IsChecked="{Binding UploadToAodp}"
+                      Foreground="{StaticResource SolidColorBrush.Text.1}" />
+            <TextBlock Margin="0,6,0,0" Style="{StaticResource ModuleDescriptionStyle}"
+                       Text="Shares captured market orders (item, city, quality and prices only) with the Albion Online Data Project. No character, wallet or personal data is sent. Takes effect immediately." />
+            <Button Margin="0,8,0,0" Content="Save capture settings" Style="{StaticResource SecondaryButtonStyle}"
+                    Command="{Binding SaveCaptureCommand}" />
             <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
                 <Label Content="Packet source" Style="{StaticResource FormLabelStyle}" />
                 <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"

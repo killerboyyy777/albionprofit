@@ -5,7 +5,7 @@ AlbionProfit is a local Windows market tool for Albion Online (Europe). See READ
 ## Product rules
 
 - Europe is the default server; keep it configurable rather than hard-coded across modules.
-- Alerts appear in the app only. No desktop notifications.
+- Alerts appear in the app only. No desktop notifications. All processing is local except optional AODP market-data upload: the per-install toggle is ON by default, and only market prices/orders captured from the game are sent to AODP's documented public ingest. Never upload character identity, wallet, storage, loot, journal or session data. This supersedes the earlier decision to drop AODP uploads.
 - No build/equipment stats or tips, no kill data.
 - English UI in v1.
 - Our code is GPL-3.0. Reuse MIT datasets with attribution and their notice. Porting GPL-3.0 source (Statistics Analysis) is allowed under the same license; preserve its notices and attribution.

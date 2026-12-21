@@ -20,6 +20,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         StartCommand = new RelayCommand(Start);
         StopCommand = new RelayCommand(Stop);
         SaveAlertsCommand = new RelayCommand(SaveAlertsAsync);
+        SaveCaptureCommand = new RelayCommand(SaveCaptureAsync);
         AppServices.AlertSettingsChanged += (_, _) => OnPropertyChanged(nameof(Alerts));
         Status = AppServices.LastCaptureMessage;
     }
@@ -66,6 +67,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
     public ICommand SaveAlertsCommand { get; }
 
+    public ICommand SaveCaptureCommand { get; }
+
     public AlertSettings Alerts => AppServices.AlertSettings;
 
     /// <summary>Informational version comes from Directory.Build.props, the same value the MSI uses.</summary>
@@ -83,6 +86,19 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         catch (Exception exception)
         {
             SetStatusError($"Could not save alert settings: {exception.Message}");
+        }
+    }
+
+    private async Task SaveCaptureAsync()
+    {
+        try
+        {
+            await AppServices.SaveCaptureSettingsAsync(AppServices.CaptureSettings).ConfigureAwait(true);
+            Status = "Capture settings saved.";
+        }
+        catch (Exception exception)
+        {
+            SetStatusError($"Could not save capture settings: {exception.Message}");
         }
     }
 
@@ -147,6 +163,22 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         {
             if (AppServices.CaptureSettings.StartCapture == value) return;
             AppServices.CaptureSettings.StartCapture = value;
+            OnPropertyChanged();
+            _ = SaveCaptureSafeAsync();
+        }
+    }
+
+    /// <summary>
+    /// Share captured market orders with the Albion Online Data Project; ON by
+    /// default and persisted per install. Takes effect on the next publish.
+    /// </summary>
+    public bool UploadToAodp
+    {
+        get => AppServices.CaptureSettings.UploadToAodp;
+        set
+        {
+            if (AppServices.CaptureSettings.UploadToAodp == value) return;
+            AppServices.CaptureSettings.UploadToAodp = value;
             OnPropertyChanged();
             _ = SaveCaptureSafeAsync();
         }
