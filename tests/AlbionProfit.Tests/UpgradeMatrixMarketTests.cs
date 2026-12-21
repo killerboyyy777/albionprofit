@@ -242,6 +242,42 @@ public sealed class UpgradeMatrixMarketTests
     }
 
     [Fact]
+    public async Task EmptyServerRowsMapToEuropeDuringRebuild()
+    {
+        // COALESCE(server,'europe') leaves an empty string empty, so the rebuilt row is
+        // invisible to every GetNormalsAsync(server). NULLIF maps '' to the default too.
+        var path = NewDbPath();
+        try
+        {
+            CreateLegacyTable(path,
+                "server TEXT, " +
+                "item_id TEXT NOT NULL, quality INTEGER NOT NULL, normal INTEGER NOT NULL, " +
+                "PRIMARY KEY (server, item_id, quality)",
+                "INSERT INTO market_normals(server, item_id, quality, normal) VALUES " +
+                "('', 'T4_BOW', 1, 1234), (NULL, 'T5_CLOTH', 2, 5678);");
+
+            await using (var store = new MarketStore(path))
+            {
+                var normals = await store.GetNormalsAsync("europe");
+                Assert.Equal(2, normals.Count);
+                Assert.Equal(1234L, normals[MarketQuote.KeyFor("T4_BOW", "", 1)].Normal);
+                Assert.Equal(5678L, normals[MarketQuote.KeyFor("T5_CLOTH", "", 2)].Normal);
+                Assert.All(normals.Values, normal => Assert.Equal("europe", normal.Server));
+            }
+
+            using var check = Open(path);
+            check.Open();
+            using var command = check.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM market_normals WHERE server = '' OR server IS NULL";
+            Assert.Equal(0L, Convert.ToInt64(command.ExecuteScalar()));
+        }
+        finally
+        {
+            Cleanup(path);
+        }
+    }
+
+    [Fact]
     public async Task LegacyNormalsWithoutServerStillMapToEurope()
     {
         // Finding 3 guard: a truly legacy table has no `server` column at all; its rows must still

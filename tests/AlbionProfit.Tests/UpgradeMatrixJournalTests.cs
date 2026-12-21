@@ -378,6 +378,65 @@ public sealed class UpgradeMatrixJournalTests
         }
     }
 
+    // The heal is a one-time repair recorded in journal_meta. A direct-SQL edit that sets
+    // a healed leg back to 0 on a row with non-zero profit must NOT be healed again on the
+    // next open: only the legacy all-zero shape is eligible, and the durable marker makes
+    // that decision without relying on this open's column ALTERs.
+    [Fact]
+    public async Task SilverHealedMarkerPreventsReHealingADirectSqlZero()
+    {
+        var path = NewPath("silver-healed-marker");
+        try
+        {
+            using (var raw = Raw(path))
+            {
+                raw.Open();
+                using var command = raw.CreateCommand();
+                command.CommandText = ModernEntries + "\n" + ModernSupportingTables + """
+                    INSERT INTO journal_entries(ts_ms, ts_iso, session_id, character_name, year, month,
+                        module, item_id, basis, quantity, revenue, cost, profit, note, kind,
+                        realized_silver, projected_silver, group_id)
+                    VALUES (1735689600000, '2025-01-01T00:00:00Z', 's1', 'Alice', 2025, 1, 'trade', 'T4_CLOTH',
+                            'Realized', 1, 100, 0, 100, 'sold', 'manual', 0, 0, 'g1');
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            await using (var first = new JournalStore(path))
+            {
+                await SettleJournalAsync(first);
+                using var check = Raw(path);
+                check.Open();
+                using var command = check.CreateCommand();
+                command.CommandText = "SELECT realized_silver FROM journal_entries WHERE basis = 'Realized'";
+                Assert.Equal(100d, Convert.ToDouble(command.ExecuteScalar()), 3);
+                command.CommandText = "SELECT value FROM journal_meta WHERE name = 'silver_healed'";
+                Assert.Equal("1", command.ExecuteScalar() as string);
+
+                // Direct SQL sets the leg to 0 while profit still carries money.
+                using var edit = check.CreateCommand();
+                edit.CommandText = "UPDATE journal_entries SET realized_silver = 0 WHERE basis = 'Realized'";
+                edit.ExecuteNonQuery();
+            }
+
+            await using (var reopened = new JournalStore(path))
+            {
+                await SettleJournalAsync(reopened);
+                using var check = Raw(path);
+                check.Open();
+                using var command = check.CreateCommand();
+                command.CommandText = "SELECT realized_silver FROM journal_entries WHERE basis = 'Realized'";
+                Assert.Equal(0d, Convert.ToDouble(command.ExecuteScalar()), 3);
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { File.Delete(path); }
+            catch (IOException) { /* handle may linger briefly after checkpoint */ }
+        }
+    }
+
     // Finding 2: a crash left only projected_silver to be added. The single old UPDATE
     // keyed to the combined addedSilver flag rewrote BOTH legs for every row, zeroing the
     // real realized value (60). Each leg must be backfilled on its own state only.

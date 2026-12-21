@@ -149,9 +149,9 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
         var hasServer = _db.HasColumn("market_normals", "server");
         var hasVolume = _db.HasColumn("market_normals", "volume_7d");
         var hasComputed = _db.HasColumn("market_normals", "computed_utc");
-        // COALESCE keeps already-present-but-NULL legacy values safe as well. Carrying the server
-        // through preserves rows that already belong to a non-Europe server.
-        var serverExpression = hasServer ? "COALESCE(server, 'europe')" : "'europe'";
+        // NULLIF/COALESCE maps both NULL and an empty server to Europe. Carrying any other
+        // server through preserves rows that already belong to a non-Europe server.
+        var serverExpression = hasServer ? "COALESCE(NULLIF(server, ''), 'europe')" : "'europe'";
         var volumeExpression = hasVolume ? "COALESCE(volume_7d, 0.0)" : "0.0";
         var computedExpression = hasComputed ? "COALESCE(computed_utc, $epoch)" : "$epoch";
 

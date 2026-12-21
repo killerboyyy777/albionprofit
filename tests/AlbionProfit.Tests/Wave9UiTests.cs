@@ -38,14 +38,15 @@ public sealed class Wave9UiTests
         private readonly TaskCompletionSource _journalError =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Action<string>? _onJournalError;
+        private int _journalHookFired;
         private string? _lastError;
 
         /// <summary>
-        /// Optional hook invoked synchronously on the writer's thread each time a
-        /// JournalViewModel error is recorded. Lets the retry test snapshot the failure
+        /// Optional hook invoked synchronously on the writer's thread exactly once, on
+        /// the first JournalViewModel error. Lets the retry test snapshot the failure
         /// state (ShowEmptyState / Rows) and swap in the healthy service at a precise
         /// point - before the bounded retry's delay elapses - so neither the assertions
-        /// nor the service swap race the retry.
+        /// nor the service swap race the retry. Later errors only complete the signal.
         /// </summary>
         public TestErrorSink(Action<string>? onJournalError = null) => _onJournalError = onJournalError;
 
@@ -64,7 +65,7 @@ public sealed class Wave9UiTests
 
             if (message?.StartsWith("JournalViewModel:", StringComparison.Ordinal) == true)
             {
-                _onJournalError?.Invoke(message);
+                if (Interlocked.Exchange(ref _journalHookFired, 1) == 0) _onJournalError?.Invoke(message);
                 _journalError.TrySetResult();
             }
         }

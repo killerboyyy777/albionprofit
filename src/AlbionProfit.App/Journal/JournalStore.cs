@@ -1303,8 +1303,9 @@ public sealed class JournalStore : IAsyncDisposable
         var replaceTotals = !_db.HasColumn("journal_period_totals", "character_name");
 
         // ALTERs, the silver healing and every other repair share ONE transaction. A
-        // crash or a forced failure mid-migration rolls the column additions and the
-        // backfill back together, leaving the file in its pre-open shape.
+        // crash or a forced failure mid-migration rolls the column additions, the
+        // backfill and its marker back together. The user_version stamp made at open
+        // is NOT part of this transaction and intentionally survives a later rollback.
         using var transaction = _db.Connection.BeginTransaction();
 
         var addedCharacter = false;
@@ -1319,37 +1320,61 @@ public sealed class JournalStore : IAsyncDisposable
         }
 
         // A legacy row kept its money only in profit; the silver columns default to 0.
-        // Each leg is healed independently: a leg is rewritten only while it is still 0
-        // (the freshly-added state, or the all-zero state left by an older build) and
-        // profit carries money. A non-zero leg — including the column that already
-        // existed before this open — is never overwritten, so a half-migrated database
-        // keeps its real values while a row an older build left at zero is healed.
-        // The predicate is durable rather than keyed to this open's ALTERs: a database
-        // migrated by an earlier build (columns present, buckets_built='1', all-zero
-        // silver) is still repaired. It is also idempotent — once the legs hold their
-        // money or a user edit, the predicates match nothing — and ExecuteNonQuery's row
-        // count forces the bucket rebuild only when rows were actually modified.
-        using (var realized = _db.CreateCommand())
+        // The heal runs once, recorded by a durable journal_meta marker so a database
+        // migrated by an older build (columns present, buckets_built='1', all-zero
+        // silver) is still repaired. The marker also stops a later open from re-healing
+        // a leg that somebody deliberately set to 0 through direct SQL: once the marker
+        // is '1' the predicates are never evaluated again. Each leg is rewritten only
+        // while it is still 0 and profit carries money, so a half-migrated database keeps
+        // its existing values. ExecuteNonQuery's row count forces a bucket rebuild only
+        // when rows were actually modified. The marker and the heal share the migration
+        // transaction, so a failed migration leaves neither applied.
+        using (var metaInit = _db.CreateCommand())
         {
-            realized.Transaction = transaction;
-            realized.CommandText = """
-                UPDATE journal_entries SET realized_silver = COALESCE(profit, 0)
-                WHERE basis = 'Realized'
-                  AND COALESCE(realized_silver, 0) = 0
-                  AND COALESCE(profit, 0) <> 0;
+            metaInit.Transaction = transaction;
+            metaInit.CommandText = """
+                CREATE TABLE IF NOT EXISTS journal_meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+                INSERT OR IGNORE INTO journal_meta(name, value) VALUES ('silver_healed', '0');
                 """;
-            if (realized.ExecuteNonQuery() > 0) changed = true;
+            metaInit.ExecuteNonQuery();
         }
-        using (var projected = _db.CreateCommand())
+        var healSilver = false;
+        using (var marker = _db.CreateCommand())
         {
-            projected.Transaction = transaction;
-            projected.CommandText = """
-                UPDATE journal_entries SET projected_silver = COALESCE(profit, 0)
-                WHERE basis = 'Projected'
-                  AND COALESCE(projected_silver, 0) = 0
-                  AND COALESCE(profit, 0) <> 0;
-                """;
-            if (projected.ExecuteNonQuery() > 0) changed = true;
+            marker.Transaction = transaction;
+            marker.CommandText = "SELECT value FROM journal_meta WHERE name = 'silver_healed'";
+            healSilver = !string.Equals(marker.ExecuteScalar() as string, "1", StringComparison.Ordinal);
+        }
+        if (healSilver)
+        {
+            using (var realized = _db.CreateCommand())
+            {
+                realized.Transaction = transaction;
+                realized.CommandText = """
+                    UPDATE journal_entries SET realized_silver = COALESCE(profit, 0)
+                    WHERE basis = 'Realized'
+                      AND COALESCE(realized_silver, 0) = 0
+                      AND COALESCE(profit, 0) <> 0;
+                    """;
+                if (realized.ExecuteNonQuery() > 0) changed = true;
+            }
+            using (var projected = _db.CreateCommand())
+            {
+                projected.Transaction = transaction;
+                projected.CommandText = """
+                    UPDATE journal_entries SET projected_silver = COALESCE(profit, 0)
+                    WHERE basis = 'Projected'
+                      AND COALESCE(projected_silver, 0) = 0
+                      AND COALESCE(profit, 0) <> 0;
+                    """;
+                if (projected.ExecuteNonQuery() > 0) changed = true;
+            }
+            using (var healed = _db.CreateCommand())
+            {
+                healed.Transaction = transaction;
+                healed.CommandText = "UPDATE journal_meta SET value = '1' WHERE name = 'silver_healed'";
+                healed.ExecuteNonQuery();
+            }
         }
 
         // Normalize once: NULL and '' must be the same value for every filter,
