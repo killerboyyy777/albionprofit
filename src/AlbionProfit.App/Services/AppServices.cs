@@ -354,19 +354,33 @@ public static class AppServices
         Retention = new RetentionService(Events, History, Journal, () => RetentionSettings);
 
         CaptureBus = new EventBus();
+        // The snapshot provider is read on the capture thread at decode time, so a
+        // trade/loot packet is attributed to the character/session that actually
+        // produced it, not to whichever character is active when a handler finally runs.
         CaptureReceiver = new CaptureReceiver(CaptureBus,
-            () => ActiveCharacter?.Name ?? "", () => Account.Server);
+            () => ActiveCharacter?.Name ?? "", () => Account.Server,
+            () => (Sessions.CurrentCharacter, Sessions.CurrentSessionId));
+        // Exactly ONE authoritative character-switch path: the direct, synchronous
+        // CaptureReceiver.CharacterChanged event. It is raised on the capture thread
+        // outside the bounded EventBus queue, so a detection cannot be dropped under
+        // saturation. The bus-published CharacterDetectedEvent is deliberately NOT
+        // wired to a session switch (see the subscription block below); it remains an
+        // observation event carried by the dedicated non-dropping lane.
+        CaptureReceiver.CharacterChanged += (_, e) => Sessions.DetectedChange(e.CharacterName);
         Capture = new CaptureHost(CaptureBus, CaptureReceiver);
         _captureAutoStart = new CaptureAutoStart(Capture);
         Capture.StatusChanged += (_, status) =>
         {
             if (!status.IsRunning) Sessions.StopCapture();
         };
-        var characterHandler = new CharacterDetectionHandler(Sessions);
         var orderHandler = new MarketOrderHandler(Snapshots);
+        // A CharacterDetectedEvent is published for observers (and for the dedicated
+        // non-dropping lane), but it intentionally has no switching subscriber: the
+        // direct CaptureReceiver.CharacterChanged subscription above is the only path
+        // that switches sessions. Wiring both used to risk a second switch/churn and,
+        // under queue saturation, the bus path could be dropped entirely.
         // Async handler overloads are awaited by the bus pump, so capture side effects
-        // (journal writes, session switches) complete before the next queued event.
-        CaptureBus.Subscribe<CharacterDetectedEvent>(domainEvent => characterHandler.HandleAsync(domainEvent));
+        // (journal writes) complete before the next queued event.
         CaptureBus.Subscribe<MarketOrderEvent>(domainEvent => orderHandler.HandleAsync(domainEvent));
         // AODP gets market orders only; the delegate re-reads the persisted toggle so a
         // settings change takes effect at runtime without restarting capture.

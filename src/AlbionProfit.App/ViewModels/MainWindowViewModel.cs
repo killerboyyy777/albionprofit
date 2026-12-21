@@ -75,6 +75,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private bool _syncingCharacter;
     private string _walletText = "0 silver";
     private bool _isCaptureActive;
+    private Func<long>? _droppedCountSource;
 
     public MainWindowViewModel() : this(connectServices: true)
     {
@@ -107,6 +108,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         CaptureStatusText = status.IsRunning
             ? status.GameDataDetected ? "Capture live" : "Capture listening"
             : "Capture offline";
+        // The dropped suffix is computed in the getter; raise even when the base wording
+        // is unchanged so a new refusal count reaches the header on the next status event.
+        OnPropertyChanged(nameof(CaptureStatusText));
         if (!string.IsNullOrWhiteSpace(status.Server)) ServerStatusText = status.Server;
         if (!string.IsNullOrWhiteSpace(status.Character)) CharacterStatusText = status.Character;
     }
@@ -271,9 +275,21 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         set => SetProperty(ref _characterStatusText, value);
     }
 
+    /// <summary>Bulk capture events refused by the live bus, surfaced in the header.</summary>
+    public long DroppedCount => (_droppedCountSource ?? ReadLiveDroppedCount)();
+
+    private static long ReadLiveDroppedCount() => AppServices.CaptureBus?.DroppedCount ?? 0;
+
+    /// <summary>Test seam so status can be verified without initializing AppServices.</summary>
+    internal void UseDroppedCountSource(Func<long> source) => _droppedCountSource = source;
+
     public string CaptureStatusText
     {
-        get => _captureStatusText;
+        get
+        {
+            var dropped = DroppedCount;
+            return dropped > 0 ? $"{_captureStatusText} · {dropped} dropped" : _captureStatusText;
+        }
         set => SetProperty(ref _captureStatusText, value);
     }
 

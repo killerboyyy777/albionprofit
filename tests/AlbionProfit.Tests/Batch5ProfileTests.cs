@@ -12,6 +12,7 @@ namespace AlbionProfit.Tests;
 /// Batch 5: the profile owns the per-character values the Transport/Island tabs used
 /// to keep locally, and the optimizer resolves exactly what those tabs show.
 /// </summary>
+[Collection("StaticAppServices")]
 public sealed class Batch5ProfileTests
 {
     private static string RepoRoot

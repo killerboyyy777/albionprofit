@@ -20,6 +20,7 @@ namespace AlbionProfit.Tests;
 ///     light setup and the collect/rank work as two separate turns, with the same
 ///     generation guards, so the tab paints before the expensive pass starts.
 /// </summary>
+[Collection("StaticAppServices")]
 public sealed class DashboardOptimizerTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 21, 12, 0, 0, TimeSpan.Zero);

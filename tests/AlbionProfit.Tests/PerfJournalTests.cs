@@ -15,7 +15,9 @@ namespace AlbionProfit.Tests;
 /// opt-out collection runs to completion before or after every parallel
 /// collection, so the two tests that save, set and restore the hook can never
 /// overlap and overwrite each other mid-test. This is a test-only fix; the
-/// store keeps its hook seam unchanged.
+/// store keeps its hook seam unchanged. This opt-out collection and the sibling
+/// StaticAppServices opt-out collection never run in parallel with any other tests,
+/// so a class belongs to only one of them (PerfJournalTests stays here).
 /// </summary>
 [CollectionDefinition("RebuildCommitHook", DisableParallelization = true)]
 public sealed class RebuildCommitHookCollection { }

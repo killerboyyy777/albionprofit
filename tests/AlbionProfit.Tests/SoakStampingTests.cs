@@ -1,0 +1,321 @@
+using System.Reflection;
+using AlbionProfit.App.Capture;
+using AlbionProfit.App.Capture.PhotonPackageParser;
+using AlbionProfit.App.Journal;
+using AlbionProfit.App.Profile;
+using Xunit;
+
+namespace AlbionProfit.Tests;
+
+/// <summary>
+/// Finding 2 regression. Trade and loot packets are decoded under the character that
+/// owned them; the bounded EventBus can delay the handlers until after a character
+/// switch, so the decode stamp must survive and the switch must never be droppable.
+/// The bus below is controlled explicitly (no sleeps, no timing races) so the ordering
+/// "decode under Alice -> switch to Bob -> handler runs" is guaranteed by construction.
+/// </summary>
+public sealed class SoakStampingTests
+{
+    private static readonly MethodInfo OnResponseMethod =
+        typeof(PhotonParser).GetMethod("OnResponse", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    private static readonly MethodInfo OnEventMethod =
+        typeof(PhotonParser).GetMethod("OnEvent", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    private static readonly DateTimeOffset Now = new(2026, 12, 21, 12, 0, 0, TimeSpan.Zero);
+
+    private static string RepoRoot
+    {
+        get
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "AlbionProfit.sln")))
+                dir = dir.Parent;
+            if (dir is null) throw new DirectoryNotFoundException("Repo root not found.");
+            return dir.FullName;
+        }
+    }
+
+    [Fact]
+    public async Task BackloggedTradesKeepDecodeStampWhenSwitchRunsFirst()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"albionprofit-soak-trades-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await using var profiles = new ProfileStore(Path.Combine(root, "profile.db"));
+            await profiles.SaveCharacterAsync(new CharacterProfile { Name = "Alice" });
+            await profiles.SaveCharacterAsync(new CharacterProfile { Name = "Bob" });
+            var state = await profiles.LoadStateAsync();
+            var viewModel = new ProfileViewModel(profiles, state);
+            await using var journal = new JournalStore(Path.Combine(root, "journal.db"));
+            var journalService = new JournalService(journal);
+            using var tracker = new CharacterSessionTracker(profiles, viewModel, journal, () => { });
+            await tracker.StartWithCharacterAsync("Alice");
+            await using var events = new EventStore(Path.Combine(root, "events.db"));
+
+            var bus = new ControlledBus();
+            var handler = new TradeEventHandler(events, journalService, tracker);
+            bus.Subscribe<TradeEvent>(trade => handler.HandleAsync(trade));
+            var lootHandler = new LootEventHandler(events, journalService, tracker, _ => Task.FromResult(100d));
+            bus.Subscribe<LootEvent>(loot => lootHandler.HandleAsync(loot));
+
+            // The capture-thread snapshot is captured when each packet is decoded.
+            var snapshot = ("Alice", "s1");
+            const byte lootCode = 7;
+            var receiver = new CaptureReceiver(bus, () => snapshot.Item1, () => "europe", () => snapshot)
+            {
+                MailReadOperationCode = 51,
+                LootEventCode = lootCode
+            };
+
+            const int backlog = 12;
+            for (var index = 0; index < backlog; index++)
+                Respond(receiver, 51, new Dictionary<byte, object>
+                {
+                    [0] = index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    [1] = "1|T4_CLOTH|1000|200"
+                });
+            Raise(receiver, lootCode, new Dictionary<byte, object>
+            {
+                [1] = "Rat", [2] = "Alice", [4] = "T4_CLOTH", [5] = 1L
+            });
+            Assert.Equal(backlog + 1, bus.QueuedCount);
+
+            // The switch is applied behind the backlog: every handler will now see Bob.
+            snapshot = ("Bob", "s2");
+            await tracker.DetectedChangeAsync("Bob");
+            Assert.Equal("Bob", tracker.CurrentCharacter);
+            Assert.NotEqual("s1", tracker.CurrentSessionId);
+
+            await bus.DrainAsync();
+
+            var stored = await events.QueryTradesAsync(limit: 0);
+            Assert.Equal(backlog, stored.Count);
+            Assert.All(stored, trade =>
+            {
+                Assert.Equal("Alice", trade.Character);
+                Assert.Equal("s1", trade.SessionId);
+            });
+            var entries = await journalService.QueryAsync(new JournalFilter(Kind: "trade"));
+            Assert.Equal(backlog, entries.Count);
+            Assert.All(entries, entry =>
+            {
+                Assert.Equal("Alice", entry.CharacterId);
+                Assert.Equal("s1", entry.SessionId);
+            });
+            var looted = Assert.Single(await events.QueryLootsAsync(limit: 0));
+            Assert.Equal("Alice", looted.Character);
+            Assert.Equal("s1", looted.SessionId);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public async Task DecodeStampedLootIsNotOverwrittenByHandlerTrackingBob()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"albionprofit-soak-loot-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await using var profiles = new ProfileStore(Path.Combine(root, "profile.db"));
+            await profiles.SaveCharacterAsync(new CharacterProfile { Name = "Alice" });
+            await profiles.SaveCharacterAsync(new CharacterProfile { Name = "Bob" });
+            var state = await profiles.LoadStateAsync();
+            var viewModel = new ProfileViewModel(profiles, state);
+            await using var journal = new JournalStore(Path.Combine(root, "journal.db"));
+            var journalService = new JournalService(journal);
+            using var tracker = new CharacterSessionTracker(profiles, viewModel, journal, () => { });
+            await tracker.DetectedChangeAsync("Bob"); // tracker now points at Bob
+            await using var events = new EventStore(Path.Combine(root, "events.db"));
+            var handler = new LootEventHandler(events, journalService, tracker, _ => Task.FromResult(100d));
+
+            // Decode stamp from Alice/s1, queued while the tracker has already moved on.
+            var decoded = LootEventParser.Parse(new Dictionary<byte, object>
+            {
+                [1] = "Rat", [2] = "Alice", [4] = "T4_CLOTH", [5] = 2
+            }, "Alice", "s1", Now)!;
+            // Mark it the way CaptureReceiver does when it parses a real packet.
+            EventStampGuard.MarkDecoded(decoded);
+            var stored = await handler.HandleAsync(decoded, Now);
+
+            Assert.NotNull(stored);
+            Assert.Equal("Alice", stored!.Character);
+            Assert.Equal("s1", stored.SessionId);
+            var loots = await events.QueryLootsAsync(limit: 0);
+            var loot = Assert.Single(loots);
+            Assert.Equal("Alice", loot.Character);
+            Assert.Equal("s1", loot.SessionId);
+            var entry = Assert.Single(await journalService.QueryAsync(new JournalFilter(Kind: "loot")));
+            Assert.Equal("Alice", entry.CharacterId);
+            Assert.Equal("s1", entry.SessionId);
+
+            // A hand-built, unstamped event still falls back to the tracker's identity.
+            var manual = LootEventParser.Parse(new Dictionary<byte, object>
+            {
+                [1] = "Rat", [2] = "Alice", [4] = "T4_WOOD", [5] = 1
+            }, "stale", "", Now)!;
+            var stamped = await handler.HandleAsync(manual, Now);
+            Assert.NotNull(stamped);
+            Assert.Equal("Bob", stamped!.Character);
+            Assert.Equal(tracker.CurrentSessionId, stamped.SessionId);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public async Task CharacterSwitchIsAppliedEvenWhenTheBusIsSaturated()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"albionprofit-soak-switch-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await using var profiles = new ProfileStore(Path.Combine(root, "profile.db"));
+            await profiles.SaveCharacterAsync(new CharacterProfile { Name = "Alice" });
+            await profiles.SaveCharacterAsync(new CharacterProfile { Name = "Bob" });
+            var state = await profiles.LoadStateAsync();
+            var viewModel = new ProfileViewModel(profiles, state);
+            await using var journal = new JournalStore(Path.Combine(root, "journal.db"));
+            var journalService = new JournalService(journal);
+            using var tracker = new CharacterSessionTracker(profiles, viewModel, journal, () => { });
+            await tracker.StartWithCharacterAsync("Alice");
+            await using var events = new EventStore(Path.Combine(root, "events.db"));
+
+            // Capacity one: four publications, three refused. Saturation is constructed,
+            // not observed by waiting on real-time timing.
+            var bus = new ControlledBus(capacity: 1);
+            var handler = new TradeEventHandler(events, journalService, tracker);
+            bus.Subscribe<TradeEvent>(trade => handler.HandleAsync(trade));
+            for (var index = 0; index < 4; index++)
+            {
+                var published = new TradeEvent("Alice", "s1", Now, "mail", "T4_CLOTH", 1, 100, 0);
+                EventStampGuard.MarkDecoded(published);
+                await bus.PublishAsync(published);
+            }
+            Assert.True(bus.DroppedCount > 0, "the bus must actually be saturated for this test");
+
+            // The authoritative switch travels through the direct CharacterChanged event,
+            // which bypasses the saturated queue entirely. The TCS signals completion of
+            // the fire-and-forget DetectedChange call without relying on a sleep.
+            var receiver = new CaptureReceiver(bus);
+            receiver.CharacterChanged += (_, e) => tracker.DetectedChange(e.CharacterName);
+            var switched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tracker.CharacterSwitched += (_, _) => switched.TrySetResult();
+            Raise(receiver, CaptureReceiver.NewCharacterEventCode, new Dictionary<byte, object> { [1] = "Bob" });
+            await switched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal("Bob", tracker.CurrentCharacter);
+            Assert.NotEqual("s1", tracker.CurrentSessionId);
+            Assert.Equal("Bob", (await profiles.LoadStateAsync()).Active?.Name);
+
+            // The one accepted, decode-stamped trade still belongs to Alice/s1.
+            await bus.DrainAsync();
+            var stored = await events.QueryTradesAsync(limit: 0);
+            var trade = Assert.Single(stored);
+            Assert.Equal("Alice", trade.Character);
+            Assert.Equal("s1", trade.SessionId);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void AppServicesWiresOneAuthoritativeNonDroppingSwitchPath()
+    {
+        var services = File.ReadAllText(Path.Combine(RepoRoot, "src", "AlbionProfit.App", "Services", "AppServices.cs"));
+
+        // The direct, synchronous event is the single switch path.
+        Assert.Contains("CaptureReceiver.CharacterChanged += (_, e) => Sessions.DetectedChange(e.CharacterName);", services);
+        // The bus-published CharacterDetectedEvent must not switch a second time.
+        Assert.DoesNotContain("CaptureBus.Subscribe<CharacterDetectedEvent>", services);
+        // Decode-time stamping is fed from the tracker snapshot.
+        Assert.Contains("() => (Sessions.CurrentCharacter, Sessions.CurrentSessionId)", services);
+    }
+
+    private static void Respond(CaptureReceiver receiver, byte code, Dictionary<byte, object> parameters) =>
+        OnResponseMethod.Invoke(receiver, new object[] { code, (short)0, "", parameters });
+
+    private static void Raise(CaptureReceiver receiver, byte code, Dictionary<byte, object> parameters) =>
+        OnEventMethod.Invoke(receiver, new object[] { code, parameters });
+
+    /// <summary>
+    /// Queues handler work for explicit draining and can refuse deliveries when full.
+    /// PublishAsync completes synchronously so the order of decode, switch and drain is
+    /// fully determined by the test body.
+    /// </summary>
+    private sealed class ControlledBus : IEventBus
+    {
+        private readonly int _capacity;
+        private readonly Dictionary<Type, List<Func<object, Task>>> _handlers = new();
+        private readonly List<Func<Task>> _queue = new();
+        private readonly object _gate = new();
+
+        public ControlledBus(int capacity = int.MaxValue) => _capacity = capacity;
+
+        public long DroppedCount { get; private set; }
+
+        public int QueuedCount
+        {
+            get { lock (_gate) return _queue.Count; }
+        }
+
+        public void Subscribe<T>(Action<T> handler) =>
+            Subscribe<T>(domainEvent =>
+            {
+                handler(domainEvent);
+                return Task.CompletedTask;
+            });
+
+        public void Subscribe<T>(Func<T, Task> handler)
+        {
+            lock (_gate)
+            {
+                if (!_handlers.TryGetValue(typeof(T), out var list))
+                    _handlers[typeof(T)] = list = [];
+                list.Add(domainEvent => handler((T)domainEvent));
+            }
+        }
+
+        public Task PublishAsync<T>(T domainEvent, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_gate)
+            {
+                if (!_handlers.TryGetValue(typeof(T), out var handlers)) return Task.CompletedTask;
+                foreach (var handler in handlers)
+                {
+                    if (_queue.Count >= _capacity)
+                    {
+                        DroppedCount++;
+                        continue;
+                    }
+                    var captured = handler;
+                    _queue.Add(() => captured(domainEvent!));
+                }
+            }
+            return Task.CompletedTask;
+        }
+
+        public async Task DrainAsync()
+        {
+            while (true)
+            {
+                Func<Task> work;
+                lock (_gate)
+                {
+                    if (_queue.Count == 0) return;
+                    work = _queue[0];
+                    _queue.RemoveAt(0);
+                }
+                await work().ConfigureAwait(false);
+            }
+        }
+    }
+}

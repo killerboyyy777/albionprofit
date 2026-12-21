@@ -1,7 +1,32 @@
+using System.Runtime.CompilerServices;
+
 using AlbionProfit.App.Journal;
 using AlbionProfit.App.Profile;
 
 namespace AlbionProfit.App.Capture;
+
+/// <summary>
+/// Distinguishes a genuine decode-time stamp from arbitrary non-empty fields. The
+/// receiver marks only events it parsed from a packet; hand-built events (including
+/// legacy tests that pass a stray character and session) still fall back to the
+/// tracker's active identity. The marker rides on the event instance, so it survives
+/// the bounded EventBus queue without adding wiring to the event records themselves.
+/// </summary>
+internal static class EventStampGuard
+{
+    private sealed class DecodeStamp { }
+
+    private static readonly ConditionalWeakTable<object, DecodeStamp> Stamps = new();
+
+    public static void MarkDecoded(object domainEvent)
+    {
+        ArgumentNullException.ThrowIfNull(domainEvent);
+        Stamps.GetValue(domainEvent, static _ => new DecodeStamp());
+    }
+
+    public static bool IsDecoded(object domainEvent) =>
+        domainEvent is not null && Stamps.TryGetValue(domainEvent, out _);
+}
 
 /// <summary>Stamps parsed trades with the active character/session, stores them and feeds the Journal.</summary>
 public sealed class TradeEventHandler
@@ -22,11 +47,15 @@ public sealed class TradeEventHandler
 
     public async Task HandleAsync(TradeEvent trade)
     {
-        var stamped = trade with
-        {
-            Character = _sessions.CurrentCharacter,
-            SessionId = _sessions.CurrentSessionId
-        };
+        // A decode stamp is authoritative: the packet was parsed while its owning
+        // character was active, so a later switch must not reattribute it.
+        var stamped = EventStampGuard.IsDecoded(trade)
+            ? trade
+            : trade with
+            {
+                Character = _sessions.CurrentCharacter,
+                SessionId = _sessions.CurrentSessionId
+            };
         await _store.AddTradeAsync(stamped).ConfigureAwait(false);
 
         // Use floating point for the aggregate: long*long can wrap on hostile packets.
@@ -67,10 +96,13 @@ public sealed class LootEventHandler
     public async Task<LootEvent?> HandleAsync(LootEvent loot, DateTimeOffset? now = null)
     {
         var at = now ?? DateTimeOffset.UtcNow;
+        // Keep the decode stamp when present; fall back to the tracker only for
+        // loot that was constructed without one.
+        var decoded = EventStampGuard.IsDecoded(loot);
         var stamped = loot with
         {
-            Character = _sessions.CurrentCharacter,
-            SessionId = _sessions.CurrentSessionId,
+            Character = decoded ? loot.Character : _sessions.CurrentCharacter,
+            SessionId = decoded ? loot.SessionId : _sessions.CurrentSessionId,
             Timestamp = now ?? loot.Timestamp,
             Value = loot.Value > 0 ? loot.Value : await _price(loot.ItemId).ConfigureAwait(false) * loot.Quantity
         };

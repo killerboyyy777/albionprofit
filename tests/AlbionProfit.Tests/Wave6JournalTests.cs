@@ -12,6 +12,7 @@ using Xunit;
 namespace AlbionProfit.Tests;
 
 /// <summary>Regression tests for the wave-6 journal rollback, cancellation and Add-status findings.</summary>
+[Collection("StaticAppServices")]
 public sealed class Wave6JournalTests
 {
     private const string Header =

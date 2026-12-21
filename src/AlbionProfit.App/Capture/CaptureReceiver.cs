@@ -116,16 +116,25 @@ public sealed class CaptureReceiver : PhotonParser, ICharacterChangeSource
     private readonly MarketOrderEventDecoder _orders = new();
     private readonly Func<string> _activeCharacter;
     private readonly Func<string> _server;
+    // Snapshot of the identity that owned the packet at decode time. Stamping here
+    // (rather than in the handlers) keeps a queued event attributed to the character
+    // that produced it when a switch is processed later on the same bus.
+    private readonly Func<(string Character, string SessionId)> _sessionSnapshot;
     private readonly Dictionary<string, string> _mailTypes = new(StringComparer.Ordinal);
 
     public CaptureReceiver(
         IEventBus bus,
         Func<string>? activeCharacter = null,
-        Func<string>? server = null)
+        Func<string>? server = null,
+        Func<(string Character, string SessionId)>? sessionSnapshot = null)
     {
         _bus = bus ?? throw new ArgumentNullException(nameof(bus));
         _activeCharacter = activeCharacter ?? (() => "");
         _server = server ?? (() => "europe");
+        // Headless tests construct the receiver directly without a tracker; they keep
+        // the legacy character-only stamp and an empty session, which the handlers
+        // treat as "unstamped" and fill from their tracker.
+        _sessionSnapshot = sessionSnapshot ?? (() => (_activeCharacter(), ""));
     }
 
     public MarketOrderEventDecoder Orders => _orders;
@@ -167,9 +176,17 @@ public sealed class CaptureReceiver : PhotonParser, ICharacterChangeSource
         {
             var mailId = parameters.TryGetValue(0, out var id) ? ValueText.Decode(id) : "";
             var mailType = _mailTypes.GetValueOrDefault(mailId);
-            var trade = TradeEventParser.ParseMailBody(ValueText.Decode(body), _activeCharacter(), "", now,
+            // Capture the identity on the capture thread, before the event is queued.
+            var (character, sessionId) = _sessionSnapshot();
+            var trade = TradeEventParser.ParseMailBody(ValueText.Decode(body), character, sessionId, now,
                 mailId, TradeEventParser.MailKind(mailType));
-            if (trade is not null) _ = _bus.PublishAsync(trade);
+            if (trade is not null)
+            {
+                // Marking tells the handler this character/session pair is a real
+                // decode stamp, not arbitrary non-empty fields on a hand-built event.
+                EventStampGuard.MarkDecoded(trade);
+                _ = _bus.PublishAsync(trade);
+            }
         }
 
     }
@@ -178,8 +195,15 @@ public sealed class CaptureReceiver : PhotonParser, ICharacterChangeSource
     {
         if (LootEventCode.HasValue && code == LootEventCode.Value)
         {
-            var loot = LootEventParser.Parse(parameters, _activeCharacter(), "", DateTimeOffset.UtcNow);
-            if (loot is not null) _ = _bus.PublishAsync(loot);
+            // Same decode-time snapshot as trades: a later switch cannot reattribute
+            // this loot while it waits in the bounded EventBus queue.
+            var (character, sessionId) = _sessionSnapshot();
+            var loot = LootEventParser.Parse(parameters, character, sessionId, DateTimeOffset.UtcNow);
+            if (loot is not null)
+            {
+                EventStampGuard.MarkDecoded(loot);
+                _ = _bus.PublishAsync(loot);
+            }
         }
 
         if (code != NewCharacterEventCode) return;

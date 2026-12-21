@@ -9,6 +9,7 @@ using Xunit;
 
 namespace AlbionProfit.Tests;
 
+[Collection("StaticAppServices")]
 public sealed class Wave3AlertPresetTests
 {
     private static readonly DateTimeOffset Start = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);

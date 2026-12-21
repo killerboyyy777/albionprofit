@@ -20,6 +20,7 @@ namespace AlbionProfit.Tests;
 /// header character selector and watchlist pluralisation. Service-locator-backed view
 /// models are asserted against source where a real WPF dispatcher is unavailable.
 /// </summary>
+[Collection("StaticAppServices")]
 public sealed class Wave9UiTests
 {
     /// <summary>
@@ -40,10 +41,11 @@ public sealed class Wave9UiTests
         private string? _lastError;
 
         /// <summary>
-        /// Optional hook invoked synchronously on the writer's thread the first time a
-        /// JournalViewModel error is recorded. Lets the retry test swap in the healthy
-        /// service at a precise point (before the bounded retry's delay elapses), so no
-        /// service swap races an in-flight read.
+        /// Optional hook invoked synchronously on the writer's thread each time a
+        /// JournalViewModel error is recorded. Lets the retry test snapshot the failure
+        /// state (ShowEmptyState / Rows) and swap in the healthy service at a precise
+        /// point - before the bounded retry's delay elapses - so neither the assertions
+        /// nor the service swap race the retry.
         /// </summary>
         public TestErrorSink(Action<string>? onJournalError = null) => _onJournalError = onJournalError;
 
@@ -153,26 +155,43 @@ public sealed class Wave9UiTests
             var previousState = AppServices.ProfileState;
             var previousSessions = AppServices.Sessions;
             var previousJournal = AppServices.JournalService;
-            // Swap in the healthy service synchronously on the writer's thread the
-            // moment the first attempt logs its failure. That is before the bounded
-            // retry's delay elapses, so no retry read can race the swap. The sink also
-            // signals that exact moment so the test never polls a timeout-sensitive
-            // LastError that a parallel class could overwrite.
-            var sink = new TestErrorSink(_ => SetService(nameof(AppServices.JournalService), ready));
             var previousSink = CaptureLog.ErrorSink;
+
+            // Build the VM before installing the sink so the hook can snapshot the failure
+            // state synchronously, on the very thread that logs the first error. Asserting
+            // there - before the bounded retry's delay elapses - removes the window where
+            // a retry could repopulate Rows after a TCS woke the test thread.
+            var vm = NewHeadlessJournalViewModel();
+            var failureCaptured = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var capturedOnce = 0;
+            var sink = new TestErrorSink(message =>
+            {
+                if (Interlocked.Exchange(ref capturedOnce, 1) != 0) return;
+                try
+                {
+                    Assert.StartsWith("JournalViewModel:", message, StringComparison.Ordinal);
+                    Assert.False(vm.ShowEmptyState); // failure must not show the "no entries" invitation
+                    Assert.Empty(vm.Rows);
+                }
+                finally
+                {
+                    // Swap in the healthy service so the bounded retry reads the stored row.
+                    SetService(nameof(AppServices.JournalService), ready);
+                    failureCaptured.TrySetResult(); // completes even if an assertion threw
+                }
+            });
+
             CaptureLog.ErrorSink = sink;
             SetService(nameof(AppServices.ProfileState), state);
             SetService(nameof(AppServices.Sessions), tracker);
             SetService(nameof(AppServices.JournalService), failing);
             try
             {
-                var vm = NewHeadlessJournalViewModel();
                 var load = vm.ActivateInitialLoadAsync();
 
-                await sink.JournalErrorObserved.WaitAsync(TimeSpan.FromSeconds(5));
+                await failureCaptured.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.True(sink.HasErrorFrom("JournalViewModel"));
-                Assert.False(vm.ShowEmptyState); // failure must not show the "no entries" invitation
-                Assert.Empty(vm.Rows);
 
                 // The retry must pick up the stored row from the now-ready service.
                 await load.WaitAsync(TimeSpan.FromSeconds(5));

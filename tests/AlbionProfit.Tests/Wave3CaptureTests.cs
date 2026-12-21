@@ -135,6 +135,6 @@ public sealed class Wave3CaptureTests
     {
         var bus = Source("Capture", "EventBus.cs");
         Assert.DoesNotContain("UiDispatch", bus);
-        Assert.Contains("await _queue.Reader.WaitToReadAsync()", bus);
+        Assert.Contains("await _bulkQueue.Reader.WaitToReadAsync()", bus);
     }
 }

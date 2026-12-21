@@ -27,6 +27,7 @@ namespace AlbionProfit.Tests;
 /// either observes the batch boundaries directly or asserts the wiring in source
 /// (the test host has no WPF dispatcher to measure paint turns).
 /// </summary>
+[Collection("StaticAppServices")]
 public sealed class Wave2UiPerfTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
