@@ -84,5 +84,10 @@ public sealed class ConfirmPrecisionResidualTests
         Assert.Equal("a", (string)sanitize.Invoke(null, [@"C:\a\"])!);
         Assert.Equal("Users", (string)sanitize.Invoke(null, [@"C:\Users\"])!);
         Assert.Equal("Program Files", (string)sanitize.Invoke(null, [@"C:\Program Files\"])!);
+
+        var twoPaths = (string)sanitize.Invoke(null, [@"drive C:\ and C:\x\"])!;
+        Assert.Contains(" and ", twoPaths, StringComparison.Ordinal);
+        Assert.DoesNotContain("C:\\", twoPaths, StringComparison.Ordinal);
+        Assert.Contains("x", twoPaths, StringComparison.Ordinal);
     }
 }

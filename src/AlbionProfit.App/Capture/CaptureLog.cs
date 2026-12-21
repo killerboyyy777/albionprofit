@@ -46,10 +46,13 @@ public static class CaptureLog
     // while trailing prose stays (e.g. "C:\Program Files\MyApp\data failed" -> "data failed";
     // "\\server\share\My Docs\file failed" -> "file failed"). Its prefix stops before a
     // second drive/UNC path so inter-path prose such as "failed:" is not swallowed along
-    // with the first path. The bare branch still catches the remaining unquoted path-like
-    // tokens. A match is always replaced by its final path segment only.
+    // with the first path. The dir branch handles a single-segment drive directory whose
+    // path ends in a separator (e.g. "C:\Program Files\") so that separator is absorbed too,
+    // with the same stop-before-another-path guard. The bare branch still catches the
+    // remaining unquoted path-like tokens. A match is always replaced by its final path
+    // segment only.
     private static readonly Regex AbsolutePathToken = new(
-        @"(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<unquoted>[A-Za-z]:[\\/][^'""\r\n,;)]+?\.[A-Za-z0-9]{1,8}\b(?!\\))|(?<noext>(?:[A-Za-z]:[\\/]|\\\\)(?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?:(?![A-Za-z]:[\\/])[^'""\r\n,;)\\])+[\\/]?)|(?<dir>[A-Za-z]:[\\/][^'""\r\n,;]*[\\/])|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)|(?<root>[A-Za-z]:[\\/]+)",
+        @"(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<unquoted>[A-Za-z]:[\\/][^'""\r\n,;)]+?\.[A-Za-z0-9]{1,8}\b(?!\\))|(?<noext>(?:[A-Za-z]:[\\/]|\\\\)(?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?:(?![A-Za-z]:[\\/])[^'""\r\n,;)\\])+[\\/]?)|(?<dir>[A-Za-z]:[\\/](?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/])|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)|(?<root>[A-Za-z]:[\\/]+)",
         RegexOptions.Compiled);
 
     private static ICaptureErrorSink _errorSink = new CaptureErrorSink();
