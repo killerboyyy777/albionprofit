@@ -21,7 +21,7 @@ public sealed class OpportunityCollector
         var time = AppServices.TimePerFlip;
 
         await AddFlipsAsync(opportunities, now, ids, account, profile, server, time, cancellationToken).ConfigureAwait(false);
-        await AddCraftsAsync(opportunities, now, account, server, time, cancellationToken).ConfigureAwait(false);
+        await AddCraftsAsync(opportunities, now, account, profile.City, server, time, cancellationToken).ConfigureAwait(false);
         await AddEnchantsAsync(opportunities, now, account, server, time, cancellationToken).ConfigureAwait(false);
         await AddLabourersAsync(opportunities, now, account, cancellationToken).ConfigureAwait(false);
         await AddIslandAsync(opportunities, now, account, server, cancellationToken).ConfigureAwait(false);
@@ -54,11 +54,13 @@ public sealed class OpportunityCollector
     }
 
     private static CraftInput CraftInputFor(string id, IReadOnlyDictionary<string, long> prices,
-        AccountSettings account) => new()
+        AccountSettings account, string city) => new()
     {
         ItemId = id, Specialty = true, Focus = false, FeePer100Nutrition = 8,
         Premium = AppServices.Premium, TaxRate = AppServices.Premium ? 0.04 : account.DefaultTaxRate,
-        MaterialPrices = prices
+        MaterialPrices = prices,
+        // The active character's city drives specialty and per-city journal prices.
+        City = city, JournalCity = city
     };
 
     private async Task AddFlipsAsync(List<Opportunity> target, DateTimeOffset now, string[] ids,
@@ -96,7 +98,7 @@ public sealed class OpportunityCollector
     }
 
     private async Task AddCraftsAsync(List<Opportunity> target, DateTimeOffset now,
-        AccountSettings account, string server, TimeSpan time, CancellationToken ct)
+        AccountSettings account, string city, string server, TimeSpan time, CancellationToken ct)
     {
         var samples = AppServices.CraftCatalog.Recipes.Keys.Take(5).ToArray();
         var trees = samples.ToDictionary(id => id,
@@ -119,7 +121,7 @@ public sealed class OpportunityCollector
                 var prices = Slice(pricesByItem, materials);
                 var exits = Slice(pricesByItem, [id]);
                 var bm = bmByItem.GetValueOrDefault(id);
-                var input = CraftInputFor(id, prices, account) with { BmBuyPrice = bm, CitySellPrice = exits.GetValueOrDefault(id) };
+                var input = CraftInputFor(id, prices, account, city) with { BmBuyPrice = bm, CitySellPrice = exits.GetValueOrDefault(id) };
                 var craft = CraftingCalculator.Calculate(input, AppServices.CraftCatalog);
                 if (craft.MissingMaterial is not null) continue; // never rank an incomplete cost
                 var channel = BestChannel.Pick((long)Math.Max(0, craft.CostPerUnit), bm,

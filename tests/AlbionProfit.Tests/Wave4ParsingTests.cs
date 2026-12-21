@@ -92,8 +92,7 @@ public sealed class Wave4ParsingTests
         {
             var fraction = new Dictionary<byte, object> { [2] = "Thief", [4] = "T4_WOOD", [5] = 1.5d };
             var loot = LootEventParser.Parse(fraction, "Alice", "s1", DateTimeOffset.UtcNow);
-            Assert.NotNull(loot);
-            Assert.Equal(1, loot!.Quantity);
+            Assert.Null(loot); // a present fractional quantity is malformed
 
             var whole = new Dictionary<byte, object> { [2] = "Thief", [4] = "T4_WOOD", [5] = 7L };
             Assert.Equal(7, LootEventParser.Parse(whole, "Alice", "s1", DateTimeOffset.UtcNow)!.Quantity);

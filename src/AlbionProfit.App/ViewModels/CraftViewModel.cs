@@ -129,10 +129,14 @@ public sealed class CraftViewModel : INotifyPropertyChanged
         set
         {
             if (!SetProperty(ref _result, value)) return;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasMissingPrice)));
             (MarkTakenCommand as RelayCommand)?.RaiseCanExecuteChanged();
             (MarkPlacedCommand as RelayCommand)?.RaiseCanExecuteChanged();
         }
     }
+
+    /// <summary>True when a material price is absent, so the view hides derived costs and margins.</summary>
+    public bool HasMissingPrice => Result?.MissingMaterial is not null;
 
     public string CheapestCity
     {
@@ -209,7 +213,8 @@ public sealed class CraftViewModel : INotifyPropertyChanged
                 Refining = IsRefining,
                 MaterialPrices = prices,
                 BmBuyPrice = bmPrice,
-                CitySellPrice = exits.GetValueOrDefault(ItemId)
+                CitySellPrice = exits.GetValueOrDefault(ItemId),
+                JournalCity = City
             };
 
             Result = IsRefining
@@ -222,14 +227,19 @@ public sealed class CraftViewModel : INotifyPropertyChanged
             else
                 Status = Result.FeeKnown ? "Cost uses exact station fee." : "Item value missing: station fee excluded.";
 
-            var candidate = new Opportunity(IsRefining ? "Refining" : "Crafting", "craft", ItemId, "Black Market",
-                Result.MarginBm, 0, Result.MarginBm / Math.Max(AppServices.TimePerFlip.TotalHours, 0.01),
-                1, 2, DateTimeOffset.UtcNow, 1, (long)Math.Max(0, Result.TotalSilverCost));
-            var verdict = AppServices.Doability.Evaluate(candidate, AppServices.ActiveCharacter ?? new CharacterProfile(), AppServices.ActiveCharacter?.Filters);
-            if (!verdict.Allowed)
+            // With a price missing there is no profit to screen; keep the missing-price
+            // diagnostic above rather than replacing it with a doability verdict.
+            if (Result.MissingMaterial is null)
             {
-                Result = null;
-                SetStatusError("Can't do: " + string.Join(", ", verdict.Reasons));
+                var candidate = new Opportunity(IsRefining ? "Refining" : "Crafting", "craft", ItemId, "Black Market",
+                    Result.MarginBm, 0, Result.MarginBm / Math.Max(AppServices.TimePerFlip.TotalHours, 0.01),
+                    1, 2, DateTimeOffset.UtcNow, 1, (long)Math.Max(0, Result.TotalSilverCost));
+                var verdict = AppServices.Doability.Evaluate(candidate, AppServices.ActiveCharacter ?? new CharacterProfile(), AppServices.ActiveCharacter?.Filters);
+                if (!verdict.Allowed)
+                {
+                    Result = null;
+                    SetStatusError("Can't do: " + string.Join(", ", verdict.Reasons));
+                }
             }
         }
         catch (Exception exception)
@@ -281,7 +291,7 @@ public sealed class CraftViewModel : INotifyPropertyChanged
                 ItemId = ItemId, City = city, Specialty = Specialty, Focus = Focus, DailyBonus = DailyBonus,
                 HideoutBonus = HideoutBonus, FeePer100Nutrition = FeePer100Nutrition,
                 SpecLevel = spec, Premium = AppServices.Premium, Refining = IsRefining,
-                MaterialPrices = prices
+                MaterialPrices = prices, JournalCity = city
             };
             var candidate = CraftingCalculator.Calculate(input, AppServices.CraftCatalog);
             if (candidate.MissingMaterial is not null) continue; // incomplete costs must not win

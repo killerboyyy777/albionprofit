@@ -64,7 +64,7 @@ public sealed class Wave6LifecycleTests
     public void StartupShowsProgressAndRegistersForRestart()
     {
         var app = Source("App.xaml.cs");
-        Assert.Contains("RegisterApplicationRestart(null, 1 | 2 | 4 | 8)", app);
+        Assert.Contains("RegisterApplicationRestart(null, 1 | 2 | 8)", app);
         Assert.Contains("ShowStartupProgress()", app);
         Assert.True(app.IndexOf("ShowStartupProgress()", StringComparison.Ordinal)
                     < app.IndexOf("AppServices.InitializeAsync()", StringComparison.Ordinal));

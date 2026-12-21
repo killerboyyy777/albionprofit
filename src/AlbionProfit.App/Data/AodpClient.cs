@@ -22,12 +22,14 @@ public sealed class AodpClient
     // no finite timeout of its own (Timeout.InfiniteTimeSpan / zero).
     private static readonly TimeSpan FallbackBodyReadTimeout = TimeSpan.FromSeconds(30);
 
+
     private readonly HttpClient _http;
     private readonly IMarketCache _cache;
     private readonly AodpRateLimiter _limiter;
     private readonly ITimeSource _time;
     private readonly AodpOptions _options;
     private readonly ILogger<AodpClient> _logger;
+    private readonly TimeSpan _totalBodyReadTimeout;
 
     public AodpClient(
         HttpClient http,
@@ -35,8 +37,10 @@ public sealed class AodpClient
         AodpRateLimiter limiter,
         ITimeSource time,
         AodpOptions? options = null,
-        ILogger<AodpClient>? logger = null)
+        ILogger<AodpClient>? logger = null,
+        TimeSpan? totalBodyReadTimeout = null)
     {
+        _totalBodyReadTimeout = totalBodyReadTimeout ?? TimeSpan.FromMinutes(2);
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _limiter = limiter ?? throw new ArgumentNullException(nameof(limiter));
@@ -347,7 +351,11 @@ public sealed class AodpClient
         // read so a slow-but-progressing stream is fine, while a stalled one fails instead of
         // hanging forever. Size capping, decompression and error behaviour stay unchanged.
         var timeout = BodyReadTimeout();
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // A per-read deadline alone never bounds a slow drip: each read resets it.
+        // Keep the overall response deadline as a second, independent bound.
+        using var overall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        overall.CancelAfter(_totalBodyReadTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(overall.Token);
         if (timeout > TimeSpan.Zero) linked.CancelAfter(timeout);
         await using var stream = await content.ReadAsStreamAsync(linked.Token).ConfigureAwait(false);
         using var buffer = new MemoryStream();

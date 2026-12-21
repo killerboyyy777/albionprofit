@@ -34,6 +34,12 @@ public sealed class MarketOrderEventDecoder
             || !TryNumber(parameters, 6, out var buyAmount))
             return false;
 
+        // A malformed packet must never publish a fresh live quote: quality is 1..5
+        // and negative prices/amounts are noise, not orders.
+        if (quality < 1 || quality > 5
+            || sellPrice < 0 || sellAmount < 0 || buyPrice < 0 || buyAmount < 0)
+            return false;
+
         domainEvent = new MarketOrderEvent(itemId, city, (int)quality, (long)sellPrice, (long)sellAmount,
             (long)buyPrice, (long)buyAmount, timestamp, character);
         return true;

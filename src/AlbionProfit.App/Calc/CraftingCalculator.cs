@@ -99,9 +99,14 @@ public static class CraftingCalculator
         var perUnit = total / batch;
 
         var tax = input.Premium ? Math.Min(input.TaxRate, 0.04) : input.TaxRate;
-        var marginBm = input.BmBuyPrice > 0 ? input.BmBuyPrice * (1d - tax) - perUnit : double.NegativeInfinity;
+        // A missing material price was skipped above, so every downstream margin would be
+        // computed as if that input were free. Suppress the profit figures while keeping
+        // MissingMaterial intact for the caller's diagnostic.
+        var hasMissing = missing is not null;
+        var marginBm = !hasMissing && input.BmBuyPrice > 0
+            ? input.BmBuyPrice * (1d - tax) - perUnit : double.NegativeInfinity;
         // A posted city sell pays the 2.5% setup fee; filled buy orders do not.
-        var marginCity = input.CitySellPrice > 0
+        var marginCity = !hasMissing && input.CitySellPrice > 0
             ? input.CitySellPrice * (1d - tax - FlipCalculator.SetupFeeRate) - perUnit
             : double.NegativeInfinity;
 

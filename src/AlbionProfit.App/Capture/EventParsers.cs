@@ -10,6 +10,8 @@ namespace AlbionProfit.App.Capture;
 /// </summary>
 public static class TradeEventParser
 {
+    private const long MaxMailSilver = 10_000_000_000L;
+
     public static TradeEvent? ParseMailBody(string body, string character, string session,
         DateTimeOffset timestamp, string mailId, string kind = "mail")
     {
@@ -18,10 +20,14 @@ public static class TradeEventParser
         if (!long.TryParse(parts[0], NumberStyles.Any, CultureInfo.InvariantCulture, out var quantity)
             || quantity <= 0) return null;
         var itemId = parts[1].Trim();
+        if (itemId.Length == 0) return null;
         var total = parts.Length > 2 && long.TryParse(parts[2], NumberStyles.Any, CultureInfo.InvariantCulture,
             out var parsedTotal) ? parsedTotal : 0;
         var unit = parts.Length > 3 && long.TryParse(parts[3], NumberStyles.Any, CultureInfo.InvariantCulture,
             out var parsedUnit) ? parsedUnit : total / quantity;
+        // Mail prices are silver amounts: reject junk and wrap-prone extremes before
+        // they reach the journal and trade summaries.
+        if (total <= 0 || unit <= 0 || total > MaxMailSilver || unit > MaxMailSilver) return null;
 
         return new TradeEvent(character, session, timestamp, kind, itemId, quantity, unit, 0, mailId);
     }
@@ -71,8 +77,13 @@ public static class LootEventParser
         var looter = Text(parameters, 2);
         var itemId = Text(parameters, 4);
         if (looter.Length == 0 || itemId.Length == 0) return null;
-        var quantity = Number(parameters, 5);
-        if (quantity <= 0) quantity = 1;
+        // Default only when the key is absent; an invalid present value is junk.
+        var quantity = 1L;
+        if (parameters.TryGetValue(5, out var rawQuantity)
+            && (!long.TryParse(Convert.ToString(rawQuantity, CultureInfo.InvariantCulture),
+                    NumberStyles.Integer, CultureInfo.InvariantCulture, out quantity)
+                || quantity <= 0))
+            return null;
 
         return new LootEvent(
             character, session, timestamp, itemId, quantity,

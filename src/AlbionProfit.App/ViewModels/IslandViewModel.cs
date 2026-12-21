@@ -202,7 +202,7 @@ public sealed class IslandViewModel : INotifyPropertyChanged
         var results = IslandCatalog.Activities
             .Select(activity => IslandCalculator.Calculate(new IslandInput(
                 activity.Id, City, Watered, FarmingSpec, Plots, FocusPool, prices,
-                IslandCity: City)))
+                IslandCity: City, Premium: AppServices.Premium)))
             .OrderByDescending(result => result.TotalIslandProfit)
             .ToArray();
 

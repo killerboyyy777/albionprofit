@@ -116,8 +116,12 @@ public sealed class JournalService
     /// <summary>Rollback task from the most recent failed import, for shutdown to await.</summary>
     public Task? PendingRollback { get; private set; }
 
-    public Task<int> ImportCsvAsync(string path, CancellationToken cancellationToken = default) =>
-        ImportCsvAsync(path, null, cancellationToken);
+    public Task<int> ImportCsvAsync(string path, CancellationToken cancellationToken = default)
+    {
+        // Clear a previous import's rollback so shutdown never awaits a stale task.
+        PendingRollback = null;
+        return ImportCsvAsync(path, null, cancellationToken);
+    }
 
     /// <summary>
     /// Imports the CSV; <paramref name="afterLeg"/> is an optional test seam invoked
@@ -202,6 +206,7 @@ public sealed class JournalService
                 afterLeg?.Invoke(row.Group);
                 imported++;
             }
+            PendingRollback = null;
             return imported;
         }
         catch (Exception)

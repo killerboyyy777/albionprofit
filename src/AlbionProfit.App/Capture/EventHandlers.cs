@@ -26,7 +26,8 @@ public sealed class TradeEventHandler
         };
         await _store.AddTradeAsync(stamped).ConfigureAwait(false);
 
-        var gross = stamped.PricePerUnit * stamped.Quantity;
+        // Use floating point for the aggregate: long*long can wrap on hostile packets.
+        var gross = (double)stamped.PricePerUnit * stamped.Quantity;
         var net = gross - stamped.Tax;
         var realized = string.Equals(stamped.Kind, "purchase", StringComparison.Ordinal) ? -net : net;
         await _journal.AddAsync(new JournalEntryInput("trade", stamped.Timestamp, stamped.Character,

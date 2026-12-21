@@ -26,6 +26,8 @@ public sealed class CookingViewModel : INotifyPropertyChanged
 
     public CookingViewModel()
     {
+        // Auto is the default; the view's Daily % box remains a manual override.
+        DailyBonus = AlbionProfit.App.Calc.DailyBonus.Auto(DateTimeOffset.UtcNow);
         foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
         foreach (var id in AppServices.CraftCatalog.Batches.Keys.OrderBy(id => id, StringComparer.Ordinal))
             Items.Add(id);
@@ -55,7 +57,18 @@ public sealed class CookingViewModel : INotifyPropertyChanged
 
     public int SpecLevel { get => _specLevel; set => SetProperty(ref _specLevel, value); }
 
-    public CookingResult? Result { get => _result; set => SetProperty(ref _result, value); }
+    public CookingResult? Result
+    {
+        get => _result;
+        set
+        {
+            if (!SetProperty(ref _result, value)) return;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasMissingPrice)));
+        }
+    }
+
+    /// <summary>True when a material price is absent, so the view hides derived costs and margins.</summary>
+    public bool HasMissingPrice => Result?.MissingMaterial is not null;
 
     public string CheapestCity
     {
@@ -138,7 +151,8 @@ public sealed class CookingViewModel : INotifyPropertyChanged
         SpecLevel = spec,
         Premium = AppServices.Premium,
         Refining = false,
-        MaterialPrices = prices
+        MaterialPrices = prices,
+        JournalCity = city
     };
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

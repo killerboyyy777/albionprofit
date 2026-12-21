@@ -22,9 +22,12 @@ public sealed class IslandTransportTests
 
         Assert.True(result.PricesKnown);
         Assert.True(result.FocusAvailable);
-        Assert.Equal(16, result.FocusCost);
-        Assert.Equal(4.5 * (1 + 20 * 0.02 + 0.10 + 0.59), result.Yield, 6);
-        Assert.Equal(result.Yield * 200 * (1 - 0.08 - 0.025) - 100 * (1 - 0.12), result.ProfitPerCycle, 6);
+        // Nine plants per plot, charged on every plot; wheat's bonus city is Martlock,
+        // so Bridgewatch gets no +10% and focus moves to the seed return.
+        Assert.Equal(16 * IslandCalculator.PlantsPerPlot * 3, result.FocusCost);
+        Assert.Equal(4.5 * IslandCalculator.PlantsPerPlot * (1 + 20 * 0.02), result.Yield, 6);
+        Assert.Equal(9 * 100, result.SeedCost, 6);
+        Assert.Equal(result.Yield * 200 * (1 - 0.08 - 0.025) - 9 * 100 * (1 - 0.60 - 0.59), result.ProfitPerCycle, 6);
         Assert.Equal(result.ProfitPerCycle * 24d / 22d, result.ProfitPerDay, 6);
         Assert.Equal(result.ProfitPerDay * 3, result.TotalIslandProfit, 6);
     }
@@ -42,7 +45,12 @@ public sealed class IslandTransportTests
             "T3_FARM_WHEAT_SEED", "Bridgewatch", true, 0, 1, 0, Prices));
         Assert.False(noFocus.FocusAvailable);
         Assert.Equal(0, noFocus.FocusCost);
-        Assert.Equal(4.5 * 1.10, noFocus.Yield, 6); // 10% planting bonus in the island city
+        // No +10% in Bridgewatch: wheat is boosted in Martlock.
+        Assert.Equal(4.5 * IslandCalculator.PlantsPerPlot, noFocus.Yield, 6);
+
+        var bonusCity = IslandCalculator.Calculate(new IslandInput(
+            "T3_FARM_WHEAT_SEED", "Martlock", true, 0, 1, 30_000, Prices, IslandCity: "Martlock"));
+        Assert.Equal(4.5 * IslandCalculator.PlantsPerPlot * 1.10, bonusCity.Yield, 6);
     }
 
     [Fact]

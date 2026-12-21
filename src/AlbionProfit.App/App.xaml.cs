@@ -30,9 +30,9 @@ public partial class App : Application
     {
         base.OnStartup(e);
         // A silent upgrade can close this instance; ask Windows to bring it back,
-        // but not after crashes/hangs/patches/reboots (those would bypass the
-        // opt-in start-at-login setting). RESTART_NO_CRASH|NO_HANG|NO_PATCH|NO_REBOOT.
-        RegisterApplicationRestart(null, 1 | 2 | 4 | 8);
+        // but not after crashes, hangs or reboots. RESTART_NO_PATCH is deliberately
+        // NOT set: a silent upgrade should restore the app after the patch completes.
+        RegisterApplicationRestart(null, 1 | 2 | 8);
 
         _singleInstanceMutex = new Mutex(true, @"Global\" + InstanceName, out var createdNew);
         if (!createdNew)

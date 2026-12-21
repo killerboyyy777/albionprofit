@@ -49,7 +49,7 @@ public sealed class Wave7LifecycleTests
     public void RestartRegistrationExcludesCrashHangPatchAndReboot()
     {
         var app = Source("App.xaml.cs");
-        Assert.Contains("RegisterApplicationRestart(null, 1 | 2 | 4 | 8)", app);
+        Assert.Contains("RegisterApplicationRestart(null, 1 | 2 | 8)", app);
         Assert.DoesNotContain("RegisterApplicationRestart(null, 0)", app);
     }
 
