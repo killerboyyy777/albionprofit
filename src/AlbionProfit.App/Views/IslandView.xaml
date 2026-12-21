@@ -8,6 +8,26 @@
             <Label Content="City" Margin="18,0,0,0" Style="{StaticResource FormLabelStyle}" />
             <ComboBox Width="140" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Cities}" SelectedItem="{Binding City}" />
+            <Label Content="Buy city" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+            <ComboBox Width="130" Style="{StaticResource FormComboBoxStyle}"
+                      ToolTip="City whose order book prices seeds and feed"
+                      ItemsSource="{Binding Cities}" SelectedItem="{Binding BuyCity}" />
+            <Label Content="Sell city" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+            <ComboBox Width="130" Style="{StaticResource FormComboBoxStyle}"
+                      ToolTip="City whose order book prices the harvest"
+                      ItemsSource="{Binding Cities}" SelectedItem="{Binding SellCity}" />
+            <Label Content="Buy" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+            <ComboBox Width="100" Style="{StaticResource FormComboBoxStyle}"
+                      ToolTip="Instant fills an ask; Order posts a bid"
+                      ItemsSource="{Binding Channels}" SelectedItem="{Binding BuyChannel}" />
+            <Label Content="Sell" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+            <ComboBox Width="100" Style="{StaticResource FormComboBoxStyle}"
+                      ToolTip="Instant fills a bid; Order posts an ask"
+                      ItemsSource="{Binding Channels}" SelectedItem="{Binding SellChannel}" />
+            <CheckBox Margin="10,0,0,0" Content="Premium worm ×2"
+                      ToolTip="Wiki says Premium gives 2 earthworms per seed; off by default"
+                      IsChecked="{Binding PremiumDoublesEarthworms}"
+                      VerticalAlignment="Center" Foreground="{StaticResource SolidColorBrush.Text.1}" />
             <CheckBox Margin="12,0,0,0" Content="Water" IsChecked="{Binding Watered}"
                       VerticalAlignment="Center" Foreground="{StaticResource SolidColorBrush.Text.1}" />
             <Label Content="Spec level" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />

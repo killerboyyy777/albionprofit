@@ -84,19 +84,28 @@ public sealed class BlackMarketViewModel : INotifyPropertyChanged
             return;
         }
 
+        var account = AppServices.Account;
+        var profile = AppServices.ActiveCharacter ?? new CharacterProfile();
+        var channels = TradePreferences.Channels(profile, account, "Black Market");
+        var cities = TradePreferences.Cities(profile, "Black Market");
+        if (!profile.CalculatorCities.ContainsKey("Black Market"))
+            cities = new CityPair("Caerleon", "Black Market");
+
         Status = "Scanning snapshot and orderbooks…";
         try
         {
             var results = await AppServices.BlackMarket.ScanAsync(
-                AppServices.Account.Server, ids, AppServices.Account,
-                AppServices.ActiveCharacter ?? new CharacterProfile(),
+                account.Server, ids, account, profile,
                 AppServices.TimePerFlip, TimeSpan.FromMinutes(10),
-                AppServices.FlipFilters, default).ConfigureAwait(true);
+                AppServices.FlipFilters, default, channels, cities).ConfigureAwait(true);
 
             Rows.Clear();
             foreach (var row in results.Where(row => row.IsAllowed)) Rows.Add(row);
             RowsView.Refresh();
-            Status = $"{Rows.Count} instant flips · orderbook used where the snapshot was old";
+            var ages = Rows.Where(row => row.PriceAge.HasValue)
+                .Select(row => row.PriceAge!.Value).ToArray();
+            var age = ages.Length == 0 ? "" : $" · oldest price {ages.Max().TotalMinutes:0} min";
+            Status = $"{Rows.Count} instant flips · orderbook used where the snapshot was old{age}";
         }
         catch (Exception exception)
         {

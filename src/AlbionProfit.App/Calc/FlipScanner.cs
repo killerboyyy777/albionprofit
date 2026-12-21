@@ -30,10 +30,18 @@ public sealed class FlipScanner
         TimeSpan timePerAction,
         FlipFilterOptions? filters = null,
         int topN = 100,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        MarketChannelPair? channels = null)
     {
         var options = filters ?? new FlipFilterOptions();
+        var effective = channels ?? new MarketChannelPair(
+            MarketChannel.Instant,
+            gesture == ExitGesture.PostSellOrder ? MarketChannel.Order : MarketChannel.Instant);
+        var exitGesture = effective.Sell == MarketChannel.Order
+            ? ExitGesture.PostSellOrder : ExitGesture.FillBuyOrder;
+
         var locations = buyCities.Concat(sellCities).Distinct(StringComparer.Ordinal).ToArray();
+        // Quality 4 is a genuine tradeable quality and stays in the scan universe.
         var qualities = new[] { 1, 2, 3, 4, 5 };
 
         var quotes = await _store.GetQuotesAsync(server, itemIds, locations, qualities, cancellationToken)
@@ -44,6 +52,8 @@ public sealed class FlipScanner
         foreach (var itemId in itemIds)
         {
             if (!_catalog.Items.TryGetValue(itemId, out var item)) continue;
+            // @4 is not a real enchantment level; its quotes are unreliable. Sourced P2.
+            if (item.Enchantment >= 4 || itemId.Contains("@4", StringComparison.Ordinal)) continue;
             var category = ProfileCategories.For(item.Category, item.Id);
             var tierCap = profile.TierCaps.GetValueOrDefault(category, options.DefaultTierCap);
             var enchantCap = profile.EnchantCaps.GetValueOrDefault(category, options.DefaultEnchantCap);
@@ -53,7 +63,7 @@ public sealed class FlipScanner
                 foreach (var buyCity in buyCities)
                 {
                     if (!byKey.TryGetValue(MarketQuote.KeyFor(itemId, buyCity, quality), out var buyQuote)
-                        || buyQuote.SellPriceMin <= 0)
+                        || buyQuote.SellPriceMin <= 0 && buyQuote.BuyPriceMax <= 0)
                         continue;
 
                     foreach (var sellCity in sellCities)
@@ -61,21 +71,23 @@ public sealed class FlipScanner
                         if (!byKey.TryGetValue(MarketQuote.KeyFor(itemId, sellCity, quality), out var sellQuote))
                             continue;
 
-                        var sellPrice = gesture == ExitGesture.FillBuyOrder
-                            ? sellQuote.BuyPriceMax
-                            : sellQuote.SellPriceMin;
-                        var sellAt = gesture == ExitGesture.FillBuyOrder
-                            ? sellQuote.BuyPriceMaxAt
-                            : sellQuote.SellPriceMinAt;
-                        if (sellPrice <= 0) continue;
+                        var buyPrice = ChannelPricing.PriceFor(effective.Buy, true,
+                            buyQuote.SellPriceMin, buyQuote.BuyPriceMax);
+                        var sellPrice = ChannelPricing.PriceFor(effective.Sell, false,
+                            sellQuote.SellPriceMin, sellQuote.BuyPriceMax);
+                        var buyAt = effective.Buy == MarketChannel.Instant
+                            ? buyQuote.SellPriceMinAt : buyQuote.BuyPriceMaxAt;
+                        var sellAt = effective.Sell == MarketChannel.Instant
+                            ? sellQuote.BuyPriceMaxAt : sellQuote.SellPriceMinAt;
+                        if (buyPrice <= 0 || sellPrice <= 0) continue;
 
                         candidates.Add(new Candidate(
                             itemId, buyCity, sellCity, quality,
-                            buyQuote.SellPriceMin, sellPrice,
-                            buyQuote.SellPriceMinAt, sellAt,
+                            buyQuote, sellQuote, buyPrice, sellPrice,
+                            buyAt, sellAt,
                             item.Tier, item.Enchantment, category,
                             tierCap, enchantCap,
-                            sellPrice - (double)buyQuote.SellPriceMin));
+                            sellPrice - buyPrice));
                     }
                 }
             }
@@ -95,6 +107,11 @@ public sealed class FlipScanner
             history.TryGetValue(MarketQuote.KeyFor(candidate.ItemId, candidate.SellCity, candidate.Quality),
                 out var sellStats);
 
+            var buyFresh = Pick(candidate.BuyQuote, candidate.BuyPrice, candidate.BuyAt, now, options.MaxPriceAge);
+            var sellFresh = Pick(candidate.SellQuote, candidate.SellPrice, candidate.SellAt, now, options.MaxPriceAge);
+            var live = string.Equals(buyFresh.Source, "live", StringComparison.Ordinal)
+                       || string.Equals(sellFresh.Source, "live", StringComparison.Ordinal);
+
             var input = new FlipInput
             {
                 ItemId = candidate.ItemId,
@@ -103,8 +120,9 @@ public sealed class FlipScanner
                 Quality = candidate.Quality,
                 BuyPrice = candidate.BuyPrice,
                 SellPrice = candidate.SellPrice,
-                BuyPriceAt = candidate.BuyAt,
-                SellPriceAt = candidate.SellAt,
+                BuyPriceAt = buyFresh.AsOf,
+                SellPriceAt = sellFresh.AsOf,
+                PriceSource = live ? "live" : "snapshot",
                 Volume7d = Math.Max(buyStats?.Volume ?? 0, sellStats?.Volume ?? 0),
                 Median7d = (buyStats?.Median ?? 0) > 0 ? buyStats!.Median : (sellStats?.Median ?? 0),
                 SellMedian7d = (sellStats?.Median ?? 0) > 0 ? sellStats!.Median : null,
@@ -113,7 +131,7 @@ public sealed class FlipScanner
                 Category = candidate.Category,
                 Premium = profile.Premium,
                 TaxRate = profile.Premium ? Math.Min(account.DefaultTaxRate, 0.04) : account.DefaultTaxRate,
-                Gesture = gesture,
+                Gesture = exitGesture,
                 TimePerAction = timePerAction,
                 TierCap = candidate.TierCap,
                 EnchantCap = candidate.EnchantCap,
@@ -125,11 +143,27 @@ public sealed class FlipScanner
         return results.OrderByDescending(result => result.NetProfit).ToArray();
     }
 
+    /// <summary>
+    /// A captured order wins while it is inside the freshness window; otherwise the
+    /// cached snapshot is used and the result carries the age for the status line.
+    /// </summary>
+    private static FreshPrice Pick(MarketQuote quote, long price, DateTimeOffset? at,
+        DateTimeOffset now, TimeSpan maxAge)
+    {
+        var live = quote.Source == QuoteSource.Live
+            ? new FreshPrice(price, at, "live")
+            : new FreshPrice(0, null, "live");
+        var snapshot = new FreshPrice(price, at, "snapshot");
+        return PriceFreshness.Pick(now, maxAge, live, snapshot);
+    }
+
     private sealed record Candidate(
         string ItemId,
         string BuyCity,
         string SellCity,
         int Quality,
+        MarketQuote BuyQuote,
+        MarketQuote SellQuote,
         long BuyPrice,
         long SellPrice,
         DateTimeOffset? BuyAt,

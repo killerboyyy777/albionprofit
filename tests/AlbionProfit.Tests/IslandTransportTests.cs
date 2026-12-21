@@ -26,7 +26,8 @@ public sealed class IslandTransportTests
         // so Bridgewatch gets no +10% and focus moves to the seed return.
         // At spec 20 watering costs 1000 - 875 * 20/100 = 825 focus per plant.
         Assert.Equal(IslandCalculator.WaterFocusPerPlant(20) * IslandCalculator.PlantsPerPlot * 3, result.FocusCost, 6);
-        Assert.Equal(4.5 * IslandCalculator.PlantsPerPlot * (1 + 20 * 0.02), result.Yield, 6);
+        // Farming spec no longer multiplies produce; it only drives watering focus.
+        Assert.Equal(4.5 * IslandCalculator.PlantsPerPlot, result.Yield, 6);
         Assert.Equal(9 * 100, result.SeedCost, 6);
         // Watered wheat returns 1.40 seeds per seed (0.60 base + 0.80 watering bonus).
         Assert.Equal(result.Yield * 200 * (1 - 0.08 - 0.025) - 9 * 100 * (1 - 1.40), result.ProfitPerCycle, 6);
@@ -63,7 +64,12 @@ public sealed class IslandTransportTests
             Plots: 1, FocusPool: 30_000, Prices));
 
         Assert.True(result.IsPasture);
-        Assert.Equal(24d / 22d, result.CyclesPerDay);
+        // Animals grow in 44h; Premium halves that to 22h and doubles cycles/day.
+        Assert.Equal(24d / IslandCatalog.AnimalGrowthHours, result.CyclesPerDay);
+        var premium = IslandCalculator.Calculate(new IslandInput(
+            "T4_FARM_OX_BABY", "Bridgewatch", Watered: false, FarmingSpec: 0,
+            Plots: 1, FocusPool: 30_000, Prices, Premium: true));
+        Assert.Equal(2 * result.CyclesPerDay, premium.CyclesPerDay, 6);
         Assert.Equal(9 * 10000 * (1 - 0.08 - 0.025) - 8000 - 500, result.ProfitPerCycle, 6);
         Assert.Equal(result.ProfitPerCycle * result.CyclesPerDay, result.ProfitPerDay, 6);
     }
@@ -109,6 +115,46 @@ public sealed class IslandTransportTests
         var broke = TransportCalculator.Calculate(Route(budget: 50));
         Assert.Equal(0, broke.Quantity);
         Assert.False(broke.BudgetOk);
+    }
+
+    // --- sourced transport corrections ---
+
+    [Fact]
+    public void TransportReportsRequiredWeightFromRealUnitWeight()
+    {
+        var result = TransportCalculator.Calculate(Route(weight: 0.51, carry: 5.1));
+        Assert.Equal(10, result.Quantity);
+        Assert.Equal(10 * 0.51, result.RequiredWeight, 6);
+        Assert.Equal(0.51, result.WeightPerUnit, 6);
+    }
+
+    [Fact]
+    public void TransportRoundsFeesUpOncePerOrder()
+    {
+        var route = new TransportRoute("A", "B", "T4_CLOTH", 1, 10, 1, 3, 1000,
+            false, true, TimeSpan.FromHours(1), 1);
+        var result = TransportCalculator.Calculate(route);
+        Assert.Equal(Math.Ceiling(3d * 10 * 0.08), result.Tax);
+        Assert.Equal(Math.Ceiling(3d * 10 * 0.025), result.SetupFee);
+        Assert.Equal(23, result.NetProfit);
+    }
+
+    [Fact]
+    public void TransportTaxRateCannotBeZeroOrFreeForm()
+    {
+        var route = new TransportRoute("A", "B", "T4_CLOTH", 1, 10, 1, 3, 1000,
+            false, false, TimeSpan.FromHours(1), 1, TaxRate: 0);
+        Assert.Equal(Math.Ceiling(3d * 10 * 0.08), TransportCalculator.Calculate(route).Tax);
+        Assert.Equal(0.08, TransportTax.Clamp(false, 0));
+        Assert.Equal(0.04, TransportTax.Clamp(true, 0.08));
+    }
+
+    [Fact]
+    public void TransportSellChannelOrderChargesTheSetupFee()
+    {
+        var route = new TransportRoute("A", "B", "T4_CLOTH", 1, 10, 1, 3, 1000,
+            false, false, TimeSpan.FromHours(1), 1, SellChannel: MarketChannel.Order);
+        Assert.Equal(Math.Ceiling(3d * 10 * 0.025), TransportCalculator.Calculate(route).SetupFee);
     }
 }
 

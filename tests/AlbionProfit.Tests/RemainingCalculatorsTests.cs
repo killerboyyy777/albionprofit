@@ -90,8 +90,11 @@ public sealed class RemainingCalculatorsTests
         Assert.Equal(10, result.Batch);
         Assert.Equal(320 * 0.1125 / 10d, result.NutritionPerUnit, 6);
         Assert.Equal(CraftingCalculator.Calculate(Input("T4_POTION_HEAL"), data).CostPerUnit, result.CostPerUnit, 6);
-        Assert.Equal(3000 * 0.92 - result.CostPerUnit, result.MarginBm, 6);
-        Assert.Equal(2500 * (0.92 - FlipCalculator.SetupFeeRate) - result.CostPerUnit, result.MarginCity, 6);
+        var (bmTax, bmSetup) = FlipCalculator.Fees(3000, 0.08, 0);
+        Assert.Equal(3000 - bmTax - bmSetup - result.CostPerUnit, result.MarginBm, 6);
+        // Default channels are Instant, so the posted-order setup fee does not apply.
+        var (cityTax, citySetup) = FlipCalculator.Fees(2500, 0.08, 0);
+        Assert.Equal(2500 - cityTax - citySetup - result.CostPerUnit, result.MarginCity, 6);
     }
 
     [Fact]
@@ -104,7 +107,9 @@ public sealed class RemainingCalculatorsTests
         }, data);
 
         Assert.Equal("T4_PLANKS", result.MissingMaterial); // refined inputs stay as leaves
-        Assert.Equal(320 * 0.1125 * 8 / 100 / result.Batch, result.CostPerUnit, 6); // station fee only
+        // Station fee is charged once on the whole order then divided across the batch.
+        Assert.Equal(Math.Ceiling(320 * 0.1125 * 8 / 100d * result.Batch) / result.Batch,
+            result.CostPerUnit, 6);
     }
 
     [Fact]

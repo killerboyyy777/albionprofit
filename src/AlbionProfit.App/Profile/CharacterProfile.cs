@@ -11,6 +11,9 @@ public sealed class AccountSettings
     public bool Premium { get; set; }
 
     public double DefaultTaxRate { get; set; } = 0.08;
+
+    /// <summary>Global defaults; a character/calculator may override either side.</summary>
+    public MarketChannelPair Channels { get; set; } = MarketChannelPair.Default;
 }
 
 /// <summary>
@@ -105,6 +108,12 @@ public sealed class CharacterProfile
     public Dictionary<string, int> LaborerCounts { get; set; } = new(StringComparer.Ordinal);
 
     public Dictionary<string, string> LearnedPreferences { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>Per-calculator channel overrides (keyed by module name).</summary>
+    public Dictionary<string, MarketChannelPair> CalculatorChannels { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>Per-calculator buy/sell city overrides (keyed by module name).</summary>
+    public Dictionary<string, CityPair> CalculatorCities { get; set; } = new(StringComparer.Ordinal);
 }
 
 public sealed record ProfileState(

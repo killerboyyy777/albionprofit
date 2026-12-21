@@ -20,7 +20,9 @@ public sealed record Opportunity(
     int RequiredLaborerSlots = 0,
     int Quality = 1,
     string Origin = "",
-    IReadOnlyDictionary<string, long>? RequiredMaterialQuantities = null)
+    IReadOnlyDictionary<string, long>? RequiredMaterialQuantities = null,
+    double? ActualProfit = null,
+    string? ProfitBasis = null)
 {
     public double AgeHours(DateTimeOffset now) => Math.Max(0, (now - DataAsOf).TotalHours);
 }

@@ -167,10 +167,26 @@ public sealed class DealScanner : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             _lastScan = at;
             Scans++;
-            var opportunities = await _collector(cancellationToken).ConfigureAwait(false);
+            var collected = await _collector(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             var character = AppServices.Sessions?.CurrentCharacter ?? "";
             var rules = _rules(character);
+
+            // Estimated and actual profit sit side by side whenever the character has
+            // a real buy and sell for the item; modules that already supplied an actual
+            // basis keep theirs.
+            var opportunities = new List<Opportunity>(collected.Count);
+            foreach (var entry in collected)
+            {
+                if (entry.ActualProfit is not null || string.IsNullOrWhiteSpace(character))
+                {
+                    opportunities.Add(entry);
+                    continue;
+                }
+                var (actual, basis) = await OpportunityCollector.LookupActualAsync(
+                    character, entry.ItemId, cancellationToken).ConfigureAwait(false);
+                opportunities.Add(actual is null ? entry : entry with { ActualProfit = actual, ProfitBasis = basis });
+            }
 
             foreach (var opportunity in opportunities)
             {

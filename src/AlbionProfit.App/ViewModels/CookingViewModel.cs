@@ -12,6 +12,8 @@ namespace AlbionProfit.App.ViewModels;
 
 public sealed class CookingViewModel : INotifyPropertyChanged
 {
+    private const string CalculatorName = "Cooking";
+
     private string _itemId = "";
     private string _city = "Bridgewatch";
     private bool _focus;
@@ -21,6 +23,7 @@ public sealed class CookingViewModel : INotifyPropertyChanged
     private int _specLevel;
     private CookingResult? _result;
     private string _cheapestCity = "";
+    private string _basisLabel = "Snapshot estimate only - no actual trades recorded.";
     private string _status = "Pick a meal or potion and calculate.";
     private bool _statusIsError;
 
@@ -28,7 +31,7 @@ public sealed class CookingViewModel : INotifyPropertyChanged
     {
         // Auto is the default; the view's Daily % box remains a manual override.
         DailyBonus = AlbionProfit.App.Calc.DailyBonus.Auto(DateTimeOffset.UtcNow);
-        foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
+        foreach (var city in CraftingCalculator.CraftCities(AodpOptions.DefaultLocations)) Cities.Add(city);
         foreach (var id in AppServices.CraftCatalog.Batches.Keys.OrderBy(id => id, StringComparer.Ordinal))
             Items.Add(id);
         ItemId = Items.FirstOrDefault() ?? "";
@@ -55,6 +58,7 @@ public sealed class CookingViewModel : INotifyPropertyChanged
 
     public double Fee { get => _fee; set => SetProperty(ref _fee, value); }
 
+    /// <summary>Effective spec: consolidated spec value or mastery plus sibling nodes.</summary>
     public int SpecLevel { get => _specLevel; set => SetProperty(ref _specLevel, value); }
 
     public CookingResult? Result
@@ -69,6 +73,13 @@ public sealed class CookingViewModel : INotifyPropertyChanged
 
     /// <summary>True when a material price is absent, so the view hides derived costs and margins.</summary>
     public bool HasMissingPrice => Result?.MissingMaterial is not null;
+
+    /// <summary>Snapshot estimate beside any captured actual buy/sell basis for this item.</summary>
+    public string BasisLabel
+    {
+        get => _basisLabel;
+        private set => SetProperty(ref _basisLabel, value);
+    }
 
     public string CheapestCity
     {
@@ -110,37 +121,80 @@ public sealed class CookingViewModel : INotifyPropertyChanged
     private async Task CalculateAsync()
     {
         if (string.IsNullOrWhiteSpace(ItemId)) return;
+        var profile = AppServices.ActiveCharacter;
+        var server = AppServices.Account.Server;
+        var cities = profile is null ? CityPair.Default(City) : TradePreferences.Cities(profile, CalculatorName);
+        var channels = profile is null
+            ? AppServices.Account.Channels
+            : TradePreferences.Channels(profile, AppServices.Account, CalculatorName);
+        var craftCity = string.IsNullOrWhiteSpace(cities.Buy) ? City : cities.Buy;
+        City = craftCity;
+
         var item = AppServices.Catalog.Items.GetValueOrDefault(ItemId);
         var category = ProfileCategories.For(item?.Category, ItemId);
-        var spec = SpecLevel > 0 ? SpecLevel : AppServices.ActiveCharacter?.SpecLevels.GetValueOrDefault(category, 0) ?? 0;
+        var spec = SpecLevel > 0 ? SpecLevel : profile?.SpecLevels.GetValueOrDefault(category, 0) ?? 0;
         var materials = AppServices.CraftCatalog.ResolveTree(ItemId).Select(line => line.Id).Distinct().ToArray();
-        var prices = await SnapshotPrices.LoadAsync(AppServices.Market, AppServices.Account.Server, materials, City).ConfigureAwait(true);
-        var sell = await SnapshotPrices.LoadAsync(AppServices.Market, AppServices.Account.Server, [ItemId]).ConfigureAwait(true);
-        var bm = await SnapshotPrices.BuyOrderAsync(AppServices.Market, AppServices.Account.Server, ItemId, "Black Market").ConfigureAwait(true);
+        var prices = await PricedAsync(materials, craftCity, channels.Buy, true).ConfigureAwait(true);
+        var sell = await PricedAsync([ItemId], cities.Sell, channels.Sell, false).ConfigureAwait(true);
+        var bm = await PricedAsync([ItemId], CraftingCalculator.BlackMarketCity, channels.Sell, false)
+            .ConfigureAwait(true);
         var best = double.MaxValue;
         var bestCity = "";
-        foreach (var city in Cities)
+        foreach (var city in CraftingCalculator.CraftCities(Cities))
         {
-            var cityPrices = await SnapshotPrices.LoadAsync(AppServices.Market, AppServices.Account.Server, materials, city).ConfigureAwait(true);
-            var candidate = CraftingCalculator.Calculate(Input(ItemId, cityPrices, spec, city), AppServices.CraftCatalog);
+            var cityPrices = await PricedAsync(materials, city, channels.Buy, true).ConfigureAwait(true);
+            var candidate = CraftingCalculator.Calculate(Input(ItemId, cityPrices, spec, city, channels), AppServices.CraftCatalog);
             if (candidate.MissingMaterial is not null) continue; // incomplete costs must not win
             var cost = candidate.CostPerUnit;
             if (cost < best) { best = cost; bestCity = city; }
         }
 
-        Result = CookingCalculator.Calculate(Input(ItemId, prices, spec, City) with
+        Result = CookingCalculator.Calculate(Input(ItemId, prices, spec, craftCity, channels) with
         {
             CitySellPrice = sell.GetValueOrDefault(ItemId),
-            BmBuyPrice = bm
+            BmBuyPrice = bm.GetValueOrDefault(ItemId)
         }, AppServices.CraftCatalog);
         CheapestCity = bestCity;
+        var actual = await ActualBasisAsync(profile).ConfigureAwait(true);
+        BasisLabel = BasisText(actual, prices.Values.Sum(), sell.GetValueOrDefault(ItemId));
         if (Result.MissingMaterial is not null)
             SetStatusError($"No price for {Result.MissingMaterial}.");
         else
             Status = $"Batch of {Result.Batch}.";
     }
 
-    private CraftInput Input(string id, IReadOnlyDictionary<string, long> prices, int spec, string city) => new()
+    private async Task<IReadOnlyDictionary<string, long>> PricedAsync(
+        IReadOnlyList<string> ids, string city, MarketChannel channel, bool isBuy)
+    {
+        if (ids.Count == 0) return new Dictionary<string, long>(StringComparer.Ordinal);
+        var server = AppServices.Account.Server;
+        var asks = await SnapshotPrices.LoadAsync(AppServices.Market, server, ids, city).ConfigureAwait(true);
+        var bids = await SnapshotPrices.BuyOrdersAsync(AppServices.Market, server, ids, city).ConfigureAwait(true);
+        return ids.Distinct(StringComparer.Ordinal).ToDictionary(
+            id => id,
+            id => ChannelPricing.PriceFor(channel, isBuy,
+                asks.GetValueOrDefault(id), bids.GetValueOrDefault(id)),
+            StringComparer.Ordinal);
+    }
+
+    private async Task<ActualBasis> ActualBasisAsync(CharacterProfile? profile)
+    {
+        if (profile is null || string.IsNullOrWhiteSpace(profile.Name) || AppServices.ActualTrades is null)
+            return new ActualBasis(null, null, 0, 0);
+        var trades = await AppServices.ActualTrades.ListAsync(profile.Name, ItemId).ConfigureAwait(true);
+        return ActualCostBasis.From(trades);
+    }
+
+    private static string BasisText(ActualBasis actual, double estimatedBuy, long estimatedSell)
+    {
+        if (!actual.HasBuy && !actual.HasSell) return "Snapshot estimate only - no actual trades recorded.";
+        string Format(double? price) => price is > 0 ? price.Value.ToString("N0") : "n/a";
+        return $"Estimated buy {estimatedBuy:N0} / sell {estimatedSell:N0}; "
+               + $"actual buy {Format(actual.BuyPrice)} / sell {Format(actual.SellPrice)}.";
+    }
+
+    private CraftInput Input(string id, IReadOnlyDictionary<string, long> prices, int spec, string city,
+        MarketChannelPair channels) => new()
     {
         ItemId = id,
         City = city,
@@ -150,6 +204,10 @@ public sealed class CookingViewModel : INotifyPropertyChanged
         FeePer100Nutrition = Fee,
         SpecLevel = spec,
         Premium = AppServices.Premium,
+        // The account's configured rate flows through; the calculator applies the
+        // 4% premium cap and the posted-order setup fee from Channels.
+        TaxRate = AppServices.Account.DefaultTaxRate,
+        Channels = channels,
         Refining = false,
         MaterialPrices = prices,
         JournalCity = city

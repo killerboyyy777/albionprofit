@@ -9,12 +9,15 @@ public sealed class TradeEventHandler
     private readonly EventStore _store;
     private readonly JournalService _journal;
     private readonly CharacterSessionTracker _sessions;
+    private readonly ActualTradeStore? _actuals;
 
-    public TradeEventHandler(EventStore store, JournalService journal, CharacterSessionTracker sessions)
+    public TradeEventHandler(EventStore store, JournalService journal, CharacterSessionTracker sessions,
+        ActualTradeStore? actuals = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _journal = journal ?? throw new ArgumentNullException(nameof(journal));
         _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
+        _actuals = actuals;
     }
 
     public async Task HandleAsync(TradeEvent trade)
@@ -34,6 +37,13 @@ public sealed class TradeEventHandler
             stamped.SessionId, stamped.ItemId, stamped.Quantity, realized, 0,
             $"{stamped.Kind}{(stamped.MailId.Length > 0 ? $" mail {stamped.MailId}" : "")}"))
             .ConfigureAwait(false);
+
+        // Captured trades with a known direction become the actual cost basis.
+        if (_actuals is not null && stamped.Kind is "purchase" or "sale")
+            await _actuals.AddAsync(new ActualTrade(0, stamped.Timestamp, stamped.Character,
+                stamped.ItemId, stamped.Kind == "purchase" ? "buy" : "sell", stamped.Quantity,
+                stamped.PricePerUnit, "", AlbionProfit.App.Calc.MarketChannel.Instant, "captured"))
+                .ConfigureAwait(false);
     }
 }
 

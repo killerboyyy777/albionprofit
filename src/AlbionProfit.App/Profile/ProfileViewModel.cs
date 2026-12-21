@@ -3,8 +3,10 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows.Input;
+using AlbionProfit.App.Calc;
 using AlbionProfit.App.Common;
 using AlbionProfit.App.Data;
+using AlbionProfit.App.Journal;
 using AlbionProfit.App.Services;
 
 namespace AlbionProfit.App.Profile;
@@ -22,21 +24,92 @@ public sealed class CategorySetting
     public int LaborerCount { get; set; }
 }
 
+/// <summary>One calculator's editable channel/city row on the Profile tab.</summary>
+public sealed class CalculatorTradeSetting : INotifyPropertyChanged
+{
+    private string _calculator = "";
+    private string _hint = "";
+    private MarketChannel _buyChannel = MarketChannel.Instant;
+    private MarketChannel _sellChannel = MarketChannel.Instant;
+    private string _buyCity = "";
+    private string _sellCity = "";
+
+    public string Calculator
+    {
+        get => _calculator;
+        set => Set(ref _calculator, value);
+    }
+
+    public string Hint
+    {
+        get => _hint;
+        set => Set(ref _hint, value);
+    }
+
+    public MarketChannel BuyChannel
+    {
+        get => _buyChannel;
+        set => Set(ref _buyChannel, value);
+    }
+
+    public MarketChannel SellChannel
+    {
+        get => _sellChannel;
+        set => Set(ref _sellChannel, value);
+    }
+
+    public string BuyCity
+    {
+        get => _buyCity;
+        set => Set(ref _buyCity, value);
+    }
+
+    public string SellCity
+    {
+        get => _sellCity;
+        set => Set(ref _sellCity, value);
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+}
+
 public sealed class ProfileViewModel : INotifyPropertyChanged
 {
+    /// <summary>Calculator keys shared with the module catalog and the calculator views.</summary>
+    public static readonly string[] TradeCalculators =
+        ["Flipper", "Black Market", "Sniper", "Crafting", "Refining", "Cooking",
+         "Enchanting", "Laborers", "Island", "Transport"];
+
     private readonly ProfileStore _store;
     private readonly IGameinfoIdentityResolver? _identityResolver;
+    private readonly Func<ActualTradeStore> _actualTrades;
     private CharacterProfile? _activeCharacter;
     private string _newCharacterName = "";
     private string _statusMessage = "";
+    private string _newTradeItemId = "";
+    private string _newTradeSide = "buy";
+    private string _newTradeCity = "";
+    private long _newTradeQuantity = 1;
+    private long _newTradeUnitPrice;
+    private MarketChannel _newTradeChannel = MarketChannel.Instant;
 
     public ProfileViewModel(
         ProfileStore store,
         ProfileState state,
-        IGameinfoIdentityResolver? identityResolver = null)
+        IGameinfoIdentityResolver? identityResolver = null,
+        Func<ActualTradeStore>? actualTrades = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _identityResolver = identityResolver;
+        // Default to the app singleton; tests inject a store in a temporary file.
+        _actualTrades = actualTrades ?? (() => AppServices.ActualTrades);
         Account = state.Account;
 
         // Share the store's list so runtime-added characters are visible everywhere.
@@ -47,6 +120,8 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
         AddCharacterCommand = new RelayCommand(AddCharacterAsync);
         ResolveIdentityCommand = new RelayCommand(ResolveIdentityAsync,
             _ => ActiveCharacter is not null && _identityResolver is not null);
+        AddActualTradeCommand = new RelayCommand(AddActualTradeAsync);
+        RefreshActualTradesCommand = new RelayCommand(RefreshActualTradesAsync);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -76,6 +151,42 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
     public ObservableCollection<CharacterProfile> Characters { get; }
 
     public ObservableCollection<CategorySetting> Categories { get; } = [];
+
+    /// <summary>Global default buy/sell channels live on the account, not on a character.</summary>
+    public ObservableCollection<CalculatorTradeSetting> CalculatorTrades { get; } = [];
+
+    /// <summary>Short, most-recent-first view of manual trades for the active character/item.</summary>
+    public ObservableCollection<ActualTrade> RecentActualTrades { get; } = [];
+
+    public IReadOnlyList<MarketChannel> ChannelOptions { get; } = Enum.GetValues<MarketChannel>();
+
+    public IReadOnlyList<string> SideOptions { get; } = ["buy", "sell"];
+
+    public MarketChannel GlobalBuyChannel
+    {
+        get => Account.Channels.Buy;
+        set
+        {
+            if (Account.Channels.Buy == value) return;
+            var previous = Account.Channels;
+            Account.Channels = new MarketChannelPair(value, previous.Sell);
+            OnPropertyChanged();
+            FollowGlobalChannelChange(previous);
+        }
+    }
+
+    public MarketChannel GlobalSellChannel
+    {
+        get => Account.Channels.Sell;
+        set
+        {
+            if (Account.Channels.Sell == value) return;
+            var previous = Account.Channels;
+            Account.Channels = new MarketChannelPair(previous.Buy, value);
+            OnPropertyChanged();
+            FollowGlobalChannelChange(previous);
+        }
+    }
 
     public CharacterProfile? ActiveCharacter
     {
@@ -147,11 +258,54 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
         set => SetProperty(ref _statusMessage, value);
     }
 
+    // ---- Manual actual trade entry ----
+
+    public string NewTradeItemId
+    {
+        get => _newTradeItemId;
+        set => SetProperty(ref _newTradeItemId, value);
+    }
+
+    public string NewTradeSide
+    {
+        get => _newTradeSide;
+        set => SetProperty(ref _newTradeSide, value);
+    }
+
+    public long NewTradeQuantity
+    {
+        get => _newTradeQuantity;
+        set => SetProperty(ref _newTradeQuantity, value);
+    }
+
+    public long NewTradeUnitPrice
+    {
+        get => _newTradeUnitPrice;
+        set => SetProperty(ref _newTradeUnitPrice, value);
+    }
+
+    /// <summary>Empty falls back to the active character's city when the trade is recorded.</summary>
+    public string NewTradeCity
+    {
+        get => _newTradeCity;
+        set => SetProperty(ref _newTradeCity, value);
+    }
+
+    public MarketChannel NewTradeChannel
+    {
+        get => _newTradeChannel;
+        set => SetProperty(ref _newTradeChannel, value);
+    }
+
     public ICommand SaveCommand { get; }
 
     public ICommand AddCharacterCommand { get; }
 
     public ICommand ResolveIdentityCommand { get; }
+
+    public ICommand AddActualTradeCommand { get; }
+
+    public ICommand RefreshActualTradesCommand { get; }
 
     private void SetActiveCharacter(CharacterProfile? character, bool persist)
     {
@@ -162,6 +316,11 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(ActiveCharacter));
             OnPropertyChanged(nameof(MaterialsJson)); // repopulate the editor for the new character
             RefreshCategories();
+            RefreshCalculatorTrades();
+            NewTradeCity = character?.City ?? "";
+            // Session tracker can switch from a capture thread; start the observable
+            // refresh on the dispatcher so the collection is only touched on the UI thread.
+            _ = RefreshActualTradesAsync();
         });
         if (persist && character is not null)
             _ = AppServices.Sessions.ManualSwitchAsync(character.Name);
@@ -181,6 +340,139 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
                 SpecLevel = _activeCharacter.SpecLevels.GetValueOrDefault(category, 0),
                 LaborerCount = _activeCharacter.LaborerCounts.GetValueOrDefault(category, 0)
             });
+        }
+    }
+
+    private void RefreshCalculatorTrades()
+    {
+        CalculatorTrades.Clear();
+        var character = _activeCharacter;
+        if (character is null) return;
+        foreach (var key in TradeCalculators)
+        {
+            var channels = TradePreferences.Channels(character, Account, key);
+            var cities = key == "Island"
+                ? TradePreferences.IslandCities(character, key, character.City)
+                : TradePreferences.Cities(character, key);
+            CalculatorTrades.Add(new CalculatorTradeSetting
+            {
+                Calculator = key,
+                BuyChannel = channels.Buy,
+                SellChannel = channels.Sell,
+                BuyCity = cities.Buy,
+                SellCity = cities.Sell,
+                Hint = key == "Island"
+                    ? "The island starts from its own city by default."
+                    : $"Defaults to {character.City}."
+            });
+        }
+    }
+
+    /// <summary>
+    /// A global channel edit only moves rows that were still following the old global
+    /// value; explicit per-character overrides stay untouched.
+    /// </summary>
+    private void FollowGlobalChannelChange(MarketChannelPair previous)
+    {
+        var current = Account.Channels;
+        foreach (var row in CalculatorTrades)
+        {
+            if (row.BuyChannel == previous.Buy && row.SellChannel == previous.Sell)
+            {
+                row.BuyChannel = current.Buy;
+                row.SellChannel = current.Sell;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Copies the edited rows into a character's override dictionaries. A row still
+    /// matching its default has its key removed, so later global or character changes
+    /// keep applying instead of being frozen by a written-out default. SaveAsync applies
+    /// this under the profile gate to both the live character and the snapshot it saves.
+    /// </summary>
+    public void ApplyTradePreferenceOverrides(CharacterProfile character)
+    {
+        ArgumentNullException.ThrowIfNull(character);
+        character.CalculatorChannels ??= new Dictionary<string, MarketChannelPair>(StringComparer.Ordinal);
+        character.CalculatorCities ??= new Dictionary<string, CityPair>(StringComparer.Ordinal);
+        var global = Account.Channels;
+        // Island reaches its own city; here that is the character's island city field.
+        var defaultCities = CityPair.Default(character.City);
+        foreach (var row in CalculatorTrades)
+        {
+            var channels = new MarketChannelPair(row.BuyChannel, row.SellChannel);
+            if (channels == global) character.CalculatorChannels.Remove(row.Calculator);
+            else character.CalculatorChannels[row.Calculator] = channels;
+
+            var cities = new CityPair(row.BuyCity ?? "", row.SellCity ?? "");
+            if (cities == defaultCities) character.CalculatorCities.Remove(row.Calculator);
+            else character.CalculatorCities[row.Calculator] = cities;
+        }
+    }
+
+    public async Task AddActualTradeAsync()
+    {
+        var character = ActiveCharacter;
+        if (character is null)
+        {
+            StatusMessage = "Add a character before recording an actual trade.";
+            return;
+        }
+
+        var itemId = NewTradeItemId.Trim();
+        if (itemId.Length == 0)
+        {
+            StatusMessage = "Enter an item id to record an actual trade.";
+            return;
+        }
+        var side = (NewTradeSide ?? "").Trim().ToLowerInvariant();
+        if (side is not ("buy" or "sell"))
+        {
+            StatusMessage = "Trade side must be buy or sell.";
+            return;
+        }
+        if (NewTradeQuantity <= 0)
+        {
+            StatusMessage = "Quantity must be greater than zero.";
+            return;
+        }
+        if (NewTradeUnitPrice <= 0)
+        {
+            StatusMessage = "Unit price must be greater than zero.";
+            return;
+        }
+
+        var city = string.IsNullOrWhiteSpace(NewTradeCity) ? character.City : NewTradeCity.Trim();
+        var trade = new ActualTrade(0, DateTimeOffset.UtcNow, character.Name, itemId, side,
+            NewTradeQuantity, NewTradeUnitPrice, city, NewTradeChannel, "manual");
+        try
+        {
+            await _actualTrades().AddAsync(trade).ConfigureAwait(true);
+            StatusMessage = $"Recorded {side} {NewTradeQuantity} × {itemId} @ {NewTradeUnitPrice} ({city}).";
+            await RefreshActualTradesAsync().ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            StatusMessage = $"Could not record trade: {exception.Message}";
+        }
+    }
+
+    public async Task RefreshActualTradesAsync()
+    {
+        RecentActualTrades.Clear();
+        var character = ActiveCharacter;
+        var itemId = NewTradeItemId.Trim();
+        if (character is null || itemId.Length == 0) return;
+        try
+        {
+            var trades = await _actualTrades().ListAsync(character.Name, itemId).ConfigureAwait(true);
+            foreach (var trade in trades.Take(8))
+                RecentActualTrades.Add(trade);
+        }
+        catch (Exception)
+        {
+            // Showing recent trades is optional; a failed read must not hide the add result.
         }
     }
 
@@ -205,26 +497,38 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
 
     private async Task SaveAsync()
     {
-        if (_activeCharacter is null) return;
+        var character = _activeCharacter;
+        if (character is null) return;
         // Apply every edit under the shared profile gate, then persist a detached copy.
         // Both run under the save gate so a capture snapshot taken earlier cannot
         // overwrite these TierCaps/Spec edits with a stale whole-row upsert.
         await ProfileStateAccess.SerializeSaveAsync(async () =>
         {
-            var snapshot = ProfileStateAccess.SnapshotAfter(_activeCharacter, () =>
+            var snapshot = ProfileStateAccess.SnapshotAfter(character, () =>
             {
                 foreach (var setting in Categories)
                 {
-                    _activeCharacter.TierCaps[setting.Category] = setting.TierCap;
-                    _activeCharacter.EnchantCaps[setting.Category] = setting.EnchantCap;
+                    character.TierCaps[setting.Category] = setting.TierCap;
+                    character.EnchantCaps[setting.Category] = setting.EnchantCap;
                     // Zero means "not learned"; writing it as a real level would make the
                     // hot set treat every category as unlearned and skip every item.
                     if (setting.SpecLevel > 0)
-                        _activeCharacter.SpecLevels[setting.Category] = setting.SpecLevel;
+                        character.SpecLevels[setting.Category] = setting.SpecLevel;
                     else
-                        _activeCharacter.SpecLevels.Remove(setting.Category);
-                    _activeCharacter.LaborerCounts[setting.Category] = setting.LaborerCount;
+                        character.SpecLevels.Remove(setting.Category);
+                    character.LaborerCounts[setting.Category] = setting.LaborerCount;
                 }
+                ApplyTradePreferenceOverrides(character);
+            });
+            // The shared clone helper does not carry the per-calculator dictionaries.
+            // Copy them off the live character (including keys the Profile tab does not
+            // edit) so the whole-row upsert does not silently drop saved overrides.
+            ProfileStateAccess.Apply(() =>
+            {
+                snapshot.CalculatorChannels = new Dictionary<string, MarketChannelPair>(
+                    character.CalculatorChannels, StringComparer.Ordinal);
+                snapshot.CalculatorCities = new Dictionary<string, CityPair>(
+                    character.CalculatorCities, StringComparer.Ordinal);
             });
 
             await _store.SaveAccountAsync(Account).ConfigureAwait(true);
@@ -233,7 +537,7 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
         await AppServices.RebindServerAsync(Account.Server).ConfigureAwait(true);
         AppServices.RefreshHotSet();
         AppServices.Sessions?.NotifyCharacterUpdated();
-        StatusMessage = $"Saved {_activeCharacter.Name} ({Account.Server}).";
+        StatusMessage = $"Saved {character.Name} ({Account.Server}).";
     }
 
     private async Task AddCharacterAsync()

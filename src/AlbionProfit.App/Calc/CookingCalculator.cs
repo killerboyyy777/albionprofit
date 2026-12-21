@@ -20,11 +20,13 @@ public static class CookingCalculator
         var craft = CraftingCalculator.Calculate(input, data);
         var batch = craft.Batch;
         var itemValue = data.ItemValues.GetValueOrDefault(input.ItemId);
-        var nutrition = itemValue * 0.1125;
-        var tax = input.Premium ? Math.Min(input.TaxRate, 0.04) : input.TaxRate;
-        var marginCity = input.CitySellPrice > 0
-            ? input.CitySellPrice * (1d - tax - FlipCalculator.SetupFeeRate) - craft.CostPerUnit : 0;
-        var marginBm = input.BmBuyPrice > 0 ? input.BmBuyPrice * (1d - tax) - craft.CostPerUnit : 0;
+        var nutrition = itemValue * CraftingCalculator.StationFeeRate;
+
+        // The shared engine already applies tax, the posted-order setup fee and the
+        // missing-material guard. Reusing its margins keeps cooking and crafting identical.
+        var marginsSuppressed = craft.MissingMaterial is not null;
+        var marginCity = marginsSuppressed ? 0 : craft.MarginCity;
+        var marginBm = marginsSuppressed ? 0 : craft.MarginBm;
 
         return new CookingResult(
             input.ItemId, batch, nutrition, batch > 0 ? nutrition / batch : nutrition,

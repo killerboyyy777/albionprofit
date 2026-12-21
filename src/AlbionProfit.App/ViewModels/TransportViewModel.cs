@@ -14,8 +14,15 @@ namespace AlbionProfit.App.ViewModels;
 
 public sealed class TransportViewModel : INotifyPropertyChanged
 {
-    private string _fromCity = "Bridgewatch";
+    private const string ModuleKey = "Transport";
+    private const string AllTargets = "All (ranked)";
+
+    private string _buyCity = "Bridgewatch";
+    private string _sellCity = AllTargets;
+    private MarketChannel _buyChannel = MarketChannel.Instant;
+    private MarketChannel _sellChannel = MarketChannel.Instant;
     private string _itemId = "T4_CLOTH";
+    private string _mountPreset = "None";
     private double _carryWeight = 400;
     private double _budget = 1_000_000;
     private bool _postSellOrder = true;
@@ -28,7 +35,15 @@ public sealed class TransportViewModel : INotifyPropertyChanged
 
     public TransportViewModel()
     {
-        foreach (var city in AodpOptions.DefaultLocations) Cities.Add(city);
+        foreach (var city in AodpOptions.DefaultLocations)
+        {
+            Cities.Add(city);
+            BuyCities.Add(city);
+            SellCities.Add(city);
+        }
+        SellCities.Add(AllTargets);
+        foreach (var channel in new[] { MarketChannel.Instant, MarketChannel.Order }) Channels.Add(channel);
+        foreach (var preset in CarryCapacity.Mounts.Keys) MountPresets.Add(preset);
         foreach (var id in AppServices.Catalog.Items.Keys.OrderBy(id => id, StringComparer.Ordinal).Take(300)) Items.Add(id);
         CalculateCommand = new RelayCommand(CalculateAsync);
         MarkTakenCommand = new RelayCommand(
@@ -68,6 +83,11 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         {
             CarryWeight = profile.CarryWeight;
             Budget = profile.Budget;
+            BuyCity = TradePreferences.Cities(profile, ModuleKey).Buy;
+            SellCity = TradePreferences.Cities(profile, ModuleKey).Sell;
+            var channels = TradePreferences.Channels(profile, AppServices.Account, ModuleKey);
+            BuyChannel = channels.Buy;
+            SellChannel = channels.Sell;
         }
         finally
         {
@@ -101,9 +121,24 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>Persist a per-calculator trade preference without touching the caps.</summary>
+    private void PersistTradePreference(Action<CharacterProfile> apply)
+    {
+        if (_refreshingProfile) return;
+        PersistProfileValue(apply);
+    }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public ObservableCollection<string> Cities { get; } = [];
+
+    public ObservableCollection<string> BuyCities { get; } = [];
+
+    public ObservableCollection<string> SellCities { get; } = [];
+
+    public ObservableCollection<MarketChannel> Channels { get; } = [];
+
+    public ObservableCollection<string> MountPresets { get; } = [];
 
     public ObservableCollection<string> Items { get; } = [];
 
@@ -117,9 +152,63 @@ public sealed class TransportViewModel : INotifyPropertyChanged
 
     public ICommand MarkPlacedCommand { get; }
 
-    public string FromCity { get => _fromCity; set => SetProperty(ref _fromCity, value); }
+    /// <summary>Source (buy) city.</summary>
+    public string BuyCity
+    {
+        get => _buyCity;
+        set
+        {
+            if (!SetProperty(ref _buyCity, value)) return;
+            PersistTradePreference(profile => profile.CalculatorCities[ModuleKey] = new CityPair(value, _sellCity));
+        }
+    }
+
+    /// <summary>Target (sell) city; "All (ranked)" keeps the original multi-target scan.</summary>
+    public string SellCity
+    {
+        get => _sellCity;
+        set
+        {
+            if (!SetProperty(ref _sellCity, value)) return;
+            PersistTradePreference(profile => profile.CalculatorCities[ModuleKey] = new CityPair(_buyCity, value));
+        }
+    }
+
+    public MarketChannel BuyChannel
+    {
+        get => _buyChannel;
+        set
+        {
+            if (!SetProperty(ref _buyChannel, value)) return;
+            PersistTradePreference(profile => profile.CalculatorChannels[ModuleKey] = new MarketChannelPair(value, _sellChannel));
+        }
+    }
+
+    public MarketChannel SellChannel
+    {
+        get => _sellChannel;
+        set
+        {
+            if (!SetProperty(ref _sellChannel, value)) return;
+            PersistTradePreference(profile => profile.CalculatorChannels[ModuleKey] = new MarketChannelPair(_buyChannel, value));
+        }
+    }
+
+    /// <summary>Legacy alias for the source city.</summary>
+    public string FromCity { get => _buyCity; set => BuyCity = value; }
 
     public string ItemId { get => _itemId; set => SetProperty(ref _itemId, value); }
+
+    /// <summary>Mount preset: capacity = base 50 kg + bag + mount.</summary>
+    public string MountPreset
+    {
+        get => _mountPreset;
+        set
+        {
+            if (!SetProperty(ref _mountPreset, value)) return;
+            CarryWeight = CarryCapacity.BaseKg + CarryCapacity.For(value);
+        }
+    }
 
     public double CarryWeight
     {
@@ -182,29 +271,63 @@ public sealed class TransportViewModel : INotifyPropertyChanged
 
     private async Task CalculateAsync()
     {
-        // DefaultLocations already contains "Black Market"; exclude it here so it is
-        // appended exactly once, and never build a Black-Market-to-Black-Market route.
-        var targets = Cities.Where(city => city != FromCity && city != "Black Market").ToList();
-        if (!string.Equals(FromCity, "Black Market", StringComparison.Ordinal))
+        // The editable caps CarryWeight, Budget and the gesture/city choices all
+        // feed the same calculator; the unit weight now comes from the dataset.
+        // A single target city narrows the scan; the default keeps the ranked scan.
+        var targets = string.Equals(SellCity, AllTargets, StringComparison.Ordinal)
+            ? Cities.Where(city => city != BuyCity && city != "Black Market").ToList()
+            : [SellCity];
+        if (!string.Equals(BuyCity, "Black Market", StringComparison.Ordinal)
+            && !targets.Contains("Black Market", StringComparer.Ordinal))
             targets.Add("Black Market");
         // One quote query for the origin and every destination, sliced in memory.
-        var cities = targets.Concat([FromCity]).Distinct(StringComparer.Ordinal).ToArray();
+        var cities = targets.Concat([BuyCity]).Distinct(StringComparer.Ordinal).ToArray();
         var pricesByCity = await SnapshotPrices.LoadByCityAsync(
             AppServices.Market, AppServices.Account.Server, [ItemId], cities).ConfigureAwait(true);
-        var buyPrice = pricesByCity.GetValueOrDefault(MarketQuote.KeyFor(ItemId, FromCity, 1));
-        var bmBuy = await SnapshotPrices.BuyOrderAsync(
-            AppServices.Market, AppServices.Account.Server, ItemId, "Black Market").ConfigureAwait(true);
+
+        // Real unit weight from the dataset's @weight, not a guessed value of one.
+        var weightPerUnit = ItemWeights.KgPerUnit(ItemId);
+        // Captured trades give an actual cost basis where available; otherwise we
+        // label the result as a snapshot estimate.
+        var character = AppServices.ActiveCharacter?.Name ?? "";
+        var actual = character.Length == 0
+            ? []
+            : await AppServices.ActualTrades.ListAsync(character, ItemId).ConfigureAwait(true);
+        var actualBuy = actual.FirstOrDefault(trade => trade.Side == "buy")?.UnitPrice ?? 0;
+        var buyAsk = pricesByCity.GetValueOrDefault(MarketQuote.KeyFor(ItemId, BuyCity, 1));
+        var buyBid = await SnapshotPrices.BuyOrderAsync(
+            AppServices.Market, AppServices.Account.Server, ItemId, BuyCity).ConfigureAwait(true);
+        var buyPrice = ChannelPricing.PriceFor(BuyChannel, true, buyAsk, buyBid);
+        var basis = actualBuy > 0 ? "actual cost basis" : "snapshot estimate";
+        if (actualBuy > 0) buyPrice = actualBuy;
+
         var results = new List<TransportResult>();
         foreach (var target in targets)
         {
-            var sellPrice = target == "Black Market"
-                ? bmBuy
-                : pricesByCity.GetValueOrDefault(MarketQuote.KeyFor(ItemId, target, 1));
+            if (string.Equals(target, BuyCity, StringComparison.Ordinal)) continue;
+            long sellPrice;
+            if (string.Equals(target, "Black Market", StringComparison.Ordinal))
+            {
+                // Black Market has no posted orders: fill its standing buy order.
+                sellPrice = await SnapshotPrices.BuyOrderAsync(
+                    AppServices.Market, AppServices.Account.Server, ItemId, "Black Market").ConfigureAwait(true);
+            }
+            else
+            {
+                var ask = pricesByCity.GetValueOrDefault(MarketQuote.KeyFor(ItemId, target, 1));
+                var bid = await SnapshotPrices.BuyOrderAsync(
+                    AppServices.Market, AppServices.Account.Server, ItemId, target).ConfigureAwait(true);
+                // Instant exit fills the best buy order (BuyPriceMax); posting a sell
+                // order competes with the lowest ask (SellPriceMin), as FlipScanner does.
+                sellPrice = ChannelPricing.PriceFor(SellChannel, false, ask, bid);
+            }
+
             var route = new TransportRoute(
-                FromCity, target, ItemId, buyPrice, sellPrice, 1, CarryWeight, Budget,
-                AppServices.Premium, target != "Black Market" && PostSellOrder,
-                TimeSpan.FromHours(Math.Max(0.01, TripHours)), RiskWeight);
-            var result = TransportCalculator.Calculate(route);
+                BuyCity, target, ItemId, buyPrice, sellPrice, weightPerUnit, CarryWeight, Budget,
+                AppServices.Premium, SellChannel == MarketChannel.Order,
+                TimeSpan.FromHours(Math.Max(0.01, TripHours)), RiskWeight,
+                BuyChannel: BuyChannel, SellChannel: SellChannel);
+            var result = TransportCalculator.Calculate(route) with { Basis = basis };
             if (result.Quantity > 0) results.Add(result);
         }
 
@@ -212,11 +335,12 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         var hidden = 0;
         foreach (var result in results.OrderByDescending(result => result.NetProfit))
         {
-            var capital = result.Quantity * (double) buyPrice;
+            var capital = result.Quantity * (double)buyPrice;
             var candidate = new Opportunity("Transport", "haul", result.ItemId, result.To,
                 result.NetProfit, capital > 0 ? result.NetProfit / capital * 100 : 0,
                 result.SilverPerHour, result.RiskWeight, 2, DateTimeOffset.UtcNow, 1,
-                (long) Math.Max(0, capital), RequiredWeight: result.Quantity);
+                (long) Math.Max(0, capital), RequiredWeight: result.RequiredWeight,
+                ActualProfit: actualBuy > 0 ? result.NetProfit : null, ProfitBasis: basis);
             if (!AppServices.Doability.Evaluate(candidate, AppServices.ActiveCharacter ?? new CharacterProfile(), AppServices.ActiveCharacter?.Filters).Allowed)
             {
                 hidden++;
@@ -227,7 +351,8 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         RowsView.Refresh();
         (MarkTakenCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (MarkPlacedCommand as RelayCommand)?.RaiseCanExecuteChanged();
-        Status = $"{Rows.Count} routes · {ItemId}" + (hidden > 0 ? $" · {hidden} hidden" : "");
+        Status = $"{Rows.Count} routes · {ItemId} · {weightPerUnit:0.00} kg/unit · {basis}" +
+                 (hidden > 0 ? $" · {hidden} hidden" : "");
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

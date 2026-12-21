@@ -4,6 +4,10 @@ using AlbionProfit.App.Data;
 
 namespace AlbionProfit.App.Calc;
 
+/// <summary>
+/// One recipe edge. Refundable follows the dump's maxreturnamount: a trailing 0 means
+/// the material is consumed outright and never returned by the resource return rate.
+/// </summary>
 public sealed record MaterialLine(string Id, long Count, bool Refundable);
 
 public sealed record JournalTier(double Cap, double Npc);
@@ -17,6 +21,13 @@ public sealed class CraftCatalog
     private static readonly Regex RefinedPattern = new(
         @"^T\d_(METALBAR|PLANKS|LEATHER|CLOTH|STONEBLOCK)(?:_LEVEL\d)?(?:@\d)?$",
         RegexOptions.Compiled);
+
+    /// <summary>
+    /// Configurable assumption: the bundled recipe map omits the T8 heal/energy batches.
+    /// The sourced cooking table lists potion batches as 5 or 10, with T8 heal/energy in
+    /// the 10-unit group; seed that value until the dumped recipe is confirmed in game.
+    /// </summary>
+    private static readonly string[] MissingCookingBatches = ["T8_POTION_HEAL", "T8_POTION_ENERGY"];
 
     private CraftCatalog(
         IReadOnlyDictionary<string, IReadOnlyList<MaterialLine>> recipes,
@@ -93,6 +104,21 @@ public sealed class CraftCatalog
 
     public static bool IsRefined(string itemId) => RefinedPattern.IsMatch(itemId);
 
+    /// <summary>
+    /// Cooking ivs missing from craft metadata are backfilled by the ItemCatalog item
+    /// values that seeded <c>values</c> above. A leftover non-positive value is removed
+    /// so the calculator labels the station fee as excluded instead of fabricating one.
+    /// </summary>
+    private static void BackfillCookingValues(
+        IDictionary<string, double> values, IEnumerable<string> cookingKeys)
+    {
+        foreach (var id in cookingKeys)
+        {
+            if (values.TryGetValue(id, out var value) && value > 0) continue;
+            if (values.TryGetValue(id, out _)) values.Remove(id);
+        }
+    }
+
     public static async Task<CraftCatalog> LoadAsync(
         DatasetRepository repository, ItemCatalog items, CancellationToken cancellationToken = default)
     {
@@ -120,7 +146,10 @@ public sealed class CraftCatalog
                         if (material.ValueKind != JsonValueKind.Array || material.GetArrayLength() < 2) continue;
                         var id = material[0].GetString();
                         if (string.IsNullOrEmpty(id)) continue;
-                        materials.Add(new MaterialLine(id, ReadLong(material[1]), IsRefined(id)));
+                        // A third element of 0 is @maxreturnamount=0 in the dump: that
+                        // ingredient is consumed outright and gets no RRR refund.
+                        var returnable = material.GetArrayLength() < 3 || ReadLong(material[2]) != 0;
+                        materials.Add(new MaterialLine(id, ReadLong(material[1]), returnable));
                     }
                 }
                 recipes[entry.Name] = materials;
@@ -130,7 +159,12 @@ public sealed class CraftCatalog
         var batches = new Dictionary<string, int>(StringComparer.Ordinal);
         if (recipeDoc.RootElement.TryGetProperty("batch", out var batchObject))
             foreach (var entry in batchObject.EnumerateObject()) batches[entry.Name] = (int)ReadLong(entry.Value);
+        foreach (var id in MissingCookingBatches)
+            if (!batches.ContainsKey(id)) batches[id] = 10;
 
+        // Craft metadata leaves ~44 cooking keys without iv. The journal/ao-bin-dumps
+        // item values already seed `values`; make the backfill explicit so a missing
+        // craft iv can never hide a fee that is known from the item catalogue.
         var values = new Dictionary<string, double>(items.ItemValues, StringComparer.Ordinal);
         var focus = new Dictionary<string, double>(StringComparer.Ordinal);
         var specialty = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -141,13 +175,16 @@ public sealed class CraftCatalog
             foreach (var entry in metaItems.EnumerateObject())
             {
                 if (entry.Value.ValueKind != JsonValueKind.Object) continue;
-                if (TryDouble(entry.Value, "iv", out var iv)) values[entry.Name] = iv;
+                // A zero iv is unknown, not free; let the seeded item value stand.
+                if (TryDouble(entry.Value, "iv", out var iv) && iv > 0) values[entry.Name] = iv;
                 if (TryDouble(entry.Value, "fc", out var fc)) focus[entry.Name] = fc;
                 if (TryText(entry.Value, "bc", out var city)) specialty[entry.Name] = city;
                 if (TryText(entry.Value, "jb", out var journal)) branch[entry.Name] = journal;
                 if (TryDouble(entry.Value, "ff", out var factor)) fameFactor[entry.Name] = factor;
             }
         }
+
+        BackfillCookingValues(values, batches.Keys);
 
         var tiers = new Dictionary<int, JournalTier>();
         if (journalDoc.RootElement.TryGetProperty("tiers", out var tierObject))
@@ -239,23 +276,32 @@ public sealed class CraftCatalog
     }
 
     /// <summary>
-    /// Expands gear recipes but keeps refined inputs as purchased leaves: each recipe level
-    /// applies its own RRR to its direct inputs. Refining marks the root's direct inputs refundable.
+    /// Expands gear recipes but keeps refined inputs as purchased leaves. Every ingredient
+    /// carries the dump's maxreturnamount flag, so cooking ingredients get RRR just like
+    /// refined ones while a trailing 0 (artefacts, tokens, avalonian energy) never does.
+    /// A material used both ways is marked non-refundable for the whole line: crediting
+    /// RRR on a non-returnable unit would overstate profit.
     /// </summary>
     public IReadOnlyList<MaterialLine> ResolveTree(string itemId, bool refining = false)
     {
         var totals = new Dictionary<string, long>(StringComparer.Ordinal);
-        var refundable = new HashSet<string>(StringComparer.Ordinal);
+        var returnableCounts = new Dictionary<string, long>(StringComparer.Ordinal);
         var stack = new HashSet<string>(StringComparer.Ordinal);
 
-        void Visit(string id, long multiplier, bool isRoot = false, bool markInputs = false)
+        void Add(string id, long count, bool returnable)
+        {
+            totals[id] = totals.GetValueOrDefault(id) + count;
+            if (returnable) returnableCounts[id] = returnableCounts.GetValueOrDefault(id) + count;
+        }
+
+        void Visit(string id, long multiplier, bool returnable, bool isRoot = false, bool markInputs = false)
         {
             if (multiplier <= 0 || !stack.Add(id)) return;
             var refined = IsRefined(id);
+            var effective = returnable || markInputs;
             if (!isRoot && refined)
             {
-                totals[id] = totals.GetValueOrDefault(id) + multiplier;
-                refundable.Add(id);
+                Add(id, multiplier, effective);
                 stack.Remove(id);
                 return;
             }
@@ -268,21 +314,18 @@ public sealed class CraftCatalog
             }
             if (Recipes.TryGetValue(id, out var materials) && materials.Count > 0)
                 foreach (var material in materials)
-                {
-                    if (markInputs) refundable.Add(material.Id);
-                    Visit(material.Id, checked(multiplier * material.Count), markInputs: markInputs && !refined);
-                }
+                    Visit(material.Id, checked(multiplier * material.Count), material.Refundable,
+                        markInputs: markInputs && !refined);
             else
-            {
-                totals[id] = totals.GetValueOrDefault(id) + multiplier;
-                if (markInputs) refundable.Add(id);
-            }
+                Add(id, multiplier, effective);
             stack.Remove(id);
         }
 
-        Visit(itemId, 1, isRoot: true, markInputs: refining);
-        return totals.Select(entry => new MaterialLine(entry.Key, entry.Value,
-            refundable.Contains(entry.Key) || IsRefined(entry.Key))).ToArray();
+        Visit(itemId, 1, returnable: true, isRoot: true, markInputs: refining);
+        return totals
+            .Select(entry => new MaterialLine(entry.Key, entry.Value,
+                returnableCounts.TryGetValue(entry.Key, out var count) && count == entry.Value))
+            .ToArray();
     }
 
     private static long ReadLong(JsonElement element) => element.ValueKind switch

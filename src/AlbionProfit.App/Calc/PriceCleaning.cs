@@ -74,7 +74,9 @@ public sealed class PriceCleaner
             : lastDaily is > 0 ? (lastDaily.Value, "daily")
             : avg7 is > 0 ? (avg7.Value, "7d")
             : (0L, "missing");
-        var cap = normal > 0 ? (long)Math.Floor(normal * HardCapMultiple) : long.MaxValue;
+        // Black Market bids are legitimately above city normals; the scanner applies a
+        // BM-specific cap when reading orderbooks, so do not truncate them here.
+        var cap = long.MaxValue;
         var capped = value > cap;
         return new CleanPrice(Math.Min(value, cap), normal, Spike(value, normal), null, false, capped, $"bm-{source}");
     }

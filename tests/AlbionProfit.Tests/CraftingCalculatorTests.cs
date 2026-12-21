@@ -97,7 +97,8 @@ public sealed class CraftingCalculatorTests
         var result = CraftingCalculator.Calculate(Input("T4_2H_BOW") with { FeePer100Nutrition = 8 }, craft);
 
         Assert.True(result.FeeKnown);
-        Assert.Equal(512 * 0.1125 * 8 / 100d, result.StationFee, 6);
+        // Fee is per unit × batch, rounded up once on the order (4.608 -> 5).
+        Assert.Equal(5d, result.StationFee, 6);
     }
 
     [Fact]
@@ -141,8 +142,9 @@ public sealed class CraftingCalculatorTests
         var (_, craft) = await LoadAsync(NewDir());
         var result = CraftingCalculator.Calculate(Input("T4_CLOTH"), craft);
 
-        // 200 refineable units * 22.5 fame / 3600 cap = 1 book; 5000 - 1000 = 4000
-        Assert.Equal(4000, result.JournalProfit);
+        // 200 refundable units * 22.5 fame / 3600 cap = 1 book; full 5000 pays 8%
+        // sales tax (400) and the empty journal costs min(1000 market, 2000 NPC).
+        Assert.Equal(3600, result.JournalProfit);
     }
 
     [Fact]

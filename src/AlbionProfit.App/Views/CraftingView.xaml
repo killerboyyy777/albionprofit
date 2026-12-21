@@ -41,12 +41,16 @@
                 <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding DailyBonus}" />
                 <Label Content="Hideout %" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding HideoutBonus}" />
+                <Label Content="Hideout quality %" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding HideoutQualityBonus}" />
                 <Label Content="Fee per 100 nutrition" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding FeePer100Nutrition}" />
                 <Label Content="Spec level" Margin="10,0,0,0" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Width="60" Style="{StaticResource FormTextBoxStyle}" Text="{Binding SpecLevel}" />
             </WrapPanel>
             <TextBlock Margin="0,8,0,0" Style="{StaticResource StatusTextStyle}" Text="{Binding Status}" />
+            <TextBlock Margin="0,4,0,0" Style="{StaticResource ModuleDescriptionStyle}"
+                       Text="{Binding BasisLabel}" />
         </StackPanel>
 
         <Grid Margin="0,14,0,0">

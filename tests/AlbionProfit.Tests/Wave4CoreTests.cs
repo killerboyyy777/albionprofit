@@ -134,7 +134,7 @@ public sealed class Wave4CoreTests
     public void ProfileSaveNotifiesCharacterUpdatedAfterPersisting()
     {
         var source = Source("Profile", "ProfileViewModel.cs");
-        var save = Body(source, "private async Task SaveAsync", 1800);
+        var save = Body(source, "private async Task SaveAsync", 4000);
         var persist = save.IndexOf("SaveCharacterAsync(snapshot)", StringComparison.Ordinal);
         var notify = save.IndexOf("NotifyCharacterUpdated()", StringComparison.Ordinal);
         Assert.True(persist > 0 && notify > persist, "the notification must follow a successful save");

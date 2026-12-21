@@ -1,5 +1,32 @@
 namespace AlbionProfit.App.Calc;
 
+/// <summary>
+/// Documented, configurable assumptions for values that still need in-game verification.
+/// The calculators in this wave read these rather than hard-coding folklore.
+/// </summary>
+public static class SourcedAssumptions
+{
+    /// <summary>No daily bonus unless the user explicitly opts in (sourced correction 12).</summary>
+    public const double DailyBonusDefaultPercent = 0;
+
+    /// <summary>Explicit 10% and 20% overrides.</summary>
+    public const double DailyBonusLowPercent = 10;
+    public const double DailyBonusHighPercent = 20;
+
+    /// <summary>The 10% bonus applies on nine days in ten; the 20% day is the tenth.</summary>
+    public const int DailyBonusCommonDaysInTen = 9;
+
+    /// <summary>BM bids are capped wider than the global 1.4× normal (correction 11).</summary>
+    public const double BlackMarketCapMultiple = 2.0;
+
+    /// <summary>
+    /// The "Black Market pays 0% tax" claim is unverified; the configured 4% (premium)
+    /// / 8% sales tax is used unless an explicit override is supplied.
+    /// </summary>
+    public const string BlackMarketTaxNote =
+        "BM tax assumed 4% with premium / 8% without (0% claim unverified).";
+}
+
 /// <summary>How the exit leg is executed: fill a standing buy order or post a sell order.</summary>
 public enum ExitGesture
 {
@@ -59,6 +86,9 @@ public sealed record FlipInput
 
     public ExitGesture Gesture { get; init; } = ExitGesture.FillBuyOrder;
 
+    /// <summary>"live" when a captured order supplied either leg, otherwise "snapshot".</summary>
+    public string PriceSource { get; init; } = "";
+
     /// <summary>Time for the whole buy-and-sell round trip, used for silver/hour.</summary>
     public TimeSpan TimePerAction { get; init; } = TimeSpan.FromSeconds(90);
 
@@ -86,7 +116,9 @@ public sealed record FlipResult(
     double Volume7d,
     double Median7d,
     bool IsAllowed,
-    string RejectReason)
+    string RejectReason,
+    string PriceSource = "snapshot",
+    TimeSpan? PriceAge = null)
 {
     public double NetRevenue => SellPrice - Tax - SetupFee;
 

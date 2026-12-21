@@ -100,16 +100,17 @@ public sealed class Wave8CraftTests
         var defaultCity = CraftingCalculator.Calculate(input, craft);
         var lymhurst = CraftingCalculator.Calculate(input with { JournalCity = "Lymhurst" }, craft);
 
-        Assert.Equal(4000d, defaultCity.JournalProfit, 6); // 5000 - 1000 minimums
-        Assert.Equal(4800d, lymhurst.JournalProfit, 6);    // 6000 - 1200 in Lymhurst
+        // Full journal pays 8% sales tax; empty costs min(market, NPC).
+        Assert.Equal(3600d, defaultCity.JournalProfit, 6); // (5000 - 400) - 1000
+        Assert.Equal(4320d, lymhurst.JournalProfit, 6);    // (6000 - 480) - 1200
         Assert.NotEqual(defaultCity.JournalProfit, lymhurst.JournalProfit);
     }
 
     [Fact]
-    public void DailyBonusAutoDefaultsToTenAndManualOverrideRemainsAvailable()
+    public void DailyBonusAutoDefaultsToZeroAndManualOverrideRemainsAvailable()
     {
-        Assert.Equal(10, DailyBonus.Auto(new DateTimeOffset(2026, 12, 21, 14, 0, 0, TimeSpan.Zero)));
-        Assert.Equal(10, DailyBonus.Auto(new DateTimeOffset(2026, 12, 21, 8, 0, 0, TimeSpan.Zero)));
+        Assert.Equal(0, DailyBonus.Auto(new DateTimeOffset(2026, 12, 21, 14, 0, 0, TimeSpan.Zero)));
+        Assert.Equal(0, DailyBonus.Auto(new DateTimeOffset(2026, 12, 21, 8, 0, 0, TimeSpan.Zero)));
         Assert.Equal(10, DailyBonus.FromSelector("10"));
         Assert.Equal(20, DailyBonus.FromSelector("20"));
     }
@@ -124,7 +125,7 @@ public sealed class Wave8CraftTests
         var cookingView = Source("Views", "CookingView.xaml");
 
         Assert.Contains("public bool HasMissingPrice", craftVm);
-        Assert.Contains("JournalCity = City", craftVm);
+        Assert.Contains("JournalCity = craftCity", craftVm);
         Assert.Contains("JournalCity = city", craftVm);
 
         Assert.Contains("public bool HasMissingPrice", cookingVm);

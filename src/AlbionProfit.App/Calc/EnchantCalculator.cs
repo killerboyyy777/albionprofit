@@ -1,5 +1,14 @@
 namespace AlbionProfit.App.Calc;
 
+/// <summary>Per-calculator channels for the enchant chain's buy and sell legs.</summary>
+public sealed record EnchantTradeOptions(
+    MarketChannel BuyChannel,
+    MarketChannel SellChannel)
+{
+    public static readonly EnchantTradeOptions Default =
+        new(MarketChannel.Instant, MarketChannel.Instant);
+}
+
 public sealed record EnchantStepResult(
     string TargetKey,
     int Level,
@@ -28,18 +37,28 @@ public static class EnchantCalculator
         IReadOnlyDictionary<string, long> prices,
         CraftCatalog data,
         bool premium,
-        double taxRate = 0.08)
+        double taxRate = 0.08,
+        EnchantTradeOptions? options = null)
     {
         var tax = premium ? Math.Min(taxRate, 0.04) : taxRate;
+        var trade = options ?? EnchantTradeOptions.Default;
+        var setupRate = ChannelPricing.SetupFeeRate(trade.SellChannel);
         data.EnchantRequirements.TryGetValue(targetKey, out var requirement);
-        var baseKnown = prices.TryGetValue(baseKey, out var basePrice);
-        var resourceKnown = requirement is null || prices.TryGetValue(requirement.ResourceId, out var resourcePrice);
-        var enchantedKnown = prices.TryGetValue(targetKey, out var enchantedPrice);
+        var baseKnown = prices.TryGetValue(baseKey, out var basePrice) && basePrice > 0;
+        var resourceKnown = requirement is null
+                            || (prices.TryGetValue(requirement.ResourceId, out var resourcePrice)
+                                && resourcePrice > 0);
+        var enchantedKnown = prices.TryGetValue(targetKey, out var enchantedPrice) && enchantedPrice > 0;
         var resourceCost = requirement is null || !resourceKnown
             ? 0
             : requirement.Count * prices.GetValueOrDefault(requirement.ResourceId);
         var known = baseKnown && resourceKnown && enchantedKnown;
-        var profit = known ? enchantedPrice * (1d - tax) - basePrice - resourceCost : 0;
+        // Sourced correction 9: each fee rounds up once; a posted sell pays the setup
+        // fee on the after-tax proceeds (multiplicative, not additive).
+        var (taxFee, setupFee) = known
+            ? FlipCalculator.Fees(enchantedPrice, tax, setupRate)
+            : (0d, 0d);
+        var profit = known ? enchantedPrice - taxFee - setupFee - basePrice - resourceCost : 0;
         var level = LevelOf(targetKey);
 
         return new EnchantStepResult(targetKey, level, requirement?.ResourceId ?? "", requirement?.Count ?? 0,
@@ -52,16 +71,20 @@ public static class EnchantCalculator
         IReadOnlyDictionary<string, long> prices,
         CraftCatalog data,
         bool premium,
-        double taxRate = 0.08)
+        double taxRate = 0.08,
+        EnchantTradeOptions? options = null)
     {
+        // Sourced correction 13: the base item's own price is required, not just the
+        // @1..@3 steps and their resources. Without it every step's cost is fabricated.
+        var baseKnown = prices.TryGetValue(baseId, out var basePrice) && basePrice > 0;
         var steps = new List<EnchantStepResult>();
-        var cost = prices.GetValueOrDefault(baseId);
+        var cost = basePrice;
         var previous = baseId;
         for (var level = 1; level <= 3; level++)
         {
             var target = $"{baseId}@{level}";
             if (!data.EnchantRequirements.ContainsKey(target)) break;
-            steps.Add(CalculateStep(previous, target, prices, data, premium, taxRate));
+            steps.Add(CalculateStep(previous, target, prices, data, premium, taxRate, options));
             cost += prices.GetValueOrDefault(data.EnchantRequirements[target].ResourceId)
                     * data.EnchantRequirements[target].Count;
             previous = target;
@@ -69,8 +92,12 @@ public static class EnchantCalculator
 
         var final = prices.GetValueOrDefault(previous);
         var tax = premium ? Math.Min(taxRate, 0.04) : taxRate;
+        var trade = options ?? EnchantTradeOptions.Default;
+        var (taxFee, setupFee) = FlipCalculator.Fees(final, tax,
+            ChannelPricing.SetupFeeRate(trade.SellChannel));
+        var allKnown = baseKnown && steps.All(step => step.PricesKnown);
         return new EnchantChainResult(baseId, steps, cost, final,
-            final * (1d - tax) - cost, steps.All(step => step.PricesKnown));
+            allKnown ? final - taxFee - setupFee - cost : 0, allKnown);
     }
 
     private static int LevelOf(string key)

@@ -1,3 +1,6 @@
+using System.Text.Json;
+using AlbionProfit.App.Data;
+
 namespace AlbionProfit.App.Calc;
 
 public sealed record TransportRoute(
@@ -13,7 +16,10 @@ public sealed record TransportRoute(
     bool PostSellOrder,
     TimeSpan TripTime,
     double RiskWeight,
-    long TeleportFee = 0);
+    long TeleportFee = 0,
+    MarketChannel BuyChannel = MarketChannel.Instant,
+    MarketChannel SellChannel = MarketChannel.Instant,
+    double? TaxRate = null);
 
 public sealed record TransportResult(
     string From,
@@ -28,7 +34,145 @@ public sealed record TransportResult(
     double RiskWeight,
     double NetAfterTeleport,
     bool BudgetOk,
-    string RejectReason);
+    string RejectReason,
+    /// <summary>quantity x weightPerUnit (kg) - the weight the haul actually needs.</summary>
+    double RequiredWeight = 0,
+    /// <summary>Unit weight used for the cap, from the dataset's @weight (kg) where known.</summary>
+    double WeightPerUnit = 0,
+    long BuyPrice = 0,
+    long SellPrice = 0,
+    MarketChannel BuyChannel = MarketChannel.Instant,
+    MarketChannel SellChannel = MarketChannel.Instant,
+    /// <summary>Profit before rounding the fees up - the estimate the snapshot basis gives.</summary>
+    double EstimatedNetProfit = 0,
+    /// <summary>"snapshot estimate" or "actual cost basis" when captured trades were used.</summary>
+    string Basis = "snapshot estimate");
+
+/// <summary>
+/// Sales tax is a fixed 8% (4% with Premium); a free-form or zero rate is never
+/// accepted - any supplied value is clamped into the legal band for the account.
+/// </summary>
+public static class TransportTax
+{
+    public const double StandardRate = 0.08;
+    public const double PremiumRate = 0.04;
+    public const double MinimumRate = 0.04;
+
+    public static double Clamp(bool premium, double? requested)
+    {
+        // Tax is a game rule, not a user input: a supplied or free-form zero is
+        // discarded in favour of the account's fixed rate.
+        return premium ? PremiumRate : StandardRate;
+    }
+}
+
+/// <summary>
+/// Carry capacity model: base character weight + bag + mount. The mount presets
+/// are documented constants - the Ox T3..T8 and Mammoth end points come from the
+/// game, the intermediate Ox values are configurable assumptions inside that range.
+/// </summary>
+public static class CarryCapacity
+{
+    /// <summary>Naked character capacity (kg).</summary>
+    public const double BaseKg = 50d;
+
+    public static readonly IReadOnlyDictionary<string, double> Mounts =
+        new Dictionary<string, double>(StringComparer.Ordinal)
+        {
+            ["None"] = 0d,
+            ["T3 Ox"] = 1503d,
+            ["T4 Ox"] = 1800d,
+            ["T5 Ox"] = 2100d,
+            ["T6 Ox"] = 2400d,
+            ["T7 Ox"] = 2800d,
+            ["T8 Ox"] = 3200d,
+            ["T8 Mammoth"] = 22521d
+        };
+
+    public static double For(string? preset) =>
+        preset is not null && Mounts.TryGetValue(preset, out var kg) ? kg : 0d;
+}
+
+/// <summary>
+/// Reads the per-item @weight (kg) values shipped in journal-items.json. The
+/// dataset is the same MIT source ItemCatalog uses; it is read once and can be
+/// replaced in tests with <see cref="Configure"/>. Tier fallbacks are documented
+/// assumptions for ids the dump does not list.
+/// </summary>
+public static class ItemWeights
+{
+    public static readonly IReadOnlyDictionary<string, double> Empty =
+        new Dictionary<string, double>(StringComparer.Ordinal);
+
+    private static IReadOnlyDictionary<string, double>? _weights;
+    private static readonly object Gate = new();
+
+    public static void Configure(IReadOnlyDictionary<string, double>? weights)
+    {
+        lock (Gate) _weights = weights ?? Empty;
+    }
+
+    public static double KgPerUnit(string itemId)
+    {
+        var weights = Current();
+        if (!string.IsNullOrEmpty(itemId) && weights.TryGetValue(itemId, out var kg) && kg > 0) return kg;
+        return FallbackKg(itemId);
+    }
+
+    private static IReadOnlyDictionary<string, double> Current()
+    {
+        if (_weights is not null) return _weights;
+        lock (Gate)
+        {
+            if (_weights is not null) return _weights;
+            _weights = Load();
+            return _weights;
+        }
+    }
+
+    private static IReadOnlyDictionary<string, double> Load()
+    {
+        try
+        {
+            var path = Path.Combine(new DatasetOptions().DataDirectory, DatasetNames.JournalItems);
+            if (!File.Exists(path)) return Empty;
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            if (!document.RootElement.TryGetProperty("weights", out var node)
+                || node.ValueKind != JsonValueKind.Object) return Empty;
+            var weights = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (var entry in node.EnumerateObject())
+                if (entry.Value.ValueKind == JsonValueKind.Number
+                    && entry.Value.TryGetDouble(out var kg) && kg > 0)
+                    weights[entry.Name] = kg;
+            return weights.Count > 0 ? weights : Empty;
+        }
+        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        {
+            // An unreadable dataset is a missing-price style state: fall back to the
+            // documented tier weights rather than guessing a weight of one.
+            return Empty;
+        }
+    }
+
+    // Assumed kg for refined resources by tier, matching the shipped @weight values
+    // (T4 0.51, T5 0.76, T6 1.14 and so on). Only used when the dump has no entry.
+    private static double FallbackKg(string id)
+    {
+        var tier = 0;
+        for (var i = 0; i + 1 < id.Length; i++)
+            if (id[i] == 'T' && char.IsDigit(id[i + 1])) { tier = id[i + 1] - '0'; break; }
+        return tier switch
+        {
+            <= 2 => 0.34,
+            3 => 0.34,
+            4 => 0.51,
+            5 => 0.76,
+            6 => 1.14,
+            7 => 1.71,
+            _ => 2.56
+        };
+    }
+}
 
 /// <summary>One haul: weight and budget cap the quantity, tax and setup fee net the profit.</summary>
 public static class TransportCalculator
@@ -36,8 +180,11 @@ public static class TransportCalculator
     public static TransportResult Calculate(TransportRoute route)
     {
         ArgumentNullException.ThrowIfNull(route);
-        var taxRate = route.Premium ? 0.04 : 0.08;
-        var feeRate = route.PostSellOrder ? FlipCalculator.SetupFeeRate : 0d;
+        var taxRate = TransportTax.Clamp(route.Premium, route.TaxRate);
+        var sellChannel = route.SellChannel == MarketChannel.Order || route.PostSellOrder
+            ? MarketChannel.Order
+            : MarketChannel.Instant;
+        var feeRate = ChannelPricing.SetupFeeRate(sellChannel);
         var reason = "";
         var quantity = 0;
 
@@ -55,13 +202,17 @@ public static class TransportCalculator
         }
 
         var gross = quantity * (route.SellPrice - (double)route.BuyPrice);
-        var tax = quantity * route.SellPrice * taxRate;
-        var fee = quantity * route.SellPrice * feeRate;
+        // Each fee is rounded UP once for the whole order, not once per unit.
+        var tax = Math.Ceiling(quantity * route.SellPrice * taxRate);
+        var fee = Math.Ceiling(quantity * route.SellPrice * feeRate);
         var net = gross - tax - fee;
         var hours = Math.Max(route.TripTime.TotalHours, 1d / 3600d);
         var budgetOk = quantity > 0 && (route.Budget <= 0 || quantity * route.BuyPrice <= route.Budget);
+        var requiredWeight = quantity * route.WeightPerUnit;
 
         return new TransportResult(route.From, route.To, route.ItemId, quantity, gross, tax, fee, net,
-            net / hours, Math.Max(0, route.RiskWeight), net - route.TeleportFee, budgetOk, reason);
+            net / hours, Math.Max(0, route.RiskWeight), net - route.TeleportFee, budgetOk, reason,
+            requiredWeight, route.WeightPerUnit, route.BuyPrice, route.SellPrice,
+            route.BuyChannel, sellChannel, gross, "snapshot estimate");
     }
 }

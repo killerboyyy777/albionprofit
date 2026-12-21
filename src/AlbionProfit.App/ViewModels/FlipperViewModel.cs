@@ -163,8 +163,13 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
                 .Where(day => day.Buy > 0 && day.Sell > 0)
                 .OrderBy(day => day.Date)
                 .ToArray();
-            var result = StabilityReplay.Replay(row.BuyPrice, row.SellPrice,
-                AppServices.Premium ? 0.04 : 0.08, days);
+            // A posted sell order pays the setup fee on the after-tax proceeds, so the
+            // replay's single "tax" rate must include it multiplicatively.
+            var taxRate = AppServices.Premium ? 0.04 : 0.08;
+            var effectiveRate = row.Gesture == ExitGesture.PostSellOrder
+                ? 1d - (1d - taxRate) * (1d - FlipCalculator.SetupFeeRate)
+                : taxRate;
+            var result = StabilityReplay.Replay(row.BuyPrice, row.SellPrice, effectiveRate, days);
             StabilityText = result.Days == 0 ? "Not enough history for a stability check"
                 : $"Profitable on {result.ProfitableDays}/{result.Days} recent days ({result.HitRate:P0})";
         }
@@ -185,23 +190,35 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
         }
 
         var profile = AppServices.ActiveCharacter ?? new CharacterProfile();
+        var account = AppServices.Account;
+        // Per-character/per-calculator choices win; the toolbar selections are the fallback.
+        var channels = TradePreferences.Channels(profile, account, "Flipper");
+        var cities = TradePreferences.Cities(profile, "Flipper");
+        if (!profile.CalculatorCities.ContainsKey("Flipper"))
+            cities = new CityPair(BuyCity, SellCity);
+        var gesture = channels.Sell == MarketChannel.Order
+            ? ExitGesture.PostSellOrder : ExitGesture.FillBuyOrder;
+
         Status = "Scanning snapshot…";
         StabilityText = "";
         try
         {
             var results = await AppServices.Flipper.ScanAsync(
-                AppServices.Account.Server, ids, [BuyCity], [SellCity],
-                AppServices.Account, profile, Gesture, AppServices.TimePerFlip,
-                AppServices.FlipFilters, cancellationToken: default).ConfigureAwait(true);
+                account.Server, ids, [cities.Buy], [cities.Sell],
+                account, profile, gesture, AppServices.TimePerFlip,
+                AppServices.FlipFilters, cancellationToken: default, channels: channels).ConfigureAwait(true);
 
             var hidden = 0;
             var allowed = new List<FlipResult>();
+            var character = AppServices.Sessions?.CurrentCharacter ?? "";
             foreach (var row in results.Where(row => row.IsAllowed))
             {
+                var (actual, basis) = await OpportunityCollector.LookupActualAsync(character, row.ItemId)
+                    .ConfigureAwait(true);
                 var candidate = new Opportunity("Flipper", "flip", row.ItemId, row.Route,
                     row.NetProfit, row.RoiPercent, row.SilverPerHour, 1, 2, DateTimeOffset.UtcNow, 1,
-                    row.BuyPrice);
-                if (!AppServices.Doability.Evaluate(candidate, AppServices.ActiveCharacter ?? new Profile.CharacterProfile(), AppServices.ActiveCharacter?.Filters).Allowed)
+                    row.BuyPrice, ActualProfit: actual, ProfitBasis: basis);
+                if (!AppServices.Doability.Evaluate(candidate, profile, profile.Filters).Allowed)
                 {
                     hidden++;
                     continue;
@@ -210,8 +227,10 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
             }
             Rows.ResetWith(allowed);
             RowsView.Refresh();
+            var freshness = PriceStatus(allowed);
             Status = $"{Rows.Count} allowed flips · {results.Count - Rows.Count} filtered out"
-                     + (hidden > 0 ? $" · {hidden} hidden by doability" : "");
+                     + (hidden > 0 ? $" · {hidden} hidden by doability" : "")
+                     + freshness;
         }
         catch (Exception exception)
         {
@@ -240,6 +259,18 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
         await AppServices.AddToWatchlistAsync(SelectedRow.ItemId, SelectedRow.BuyCity, SelectedRow.Quality)
             .ConfigureAwait(true);
         Status = $"{SelectedRow.ItemId} added to watchlist and hot set.";
+    }
+
+    /// <summary>Carries the price source and the oldest snapshot age into the status line.</summary>
+    private static string PriceStatus(IReadOnlyList<FlipResult> rows)
+    {
+        if (rows.Count == 0) return "";
+        var live = rows.Count(row => string.Equals(row.PriceSource, "live", StringComparison.Ordinal));
+        var ages = rows.Where(row => row.PriceAge.HasValue)
+            .Select(row => row.PriceAge!.Value).ToArray();
+        if (ages.Length == 0) return live > 0 ? " · live prices" : "";
+        var source = live == rows.Count ? "live" : live > 0 ? $"{live} live / snapshot" : "snapshot";
+        return $" · prices {source}, oldest {ages.Max().TotalMinutes:0} min";
     }
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)

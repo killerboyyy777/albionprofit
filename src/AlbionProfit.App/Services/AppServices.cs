@@ -56,6 +56,8 @@ public static class AppServices
 
     public static EventStore Events { get; private set; } = null!;
 
+    public static ActualTradeStore ActualTrades { get; private set; } = null!;
+
     public static TradeEventHandler TradeEvents { get; private set; } = null!;
 
     public static LootEventHandler LootEvents { get; private set; } = null!;
@@ -322,7 +324,8 @@ public static class AppServices
         RefreshHotSet();
 
         Events = new EventStore(Path.Combine(StoreDirectory, "events.db"));
-        TradeEvents = new TradeEventHandler(Events, JournalService, Sessions);
+        ActualTrades = new ActualTradeStore(Path.Combine(StoreDirectory, "actual.db"));
+        TradeEvents = new TradeEventHandler(Events, JournalService, Sessions, ActualTrades);
         LootEvents = new LootEventHandler(Events, JournalService, Sessions, itemId =>
             SnapshotPrices.LoadAsync(Market, Account.Server, [itemId]).ContinueWith(task =>
                 (double) task.Result.GetValueOrDefault(itemId), TaskScheduler.Default));

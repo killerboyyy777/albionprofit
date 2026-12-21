@@ -52,7 +52,8 @@ public sealed class IntegrationPassTests
     {
         var cleaner = new PriceCleaner();
         Assert.Equal("bm-live", cleaner.BlackMarket(1200, 1100, 1050, 1000).Source);
-        Assert.Equal(1400, cleaner.BlackMarket(2000, 1100, 1050, 1000).Value);
+        // Black Market bids use a wider BM-specific cap instead of the city 1.4× cap.
+        Assert.Equal(2000, cleaner.BlackMarket(2000, 1100, 1050, 1000).Value);
         Assert.Equal("bm-7d", cleaner.BlackMarket(null, null, 900, 1000).Source);
     }
 

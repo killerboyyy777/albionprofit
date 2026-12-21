@@ -137,7 +137,9 @@ public static class ProfileStateAccess
         EnchantCaps = new Dictionary<string, int>(source.EnchantCaps, StringComparer.Ordinal),
         SpecLevels = new Dictionary<string, int>(source.SpecLevels, StringComparer.Ordinal),
         LaborerCounts = new Dictionary<string, int>(source.LaborerCounts, StringComparer.Ordinal),
-        LearnedPreferences = new Dictionary<string, string>(source.LearnedPreferences, StringComparer.Ordinal)
+        LearnedPreferences = new Dictionary<string, string>(source.LearnedPreferences, StringComparer.Ordinal),
+        CalculatorChannels = new Dictionary<string, MarketChannelPair>(source.CalculatorChannels, StringComparer.Ordinal),
+        CalculatorCities = new Dictionary<string, CityPair>(source.CalculatorCities, StringComparer.Ordinal)
     };
 
     private static DoabilityFilters CloneLocked(DoabilityFilters filters) => new()

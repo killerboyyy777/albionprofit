@@ -22,6 +22,8 @@
                     <RowDefinition Height="32" />
                     <RowDefinition Height="32" />
                     <RowDefinition Height="32" />
+                    <RowDefinition Height="32" />
+                    <RowDefinition Height="32" />
                 </Grid.RowDefinitions>
 
                 <Label Grid.Row="0" Grid.Column="0" Content="Character" Style="{StaticResource FormLabelStyle}" />
@@ -43,11 +45,12 @@
                 <TextBox Grid.Row="2" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
                          Text="{Binding Server}" />
 
-                <Label Grid.Row="3" Grid.Column="0" Content="Premium (all characters)" Style="{StaticResource FormLabelStyle}" />
+                <Label Grid.Row="3" Grid.Column="0" Content="Premium (legacy account flag)" Style="{StaticResource FormLabelStyle}"
+                       ToolTip="Legacy only: calculators use the per-character Premium toggle below. Kept because older settings still store it." />
                 <CheckBox Grid.Row="3" Grid.Column="1" VerticalAlignment="Center"
                           IsChecked="{Binding Account.Premium}"
-                          Foreground="{StaticResource SolidColorBrush.Text.1}" Content="Active for every character"
-                          ToolTip="Account premium: applies to every character on this server account." />
+                          Foreground="{StaticResource SolidColorBrush.Text.1}" Content="Unused by calculators (legacy)"
+                          ToolTip="Legacy account premium. Calculations use Premium on the selected character; this value is retained for older settings only." />
 
                 <Label Grid.Row="4" Grid.Column="0" Content="Default tax (account)" Style="{StaticResource FormLabelStyle}" />
                 <TextBox Grid.Row="4" Grid.Column="1" Style="{StaticResource FormTextBoxStyle}"
@@ -75,12 +78,22 @@
                              Text="{Binding ActiveCharacter.IslandSize}"
                              ToolTip="Island size in plots." />
                 </StackPanel>
+
+                <Label Grid.Row="9" Grid.Column="0" Content="Default buy channel (account)" Style="{StaticResource FormLabelStyle}"
+                       ToolTip="Instant fills an existing sell order; Order posts a buy order. Applies until a calculator overrides it." />
+                <ComboBox Grid.Row="9" Grid.Column="1" Width="170" HorizontalAlignment="Left"
+                          ItemsSource="{Binding ChannelOptions}" SelectedItem="{Binding GlobalBuyChannel}" />
+
+                <Label Grid.Row="10" Grid.Column="0" Content="Default sell channel (account)" Style="{StaticResource FormLabelStyle}"
+                       ToolTip="Instant fills an existing buy order; Order posts a sell order. Applies until a calculator overrides it." />
+                <ComboBox Grid.Row="10" Grid.Column="1" Width="170" HorizontalAlignment="Left"
+                          ItemsSource="{Binding ChannelOptions}" SelectedItem="{Binding GlobalSellChannel}" />
             </Grid>
 
             <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
                 <CheckBox Content="Premium (this character only)" IsChecked="{Binding ActiveCharacter.Premium}"
                           Foreground="{StaticResource SolidColorBrush.Text.1}"
-                          ToolTip="Character premium: applies only to the active character, not to the whole account." />
+                          ToolTip="Character premium: calculators use this value, not the legacy account flag." />
                 <CheckBox Margin="20,0,0,0" Content="Only show what I can do"
                           IsChecked="{Binding OnlyShowWhatICanDo}"
                           Foreground="{StaticResource SolidColorBrush.Text.1}" />
@@ -117,6 +130,128 @@
                               Foreground="{StaticResource SolidColorBrush.Text.1}" />
                     <CheckBox Content="Laborer slots" IsChecked="{Binding ActiveCharacter.Filters.LaborerSlots}"
                               Foreground="{StaticResource SolidColorBrush.Text.1}" />
+                </StackPanel>
+            </Expander>
+
+            <Expander Margin="0,14,0,0" Header="Trade channels and cities (per character, per calculator)"
+                      Foreground="{StaticResource SolidColorBrush.Text.2}">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="10,6,0,0">
+                        <Grid Margin="0,2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="140" />
+                                <ColumnDefinition Width="140" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Calculator" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="Buy channel" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Text="Sell channel" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="3" Text="Buy city" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="4" Text="Sell city" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </Grid>
+                        <ItemsControl x:Name="CalculatorsList" ItemsSource="{Binding CalculatorTrades}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="150" />
+                                            <ColumnDefinition Width="120" />
+                                            <ColumnDefinition Width="120" />
+                                            <ColumnDefinition Width="140" />
+                                            <ColumnDefinition Width="140" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding Calculator}" ToolTip="{Binding Hint}"
+                                                   Foreground="{StaticResource SolidColorBrush.Text.2}" VerticalAlignment="Center" />
+                                        <ComboBox Grid.Column="1" Width="110" HorizontalAlignment="Left"
+                                                  ItemsSource="{Binding DataContext.ChannelOptions, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
+                                                  SelectedItem="{Binding BuyChannel}" />
+                                        <ComboBox Grid.Column="2" Width="110" HorizontalAlignment="Left"
+                                                  ItemsSource="{Binding DataContext.ChannelOptions, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
+                                                  SelectedItem="{Binding SellChannel}" />
+                                        <TextBox Grid.Column="3" Width="130" Style="{StaticResource FormTextBoxStyle}"
+                                                 Text="{Binding BuyCity}" ToolTip="Empty means the character's city." />
+                                        <TextBox Grid.Column="4" Width="130" Style="{StaticResource FormTextBoxStyle}"
+                                                 Text="{Binding SellCity}" ToolTip="Empty means the character's city." />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Margin="0,8,0,0" TextWrapping="Wrap"
+                                   Foreground="{StaticResource SolidColorBrush.Text.3}"
+                                   Text="Channels default to Instant and cities to this character's city (the island starts from its own city). Rows left at their default are not saved as overrides, so changing the global default still applies." />
+                    </StackPanel>
+                </ScrollViewer>
+            </Expander>
+
+            <Expander Margin="0,14,0,0" Header="Record an actual trade" Foreground="{StaticResource SolidColorBrush.Text.2}">
+                <StackPanel Margin="10,6,0,0">
+                    <WrapPanel Orientation="Horizontal">
+                        <Label Content="Item id" Style="{StaticResource FormLabelStyle}" />
+                        <TextBox Width="170" Style="{StaticResource FormTextBoxStyle}"
+                                 Text="{Binding NewTradeItemId}" ToolTip="For example T4_CLOTH." />
+                        <Label Margin="12,0,0,0" Content="Side" Style="{StaticResource FormLabelStyle}" />
+                        <ComboBox Width="80" ItemsSource="{Binding SideOptions}" SelectedItem="{Binding NewTradeSide}" />
+                        <Label Margin="12,0,0,0" Content="Qty" Style="{StaticResource FormLabelStyle}" />
+                        <TextBox Width="70" Style="{StaticResource FormTextBoxStyle}" Text="{Binding NewTradeQuantity}" />
+                        <Label Margin="12,0,0,0" Content="Unit price" Style="{StaticResource FormLabelStyle}" />
+                        <TextBox Width="100" Style="{StaticResource FormTextBoxStyle}" Text="{Binding NewTradeUnitPrice}" />
+                    </WrapPanel>
+                    <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <Label Content="City" Style="{StaticResource FormLabelStyle}" />
+                        <TextBox Width="140" Style="{StaticResource FormTextBoxStyle}"
+                                 Text="{Binding NewTradeCity}" ToolTip="Blank uses the character's city." />
+                        <Label Margin="12,0,0,0" Content="Channel" Style="{StaticResource FormLabelStyle}" />
+                        <ComboBox Width="110" ItemsSource="{Binding ChannelOptions}" SelectedItem="{Binding NewTradeChannel}" />
+                        <Button Margin="12,0,0,0" Content="Add trade" Style="{StaticResource PrimaryButtonStyle}"
+                                Command="{Binding AddActualTradeCommand}" />
+                        <Button Margin="8,0,0,0" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}"
+                                Command="{Binding RefreshActualTradesCommand}" />
+                        <TextBlock Margin="12,0,0,0" VerticalAlignment="Center"
+                                   Foreground="{StaticResource SolidColorBrush.Accent.Green.3}"
+                                   Text="{Binding StatusMessage}" />
+                    </WrapPanel>
+                    <TextBlock Margin="0,12,0,4" Foreground="{StaticResource SolidColorBrush.Text.3}"
+                               Text="Recent actual trades for this character and item" />
+                    <ItemsControl x:Name="RecentTradesList" ItemsSource="{Binding RecentActualTrades}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Foreground="{StaticResource SolidColorBrush.Text.2}">
+                                    <TextBlock.Text>
+                                        <MultiBinding StringFormat="{}{0:yyyy-MM-dd HH:mm} · {1} {2} × {3} @ {4} · {5} · {6}">
+                                            <Binding Path="Timestamp" />
+                                            <Binding Path="Side" />
+                                            <Binding Path="Quantity" />
+                                            <Binding Path="ItemId" />
+                                            <Binding Path="UnitPrice" />
+                                            <Binding Path="City" />
+                                            <Binding Path="Channel" />
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Margin="0,8,0,0"
+                               Text="Enter an item id and add a trade to see recent entries here.">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Setter Property="Foreground" Value="{StaticResource SolidColorBrush.Text.3}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Items.Count, ElementName=RecentTradesList}" Value="0">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                 </StackPanel>
             </Expander>
 

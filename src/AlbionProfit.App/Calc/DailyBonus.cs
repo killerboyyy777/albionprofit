@@ -7,7 +7,8 @@ public static class DailyBonus
     /// The bonus is constant across the 24 h, and 10% applies nine days in ten. Auto is
     /// only the default; a 20% day is set explicitly through the manual selector.
     /// </summary>
-    public static int Auto(DateTimeOffset now) => 10;
+    // Documented default: featured-item days are not assumed; 10/20 are explicit overrides.
+    public static int Auto(DateTimeOffset now) => 0;
 
     public static int FromSelector(string selector) =>
         string.Equals(selector, "20", StringComparison.Ordinal) ? 20 : 10;

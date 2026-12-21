@@ -19,6 +19,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
     private string _status = "Recalculate to rank every module.";
     private bool _statusIsError;
     private bool _showHidden;
+    private bool _showActual;
 
     public OptimizerViewModel()
     {
@@ -85,6 +86,23 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RowsView)));
         }
     }
+
+    /// <summary>Show the real-trade profit next to the estimate when a basis exists.</summary>
+    public bool ShowActual
+    {
+        get => _showActual;
+        set
+        {
+            if (!SetProperty(ref _showActual, value)) return;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RowsView)));
+        }
+    }
+
+    /// <summary>Estimated profit with the actual figure beside it when available.</summary>
+    public string ProfitDisplay(Opportunity opportunity) =>
+        opportunity.ActualProfit is { } actual && ShowActual
+            ? $"{opportunity.ExpectedProfit:N0} / {actual:N0} ({opportunity.ProfitBasis})"
+            : $"{opportunity.ExpectedProfit:N0}";
 
     /// <summary>Rebuild the visible rows from the last ranked set using the current hidden-row switch.</summary>
     private void ApplyRowFilter()
@@ -172,9 +190,11 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
                 })
                 .ToArray();
             var hidden = AllRanked.Count(entry => entry.DoabilityReason.Length > 0);
+            var actual = opportunities.Count(entry => entry.ActualProfit is not null);
             ApplyRowFilter();
             Status = $"{opportunities.Count} opportunities · {Rows.Count} ranked"
-                     + (hidden > 0 ? $" · {hidden} hidden by filter (Show hidden to undo)" : "");
+                     + (hidden > 0 ? $" · {hidden} hidden by filter (Show hidden to undo)" : "")
+                     + (actual > 0 ? $" · {actual} with actual profit" : "");
         }
         catch (Exception exception)
         {

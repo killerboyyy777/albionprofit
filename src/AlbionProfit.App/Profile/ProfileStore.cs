@@ -79,6 +79,20 @@ public sealed class ProfileStore : IAsyncDisposable
             add.ExecuteNonQuery();
         }
 
+        if (!_db.HasColumn("account_settings", "channels"))
+        {
+            using var add = _db.CreateCommand();
+            add.CommandText = "ALTER TABLE account_settings ADD COLUMN channels TEXT NOT NULL DEFAULT '{\"Buy\":0,\"Sell\":0}'";
+            add.ExecuteNonQuery();
+        }
+        foreach (var name in new[] { "calc_channels", "calc_cities" })
+        {
+            if (_db.HasColumn("characters", name)) continue;
+            using var add = _db.CreateCommand();
+            add.CommandText = $"ALTER TABLE characters ADD COLUMN {name} TEXT NOT NULL DEFAULT '{{}}'";
+            add.ExecuteNonQuery();
+        }
+
         MigrateLegacySingleCharacter();
     }
 
@@ -90,13 +104,15 @@ public sealed class ProfileStore : IAsyncDisposable
             var account = new AccountSettings();
             await using (var accountCommand = _db.CreateCommand())
             {
-                accountCommand.CommandText = "SELECT server, premium, default_tax FROM account_settings WHERE id = 1";
+                accountCommand.CommandText = "SELECT server, premium, default_tax, channels FROM account_settings WHERE id = 1";
                 await using var reader = await accountCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                 if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 {
                     account.Server = reader.GetString(0);
                     account.Premium = reader.GetInt64(1) != 0;
                     account.DefaultTaxRate = reader.GetDouble(2);
+                    account.Channels = JsonSerializer.Deserialize<MarketChannelPair>(
+                        reader.GetString(3), Json) ?? MarketChannelPair.Default;
                 }
             }
 
@@ -127,7 +143,11 @@ public sealed class ProfileStore : IAsyncDisposable
                         EnchantCaps = ReadMap(reader, "enchant_caps"),
                         SpecLevels = ReadMap(reader, "spec_levels"),
                         LaborerCounts = ReadMap(reader, "laborer_counts"),
-                        LearnedPreferences = ReadStringMap(reader, "preferences")
+                        LearnedPreferences = ReadStringMap(reader, "preferences"),
+                        CalculatorChannels = JsonSerializer.Deserialize<Dictionary<string, MarketChannelPair>>(
+                            reader.GetString(reader.GetOrdinal("calc_channels")), Json) ?? new(StringComparer.Ordinal),
+                        CalculatorCities = JsonSerializer.Deserialize<Dictionary<string, CityPair>>(
+                            reader.GetString(reader.GetOrdinal("calc_cities")), Json) ?? new(StringComparer.Ordinal)
                     };
                     characters.Add(character);
                     if (reader.GetInt64(reader.GetOrdinal("is_active")) != 0) active = character;
@@ -151,13 +171,16 @@ public sealed class ProfileStore : IAsyncDisposable
         {
             await using var command = _db.CreateCommand();
             command.CommandText = """
-                INSERT INTO account_settings(id, server, premium, default_tax) VALUES (1, $server, $premium, $tax)
+                INSERT INTO account_settings(id, server, premium, default_tax, channels)
+                VALUES (1, $server, $premium, $tax, $channels)
                 ON CONFLICT(id) DO UPDATE SET
-                    server = excluded.server, premium = excluded.premium, default_tax = excluded.default_tax;
+                    server = excluded.server, premium = excluded.premium, default_tax = excluded.default_tax,
+                    channels = excluded.channels;
                 """;
             command.Parameters.AddWithValue("$server", account.Server ?? "europe");
             command.Parameters.AddWithValue("$premium", account.Premium ? 1 : 0);
             command.Parameters.AddWithValue("$tax", account.DefaultTaxRate);
+            command.Parameters.AddWithValue("$channels", JsonSerializer.Serialize(account.Channels, Json));
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -182,11 +205,13 @@ public sealed class ProfileStore : IAsyncDisposable
                 INSERT INTO characters
                     (name, player_id, premium, wallet_silver, materials, only_affordable,
                      focus_pool, city, budget, carry_weight, island_size,
-                     tier_caps, enchant_caps, spec_levels, laborer_counts, preferences, doability, is_active, updated_utc)
+                     tier_caps, enchant_caps, spec_levels, laborer_counts, preferences, doability,
+                     calc_channels, calc_cities, is_active, updated_utc)
                 VALUES
                     ($name, $player, $premium, $wallet, $materials, $affordable,
                      $focus, $city, $budget, $weight, $island,
                      $tiers, $enchants, $specs, $laborers, $preferences, $doability,
+                     $calc_channels, $calc_cities,
                      CASE WHEN NOT EXISTS (SELECT 1 FROM characters WHERE is_active = 1) THEN 1 ELSE 0 END,
                      $updated)
                 ON CONFLICT(name) DO UPDATE SET
@@ -198,7 +223,8 @@ public sealed class ProfileStore : IAsyncDisposable
                     carry_weight = excluded.carry_weight, island_size = excluded.island_size,
                     tier_caps = excluded.tier_caps, enchant_caps = excluded.enchant_caps,
                     spec_levels = excluded.spec_levels, laborer_counts = excluded.laborer_counts,
-                    preferences = excluded.preferences, updated_utc = excluded.updated_utc;
+                    preferences = excluded.preferences, updated_utc = excluded.updated_utc,
+                    calc_channels = excluded.calc_channels, calc_cities = excluded.calc_cities;
                 """;
             AddCharacterParameters(command, character);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -291,6 +317,10 @@ public sealed class ProfileStore : IAsyncDisposable
         command.Parameters.AddWithValue("$laborers", Serialize(character.LaborerCounts));
         command.Parameters.AddWithValue("$preferences",
             JsonSerializer.Serialize(character.LearnedPreferences ?? new Dictionary<string, string>(StringComparer.Ordinal), Json));
+        command.Parameters.AddWithValue("$calc_channels",
+            JsonSerializer.Serialize(character.CalculatorChannels ?? new Dictionary<string, MarketChannelPair>(StringComparer.Ordinal), Json));
+        command.Parameters.AddWithValue("$calc_cities",
+            JsonSerializer.Serialize(character.CalculatorCities ?? new Dictionary<string, CityPair>(StringComparer.Ordinal), Json));
         command.Parameters.AddWithValue("$updated", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
     }
 

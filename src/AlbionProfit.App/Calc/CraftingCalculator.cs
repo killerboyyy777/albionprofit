@@ -13,16 +13,31 @@ public sealed record CraftInput
 
     public double DailyBonus { get; init; }
 
-    /// <summary>Hideout production bonus; when set, city specialty and the 18 base are replaced.</summary>
+    /// <summary>
+    /// General hideout production bonus (PL). When set, the royal-city base 18 and city
+    /// specialty are replaced. Kept separate from <see cref="HideoutQualityBonus"/> so the
+    /// two hideout sources can be entered and validated independently.
+    /// </summary>
     public double? HideoutBonus { get; init; }
+
+    /// <summary>Specialized hideout bonus from quality buildings, added to the general bonus.</summary>
+    public double HideoutQualityBonus { get; init; }
 
     public double FeePer100Nutrition { get; init; } = 8;
 
+    /// <summary>
+    /// Effective focus efficiency spec level: either the consolidated spec value shown in
+    /// the game, or mastery plus the sibling nodes that feed it. The calculator applies one
+    /// multiplier and an efficiency cap; it does not reconstruct the Destiny Board tree.
+    /// </summary>
     public int SpecLevel { get; init; }
 
     public bool Premium { get; init; }
 
     public double TaxRate { get; init; } = 0.08;
+
+    /// <summary>How each leg trades: an Order sell pays the 2.5% posting fee in addition to tax.</summary>
+    public MarketChannelPair Channels { get; init; } = MarketChannelPair.Default;
 
     public bool Refining { get; init; }
 
@@ -54,23 +69,57 @@ public sealed record CraftResult(
 
 /// <summary>
 /// Craft/refining math shared by both calculators. Formulas cross-checked against
-/// AlbionSnipe's craft cost code and ao-bin-dumps item values.
+/// AlbionSnipe's craft cost code and ao-bin-dumps item values. Silver fees are rounded
+/// up once on the whole order, never as exact per-unit doubles.
 /// </summary>
 public static class CraftingCalculator
 {
+    /// <summary>Station fee = item value × this rate × nutrition fee / 100 × batch.</summary>
+    public const double StationFeeRate = 0.1125;
+
+    public const int GearEfficiencyCap = 40_000;
+    public const int ConsumableEfficiencyCap = 55_000;
+    public const double CapeFocusMultiplier = 370d;
+    public const double BagFocusMultiplier = 340d;
+    public const string BlackMarketCity = "Black Market";
+
+    private static readonly Dictionary<string, string> RefinedCities = new(StringComparer.Ordinal)
+    {
+        ["PLANKS"] = "Fort Sterling",
+        ["CLOTH"] = "Lymhurst",
+        ["STONEBLOCK"] = "Bridgewatch",
+        ["LEATHER"] = "Martlock",
+        ["METALBAR"] = "Thetford"
+    };
+
+    public static bool IsConsumable(string itemId)
+    {
+        var upper = itemId.ToUpperInvariant();
+        return upper.Contains("POTION", StringComparison.Ordinal)
+               || upper.Contains("MEAL", StringComparison.Ordinal)
+               || upper.Contains("FOOD", StringComparison.Ordinal);
+    }
+
+    /// <summary>Crafting never sources materials from the Black Market destination.</summary>
+    public static IReadOnlyList<string> CraftCities(IEnumerable<string> locations) =>
+        locations.Where(city => !string.Equals(city, BlackMarketCity, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
     public static CraftResult Calculate(CraftInput input, CraftCatalog data)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(data);
 
         var materials = data.ResolveTree(input.ItemId, input.Refining);
+        var batch = BatchOf(data, input.ItemId);
         // A hideout replaces the royal-city base 18 and drops city specialty entirely.
         var inCity = !input.HideoutBonus.HasValue
                      && input.Specialty
-                     && data.SpecialtyCity.TryGetValue(input.ItemId, out var specialtyCity)
+                     && ResolveSpecialtyCity(data, input) is { } specialtyCity
                      && string.Equals(specialtyCity, input.City, StringComparison.Ordinal);
         var specialtyBonus = inCity ? (input.Refining ? 40d : 15d) : 0d;
         var productionBonus = (input.HideoutBonus ?? 18d)
+                              + input.HideoutQualityBonus
                               + input.DailyBonus
                               + (input.Focus ? 59d : 0d)
                               + specialtyBonus;
@@ -90,47 +139,70 @@ public static class CraftingCalculator
         }
 
         var feeKnown = data.ItemValues.TryGetValue(input.ItemId, out var itemValue);
-        var stationFee = feeKnown ? itemValue * 0.1125 * input.FeePer100Nutrition / 100d : 0d;
+        // T1/T2 stations are free; every other tier charges the nutrition fee per unit
+        // crafted, rounded up once on the order.
+        var stationFee = feeKnown && InferTier(input.ItemId) > 2
+            ? Math.Ceiling(itemValue * StationFeeRate * input.FeePer100Nutrition / 100d * batch)
+            : 0d;
         var focusCost = input.Focus ? FocusCost(data, input) : 0d;
         var journalProfit = JournalProfit(data, input, materials);
-        var total = materialCost + stationFee - journalProfit;
-        var batch = data.Batches.GetValueOrDefault(input.ItemId, 1);
-        if (batch < 1) batch = 1;
+        // One silver rounding on the final order, not per material or per unit.
+        var total = Math.Ceiling(materialCost + stationFee - journalProfit);
         var perUnit = total / batch;
 
-        var tax = input.Premium ? Math.Min(input.TaxRate, 0.04) : input.TaxRate;
-        // A missing material price was skipped above, so every downstream margin would be
-        // computed as if that input were free. Suppress the profit figures while keeping
-        // MissingMaterial intact for the caller's diagnostic.
+        var taxRate = EffectiveTaxRate(input);
+        var setupRate = ChannelPricing.SetupFeeRate(input.Channels.Sell);
+        double NetProceeds(long price)
+        {
+            if (price <= 0) return 0;
+            var (tax, setup) = FlipCalculator.Fees(price, taxRate, setupRate);
+            return price - tax - setup;
+        }
+
+        // A skipped material price would price that input as free, so no margin is shown.
         var hasMissing = missing is not null;
         var marginBm = !hasMissing && input.BmBuyPrice > 0
-            ? input.BmBuyPrice * (1d - tax) - perUnit : double.NegativeInfinity;
-        // A posted city sell pays the 2.5% setup fee; filled buy orders do not.
+            ? NetProceeds(input.BmBuyPrice) - perUnit : 0;
         var marginCity = !hasMissing && input.CitySellPrice > 0
-            ? input.CitySellPrice * (1d - tax - FlipCalculator.SetupFeeRate) - perUnit
-            : double.NegativeInfinity;
+            ? NetProceeds(input.CitySellPrice) - perUnit : 0;
 
         return new CraftResult(
             input.ItemId, productionBonus, rrr, materialCost, stationFee, focusCost, journalProfit,
-            total, perUnit,
-            double.IsNegativeInfinity(marginBm) ? 0 : marginBm,
-            double.IsNegativeInfinity(marginCity) ? 0 : marginCity,
-            batch, feeKnown, missing, materials);
+            total, perUnit, marginBm, marginCity, batch, feeKnown, missing, materials);
     }
 
-    /// <summary>Base focus divided by 2^(efficiency/10000); the multiplier is 280 for normal items,
-    /// 265 for artefacts and 252.15 for crystal items.</summary>
+    private static int BatchOf(CraftCatalog data, string itemId)
+    {
+        var batch = data.Batches.GetValueOrDefault(itemId, 1);
+        return batch < 1 ? 1 : batch;
+    }
+
+    private static double EffectiveTaxRate(CraftInput input) =>
+        input.Premium ? Math.Min(input.TaxRate, 0.04) : input.TaxRate;
+
+    /// <summary>
+    /// Base focus divided by 2^(min(effective spec × multiplier, cap)/10000). The cap is
+    /// 40,000 for gear/refining and 55,000 for meals and potions; the latter is charged
+    /// per unit, so the order total is the per-unit value × batch, rounded up once.
+    /// </summary>
     public static double FocusCost(CraftCatalog data, CraftInput input)
     {
         if (!data.FocusBase.TryGetValue(input.ItemId, out var baseFocus)) return 0;
         var multiplier = FocusMultiplier(input.ItemId);
-        var efficiency = input.SpecLevel * multiplier;
-        return baseFocus / Math.Pow(2d, efficiency / 10_000d);
+        var cap = IsConsumable(input.ItemId) ? ConsumableEfficiencyCap : GearEfficiencyCap;
+        var efficiency = Math.Min(Math.Max(input.SpecLevel, 0) * multiplier, cap);
+        var perUnit = baseFocus / Math.Pow(2d, efficiency / 10_000d);
+        var batch = IsConsumable(input.ItemId) ? BatchOf(data, input.ItemId) : 1;
+        return Math.Ceiling(perUnit * batch);
     }
 
     private static double FocusMultiplier(string itemId)
     {
         var baseId = itemId.Split('@')[0];
+        if (baseId.Contains("_CAPE", StringComparison.Ordinal)
+            || baseId.EndsWith("_CAPE", StringComparison.Ordinal)) return CapeFocusMultiplier;
+        if (baseId.Contains("_BAG", StringComparison.Ordinal)
+            || baseId.Contains("_SATCHEL", StringComparison.Ordinal)) return BagFocusMultiplier;
         if (baseId.EndsWith("_CRYSTAL", StringComparison.Ordinal)) return 252.15;
         if (baseId.EndsWith("_AVALON", StringComparison.Ordinal)
             || baseId.EndsWith("_HELL", StringComparison.Ordinal)
@@ -143,6 +215,32 @@ public static class CraftingCalculator
         return 280d;
     }
 
+    /// <summary>
+    /// Metadata has no bc for refined resources. Map the refined family back to the city
+    /// that specializes its raw material so the +40 refining bonus can actually apply.
+    /// Meals specialize in Caerleon and potions in Brecilien; both grant the normal +15.
+    /// </summary>
+    private static string? ResolveSpecialtyCity(CraftCatalog data, CraftInput input)
+    {
+        if (data.SpecialtyCity.TryGetValue(input.ItemId, out var city) && city.Length > 0)
+            return city;
+
+        var baseId = input.ItemId.Split('@')[0];
+        if (CraftCatalog.IsRefined(input.ItemId))
+            foreach (var (family, rawCity) in RefinedCities)
+                if (baseId.Contains("_" + family, StringComparison.Ordinal)) return rawCity;
+
+        if (IsConsumable(input.ItemId))
+            return input.ItemId.Contains("POTION", StringComparison.OrdinalIgnoreCase)
+                ? "Brecilien" : "Caerleon";
+        return null;
+    }
+
+    /// <summary>
+    /// A full journal pays sales tax (4% premium / 8% otherwise) plus the 2.5% posting
+    /// fee when sold as an order. Empty journals cost the cheaper of the market ask and
+    /// the NPC price; taking the city ask alone overstated fill cost in cheap cities.
+    /// </summary>
     private static double JournalProfit(CraftCatalog data, CraftInput input, IReadOnlyList<MaterialLine> materials)
     {
         if (!data.JournalBranch.TryGetValue(input.ItemId, out var code)
@@ -166,9 +264,14 @@ public static class CraftingCalculator
 
         var emptyId = $"T{tier}_JOURNAL_{branch}_EMPTY";
         var fullId = $"T{tier}_JOURNAL_{branch}_FULL";
-        var empty = CityPrice(data, emptyId, input.JournalCity, journalTier.Npc);
+        var emptyMarket = CityPrice(data, emptyId, input.JournalCity, journalTier.Npc);
+        var empty = Math.Min(emptyMarket, journalTier.Npc);
         var full = CityPrice(data, fullId, input.JournalCity, 0);
-        return full > 0 ? books * (full - empty) : 0;
+        if (full <= 0) return 0;
+
+        var (tax, setup) = FlipCalculator.Fees((long)Math.Ceiling(full),
+            EffectiveTaxRate(input), ChannelPricing.SetupFeeRate(input.Channels.Sell));
+        return books * (full - tax - setup - empty);
     }
 
     private static double CityPrice(CraftCatalog data, string id, string city, double fallback)

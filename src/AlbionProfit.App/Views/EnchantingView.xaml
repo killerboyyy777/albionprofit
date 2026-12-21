@@ -8,6 +8,17 @@
             <Label Content="Item" Margin="18,0,0,0" Style="{StaticResource FormLabelStyle}" />
             <ComboBox Width="210" Style="{StaticResource FormComboBoxStyle}"
                       ItemsSource="{Binding Items}" SelectedItem="{Binding ItemId}" />
+            <Label Content="Sell" Margin="12,0,0,0" Style="{StaticResource FormLabelStyle}" />
+            <ComboBox Width="180" Style="{StaticResource FormComboBoxStyle}"
+                      ItemsSource="{Binding ExitStrategies}"
+                      SelectedValuePath="Value" SelectedValue="{Binding SellChannel}"
+                      ToolTip="Fill a standing buy order, or post a sell order and pay the 2.5% setup fee.">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding Display}" />
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
             <Button Margin="14,0,0,0" Content="Calculate" Style="{StaticResource PrimaryButtonStyle}"
                     Command="{Binding CalculateCommand}" />
             <TextBlock Margin="16,0,0,0" VerticalAlignment="Center"
