@@ -41,22 +41,22 @@ public sealed class CraftViewModel : INotifyPropertyChanged
             async () =>
             {
                 var result = Result;
-                if (result is null) return;
+                if (result is null || result.MissingMaterial is not null) return;
                 await AppServices.MarkTakenAsync(IsRefining ? "refine" : "craft", ItemId, result.MarginBm)
                     .ConfigureAwait(true);
                 Status = $"Marked {ItemId} taken.";
             },
-            _ => Result is not null);
+            _ => Result is { MissingMaterial: null });
         MarkPlacedCommand = new RelayCommand(
             async () =>
             {
                 var result = Result;
-                if (result is null) return;
+                if (result is null || result.MissingMaterial is not null) return;
                 await AppServices.MarkPlacedAsync(IsRefining ? "refine" : "craft", ItemId, result.MarginBm)
                     .ConfigureAwait(true);
                 Status = $"Marked {ItemId} placed.";
             },
-            _ => Result is not null);
+            _ => Result is { MissingMaterial: null });
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

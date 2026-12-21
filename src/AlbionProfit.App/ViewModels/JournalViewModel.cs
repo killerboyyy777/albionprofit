@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Input;
+using AlbionProfit.App.Capture;
 using AlbionProfit.App.Common;
 using AlbionProfit.App.Journal;
 using AlbionProfit.App.Profile;
@@ -69,6 +70,15 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     private CancellationTokenSource? _operationCts;
     private int _operationRunning;
     private int _refreshGeneration;
+    private bool _isInitialLoadPending;
+    private bool _showEmptyState;
+
+    /// <summary>Bounded retries for the first grid read: the journal store can still be
+    /// opening when the Journal tab is first activated.</summary>
+    internal const int InitialLoadMaxAttempts = 3;
+
+    /// <summary>Delay between initial-load retries, scaled by the failed attempt number.</summary>
+    internal static readonly TimeSpan InitialLoadRetryDelay = TimeSpan.FromMilliseconds(200);
 
     public JournalViewModel()
     {
@@ -97,7 +107,56 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
     {
         if (_activated) return;
         _activated = true;
-        Refresh();
+        _ = ActivateInitialLoadAsync();
+    }
+
+    /// <summary>
+    /// First grid load with bounded retries. The journal store may still be opening when
+    /// the tab is first shown; the old fire-and-forget Refresh() silently dropped that
+    /// failure and left the empty invitation and 0/0/0 on screen until a manual Refresh.
+    /// Every failure is logged and the final one is surfaced in Status instead.
+    /// </summary>
+    internal async Task ActivateInitialLoadAsync(CancellationToken cancellationToken = default)
+    {
+        IsInitialLoadPending = true;
+        ShowEmptyState = false;
+        Status = "Loading journal…";
+        try
+        {
+            for (var attempt = 1; attempt <= InitialLoadMaxAttempts; attempt++)
+            {
+                try
+                {
+                    await RefreshAsync(cancellationToken).ConfigureAwait(true);
+                    return;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception exception)
+                {
+                    CaptureLog.WriteError(typeof(JournalViewModel), exception);
+                    if (attempt == InitialLoadMaxAttempts)
+                    {
+                        SetStatusError($"Could not load journal entries - {exception.Message}. Press Refresh to try again.");
+                        return;
+                    }
+                    try
+                    {
+                        await Task.Delay(InitialLoadRetryDelay * attempt, cancellationToken).ConfigureAwait(true);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            IsInitialLoadPending = false;
+        }
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -216,6 +275,23 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
 
     public JournalSummary Summary { get => _summary; set => SetProperty(ref _summary, value); }
 
+    /// <summary>True only during the first, retried load of the journal grid.</summary>
+    public bool IsInitialLoadPending
+    {
+        get => _isInitialLoadPending;
+        private set => SetProperty(ref _isInitialLoadPending, value);
+    }
+
+    /// <summary>
+    /// True only after a successful load that genuinely returned no rows. The grid's
+    /// "no entries" invitation must stay hidden while the first load is pending or failed.
+    /// </summary>
+    public bool ShowEmptyState
+    {
+        get => _showEmptyState;
+        private set => SetProperty(ref _showEmptyState, value);
+    }
+
     public JournalDetail? SelectedRow
     {
         get => _selectedRow;
@@ -294,6 +370,7 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
             RowsView.Refresh();
             HasMore = query.HasMore(rows.Count);
             Summary = summary;
+            ShowEmptyState = Rows.Count == 0;
             Status = $"{Rows.Count} entries · {period} · {character}";
         });
     }

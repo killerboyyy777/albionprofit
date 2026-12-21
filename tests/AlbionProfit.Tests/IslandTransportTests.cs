@@ -24,10 +24,12 @@ public sealed class IslandTransportTests
         Assert.True(result.FocusAvailable);
         // Nine plants per plot, charged on every plot; wheat's bonus city is Martlock,
         // so Bridgewatch gets no +10% and focus moves to the seed return.
-        Assert.Equal(16 * IslandCalculator.PlantsPerPlot * 3, result.FocusCost);
+        // At spec 20 watering costs 1000 - 875 * 20/100 = 825 focus per plant.
+        Assert.Equal(IslandCalculator.WaterFocusPerPlant(20) * IslandCalculator.PlantsPerPlot * 3, result.FocusCost, 6);
         Assert.Equal(4.5 * IslandCalculator.PlantsPerPlot * (1 + 20 * 0.02), result.Yield, 6);
         Assert.Equal(9 * 100, result.SeedCost, 6);
-        Assert.Equal(result.Yield * 200 * (1 - 0.08 - 0.025) - 9 * 100 * (1 - 0.60 - 0.59), result.ProfitPerCycle, 6);
+        // Watered wheat returns 1.40 seeds per seed (0.60 base + 0.80 watering bonus).
+        Assert.Equal(result.Yield * 200 * (1 - 0.08 - 0.025) - 9 * 100 * (1 - 1.40), result.ProfitPerCycle, 6);
         Assert.Equal(result.ProfitPerCycle * 24d / 22d, result.ProfitPerDay, 6);
         Assert.Equal(result.ProfitPerDay * 3, result.TotalIslandProfit, 6);
     }

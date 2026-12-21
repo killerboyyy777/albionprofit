@@ -74,6 +74,9 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
         StatusIsError = true;
     }
 
+    /// <summary>Status wording for the rule count: "1 rule" / "N rules".</summary>
+    internal static string RuleCount(int count) => count == 1 ? "1 rule" : $"{count} rules";
+
     private async Task RefreshAsync()
     {
         var character = AppServices.ActiveCharacter?.Name ?? "";
@@ -83,7 +86,7 @@ public sealed class WatchlistViewModel : INotifyPropertyChanged
             Rules.ResetWith(rules);
             Status = Rules.Count == 0
                 ? string.IsNullOrWhiteSpace(character) ? "No rules yet - select a character" : $"No rules for {character} yet"
-                : $"{Rules.Count} rules for {character}";
+                : $"{RuleCount(Rules.Count)} for {character}";
         });
     }
 

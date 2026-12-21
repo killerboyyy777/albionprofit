@@ -9,9 +9,9 @@ public sealed record IslandActivity(
     double BaseYield,
     double CyclesPerDay,
     double CycleHours,
-    double WaterFocus,
     double YieldBonusPerSpec,
     double SeedReturn,
+    double WateredSeedBonus,
     double FeedCost,
     bool IsMount,
     double PlantingBonus,
@@ -20,19 +20,31 @@ public sealed record IslandActivity(
 public static class IslandCatalog
 {
     /// <summary>
-    /// Base seed return by tier from the Albion wiki: carrot 0.10, bean 0.33, wheat 0.60,
-    /// turnip 0.73, cabbage 0.80, potato 0.87, corn 0.91, pumpkin 0.93. Watering adds a
-    /// focus bonus to this value in <see cref="IslandCalculator"/>; it never changes yield.
+    /// Base seed return per planted seed by tier, from the Albion wiki (the rounded percentages
+    /// written as exact fractions): T1 0%, T2 1/3, T3 60%, T4 11/15, T5 80%, T6 13/15,
+    /// T7 41/45, T8 14/15. T1 carrot is deliberately 0 - watering is the only way to get
+    /// carrot seeds back.
     /// </summary>
-    private static readonly double[] SeedReturnsByTier = [0.10, 0.33, 0.60, 0.73, 0.80, 0.87, 0.91, 0.93];
+    private static readonly double[] SeedReturnsByTier =
+        [0d, 1d / 3, 0.60, 11d / 15, 0.80, 13d / 15, 41d / 45, 14d / 15];
+
+    /// <summary>
+    /// Extra seed return from watering (focus) by tier: the wiki-verified watered TOTAL minus
+    /// the base - T1 200%, T2 167%, T3 140%, T4 127%, T5 120%, T6 113%, T7 109%, T8 107%.
+    /// Written exactly: 4/3 = 1.3333, 8/15 = 0.5333, 4/15 = 0.2667, 8/45 = 0.1778,
+    /// 2/15 = 0.1333. Wheat therefore totals 0.60 + 0.80 = 1.40 and potato 13/15 + 4/15 = 1.13.
+    /// Watering never changes crop yield.
+    /// </summary>
+    private static readonly double[] WateredSeedBonusesByTier =
+        [2d, 4d / 3, 0.80, 8d / 15, 0.40, 4d / 15, 8d / 45, 2d / 15];
 
     private static IslandActivity Plot(string seed, string output, int tier, string bonusCity) =>
-        new(seed, output, false, tier, 4.5, 24d / 22d, 22, 10 + tier * 2, 0.02,
-            SeedReturnsByTier[tier - 1], 0, false, 0.10, bonusCity);
+        new(seed, output, false, tier, 4.5, 24d / 22d, 22, 0.02,
+            SeedReturnsByTier[tier - 1], WateredSeedBonusesByTier[tier - 1], 0, false, 0.10, bonusCity);
 
     private static IslandActivity Animal(string baby, string grown, int tier, double feed, bool mount) =>
         new(baby, grown, true, tier, 9, 24d / (mount ? 44d : 22d), mount ? 44 : 22,
-            20 + tier * 2, 0.01, 0, feed, mount, 0, "");
+            0.01, 0, 0, feed, mount, 0, "");
 
     /// <summary>Bonus cities are the Royal City whose local production bonus covers the crop or herb.</summary>
     public static readonly IReadOnlyList<IslandActivity> Activities =

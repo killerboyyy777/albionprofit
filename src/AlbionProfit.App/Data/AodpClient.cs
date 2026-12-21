@@ -40,12 +40,12 @@ public sealed class AodpClient
         ILogger<AodpClient>? logger = null,
         TimeSpan? totalBodyReadTimeout = null)
     {
-        _totalBodyReadTimeout = totalBodyReadTimeout ?? TimeSpan.FromMinutes(2);
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _limiter = limiter ?? throw new ArgumentNullException(nameof(limiter));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _options = options ?? new AodpOptions();
+        _totalBodyReadTimeout = totalBodyReadTimeout ?? _options.TotalBodyReadTimeout;
         _logger = logger ?? NullLogger<AodpClient>.Instance;
     }
 

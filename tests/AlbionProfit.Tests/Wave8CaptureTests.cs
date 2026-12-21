@@ -88,31 +88,61 @@ public sealed class Wave8CaptureTests
         await Assert.ThrowsAnyAsync<Exception>(() => client.GetAsync<string>("slow", ["T4_CLOTH"]));
     }
 
+    [Fact]
+    public async Task SlowButProgressingBodySucceedsInsideTheOverallDeadline()
+    {
+        using var http = new HttpClient(new DripHandler(5, 20)) { Timeout = TimeSpan.FromMilliseconds(300) };
+        await using var store = new MarketStore(":memory:");
+        var clock = new FakeTimeSource();
+        var client = new AodpClient(http, store, new AodpRateLimiter(clock), clock,
+            totalBodyReadTimeout: TimeSpan.FromSeconds(5));
+        var exception = await Record.ExceptionAsync(() => client.GetAsync<string>("slow", ["T4_CLOTH"]));
+        Assert.False(exception is OperationCanceledException or TaskCanceledException);
+    }
+
     private sealed class DripHandler : HttpMessageHandler
     {
+        private readonly int _chunks;
+        private readonly int _delayMs;
+
+        public DripHandler(int chunks = 200, int delayMs = 50)
+        {
+            _chunks = chunks;
+            _delayMs = delayMs;
+        }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new DripContent()
+                Content = new DripContent(_chunks, _delayMs)
             });
     }
 
     private sealed class DripContent : HttpContent
     {
+        private readonly int _chunks;
+        private readonly int _delayMs;
+
+        public DripContent(int chunks, int delayMs)
+        {
+            _chunks = chunks;
+            _delayMs = delayMs;
+        }
+
         protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
         {
             var chunk = new byte[] { (byte)'x' };
-            for (var index = 0; index < 200; index++)
+            for (var index = 0; index < _chunks; index++)
             {
-                await Task.Delay(50);
+                await Task.Delay(_delayMs);
                 await stream.WriteAsync(chunk);
             }
         }
 
         protected override bool TryComputeLength(out long length)
         {
-            length = 200;
+            length = _chunks;
             return true;
         }
     }

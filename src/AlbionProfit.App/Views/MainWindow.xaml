@@ -37,10 +37,16 @@
             <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="14,0,0,0">
                 <Label Content="AlbionProfit" Style="{StaticResource MainWindow.Title}" />
                 <ComboBox Width="170" Margin="16,0,0,0" VerticalAlignment="Center"
-                          ItemsSource="{Binding Characters}" DisplayMemberPath="Name"
+                          ItemsSource="{Binding Characters}"
                           SelectedItem="{Binding ActiveCharacter}"
                           IsEnabled="{Binding CanSwitchCharacter}"
-                          ToolTip="Active character (manual switch; locked while capture is active)" />
+                          ToolTip="Active character (manual switch; locked while capture is active)">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Name}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
                 <Label Margin="14,0,0,0" VerticalAlignment="Center"
                        Content="{Binding CharacterStatusText, FallbackValue=None}"
                        Style="{StaticResource HeaderStyle.Tracking.Content}" />

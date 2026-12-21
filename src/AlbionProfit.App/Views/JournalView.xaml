@@ -83,7 +83,7 @@
                         <Setter Property="Visibility" Value="Collapsed" />
                         <Setter Property="Text" Value="No journal entries yet - record a trade or capture one." />
                         <Style.Triggers>
-                            <DataTrigger Binding="{Binding Items.Count, ElementName=EntriesGrid}" Value="0">
+                            <DataTrigger Binding="{Binding ShowEmptyState}" Value="True">
                                 <Setter Property="Visibility" Value="Visible" />
                             </DataTrigger>
                         </Style.Triggers>

@@ -86,6 +86,33 @@ public sealed class ProfileViewModel : INotifyPropertyChanged
     /// <summary>Used by the session tracker to sync the header without re-switching.</summary>
     public void SetActiveSilently(CharacterProfile? character) => SetActiveCharacter(character, persist: false);
 
+    /// <summary>
+    /// "Only show what I can do" gate. Every doability caller passes
+    /// <see cref="CharacterProfile.Filters"/> to Evaluate, which never reads
+    /// <see cref="CharacterProfile.OnlyAffordable"/> in that case. Drive Filters.Master
+    /// so the existing per-character criteria actually apply, and keep the legacy flag
+    /// in step for profiles saved by older builds.
+    /// </summary>
+    public bool OnlyShowWhatICanDo
+    {
+        get => ActiveCharacter?.Filters.Master ?? false;
+        set
+        {
+            var character = ActiveCharacter;
+            if (character is null) return;
+            if (character.Filters.Master == value && character.OnlyAffordable == value
+                && (!value || character.Filters.Affordability)) return;
+            character.Filters.Master = value;
+            // Affordability is the criterion this switch has always stood for; keep it
+            // on when the gate opens so the switch works without a second toggle.
+            if (value) character.Filters.Affordability = true;
+            character.OnlyAffordable = value;
+            OnPropertyChanged();
+            // The Advanced "Master"/"Affordability" checkboxes read the same flags.
+            OnPropertyChanged(nameof(ActiveCharacter));
+        }
+    }
+
     public string NewCharacterName
     {
         get => _newCharacterName;

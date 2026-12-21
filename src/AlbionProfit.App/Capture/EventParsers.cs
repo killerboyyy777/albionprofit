@@ -50,10 +50,16 @@ public static class TradeEventParser
         var types = parameters.GetValueOrDefault<byte, object>(11) as string[] ?? [];
         var stamps = AsLongArray(parameters.GetValueOrDefault<byte, object>(12));
         var count = new[] { ids.Length, subjects.Length, types.Length, stamps.Length }.Min();
-        return Enumerable.Range(0, count)
-            .Select(index => (ids[index], subjects[index], types[index],
-                DateTimeOffset.FromUnixTimeMilliseconds(stamps[index])))
-            .ToArray();
+        var result = new List<(long MailId, string Subject, string Type, DateTimeOffset Timestamp)>();
+        for (var index = 0; index < count; index++)
+        {
+            // One malformed timestamp must not drop the whole mail-info batch.
+            var stamp = stamps[index];
+            if (stamp < -62_135_596_800_000L || stamp > 253_402_300_799_999L) continue;
+            result.Add((ids[index], subjects[index], types[index],
+                DateTimeOffset.FromUnixTimeMilliseconds(stamp)));
+        }
+        return result;
     }
 
     private static long[] AsLongArray(object? value) => value switch

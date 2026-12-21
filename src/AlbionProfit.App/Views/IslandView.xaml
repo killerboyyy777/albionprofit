@@ -27,7 +27,11 @@
         </WrapPanel>
 
         <Grid>
-            <DataGrid x:Name="PlotsGrid" ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <DataGrid Grid.Row="0" x:Name="PlotsGrid" ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
                       AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="True"
                       Foreground="{StaticResource SolidColorBrush.Text.1}"
                       GridLinesVisibility="Horizontal"
@@ -95,7 +99,7 @@
                     </DataGridTemplateColumn>
                 </DataGrid.Columns>
             </DataGrid>
-            <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center"
+            <TextBlock Grid.Row="0" HorizontalAlignment="Center" VerticalAlignment="Center"
                        Foreground="{StaticResource SolidColorBrush.Text.3}"
                        Text="No farm plots yet - calculate a farm">
                 <TextBlock.Style>
@@ -109,7 +113,7 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
-            <TextBlock HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,24"
+            <TextBlock Grid.Row="1" HorizontalAlignment="Center" Margin="0,10,0,0"
                        Text="{Binding MissingPriceText, StringFormat='Missing prices: {0}'}">
                 <TextBlock.Style>
                     <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource ModuleDescriptionStyle}">

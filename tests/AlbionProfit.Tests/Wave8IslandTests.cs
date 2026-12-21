@@ -54,15 +54,15 @@ public sealed class Wave8IslandTests
     [Fact]
     public void FocusPoolIsCheckedAgainstAllPlots()
     {
-        var enough = IslandCalculator.Calculate(Crop("T3_FARM_WHEAT_SEED", "Bridgewatch", plots: 3, focusPool: 432));
+        var enough = IslandCalculator.Calculate(Crop("T3_FARM_WHEAT_SEED", "Bridgewatch", plots: 3, focusPool: 27_000));
         Assert.True(enough.FocusAvailable);
-        Assert.Equal(16 * 9 * 3, enough.FocusCost);
+        Assert.Equal(1000 * 9 * 3, enough.FocusCost); // 1000 focus per plant at zero spec.
 
-        // One plot's 144 focus fits in 200, but three plots' 432 do not.
-        var tooLittle = IslandCalculator.Calculate(Crop("T3_FARM_WHEAT_SEED", "Bridgewatch", plots: 3, focusPool: 200));
+        // Two plots' 18,000 focus fit in 27,000, but three plots' 27,000 plus one do not.
+        var tooLittle = IslandCalculator.Calculate(Crop("T3_FARM_WHEAT_SEED", "Bridgewatch", plots: 3, focusPool: 26_999));
         Assert.False(tooLittle.FocusAvailable);
         Assert.Equal(0, tooLittle.FocusCost);
-        // Without focus the base seed return stays at 0.60, not 0.60 + 0.59.
+        // Without focus the base seed return stays at 0.60, not 0.60 + 0.80.
         Assert.Equal(9 * 100 * (1 - 0.60),
             tooLittle.Yield * 200 * (1 - 0.08 - 0.025) - tooLittle.ProfitPerCycle, 6);
     }
@@ -76,8 +76,8 @@ public sealed class Wave8IslandTests
         var watered = IslandCalculator.Calculate(Crop("T3_FARM_WHEAT_SEED", "Bridgewatch", watered: true));
 
         Assert.Equal(dry.Yield, watered.Yield, 6);
-        Assert.Equal(9 * 100 * 0.59, watered.ProfitPerCycle - dry.ProfitPerCycle, 6);
-        Assert.Equal(0.10, IslandCatalog.Find("T1_FARM_CARROT_SEED")!.SeedReturn);
+        Assert.Equal(9 * 100 * 0.80, watered.ProfitPerCycle - dry.ProfitPerCycle, 6);
+        Assert.Equal(0d, IslandCatalog.Find("T1_FARM_CARROT_SEED")!.SeedReturn);
         Assert.Equal(0.60, IslandCatalog.Find("T3_FARM_WHEAT_SEED")!.SeedReturn);
     }
 
@@ -106,17 +106,20 @@ public sealed class Wave8IslandTests
     // --- Finding 14: the active character's Premium drives the sales tax ----------------
 
     [Fact]
-    public void PremiumUsesFourPercentSalesTax()
+    public void PremiumUsesFourPercentSalesTaxAndDoublesCropYield()
     {
         var noPremium = IslandCalculator.Calculate(Crop("T3_FARM_WHEAT_SEED", "Bridgewatch",
             watered: false));
         var premium = IslandCalculator.Calculate(Crop("T3_FARM_WHEAT_SEED", "Bridgewatch",
             watered: false, premium: true));
 
-        Assert.Equal(4.5 * 9 * 200 * (1 - 0.08 - 0.025) - 9 * 100 * (1 - 0.60),
+        var baseCost = 9 * 100 * (1 - 0.60);
+        Assert.Equal(4.5 * 9 * 200 * (1 - 0.08 - 0.025) - baseCost,
             noPremium.ProfitPerCycle, 6);
-        Assert.Equal(4.5 * 9 * 200 * (1 - 0.04 - 0.025) - 9 * 100 * (1 - 0.60),
+        // Premium also adds +100% crop yield, so the doubled yield is taxed at 4%.
+        Assert.Equal(4.5 * 9 * 2 * 200 * (1 - 0.04 - 0.025) - baseCost,
             premium.ProfitPerCycle, 6);
+        Assert.Equal(noPremium.Yield * 2, premium.Yield, 6);
     }
 
     [Fact]

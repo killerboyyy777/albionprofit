@@ -82,7 +82,7 @@
                           Foreground="{StaticResource SolidColorBrush.Text.1}"
                           ToolTip="Character premium: applies only to the active character, not to the whole account." />
                 <CheckBox Margin="20,0,0,0" Content="Only show what I can do"
-                          IsChecked="{Binding ActiveCharacter.OnlyAffordable}"
+                          IsChecked="{Binding OnlyShowWhatICanDo}"
                           Foreground="{StaticResource SolidColorBrush.Text.1}" />
             </StackPanel>
 

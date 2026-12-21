@@ -46,6 +46,9 @@ public sealed class AodpOptions
     /// <summary>Upper bound on a single JSON response body.</summary>
     public long MaxResponseBytes { get; set; } = 32L * 1024 * 1024;
 
+    /// <summary>Overall body deadline, independent of the per-read timeout.</summary>
+    public TimeSpan TotalBodyReadTimeout { get; set; } = TimeSpan.FromMinutes(2);
+
     /// <summary>Upper bound on Retry-After / RateLimit-Reset pauses.</summary>
     public TimeSpan MaxRetryPause { get; set; } = TimeSpan.FromSeconds(60);
 

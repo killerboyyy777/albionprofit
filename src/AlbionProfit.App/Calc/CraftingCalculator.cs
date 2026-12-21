@@ -80,7 +80,7 @@ public static class CraftingCalculator
         string? missing = null;
         foreach (var material in materials)
         {
-            if (!input.MaterialPrices.TryGetValue(material.Id, out var price))
+            if (!input.MaterialPrices.TryGetValue(material.Id, out var price) || price <= 0)
             {
                 missing ??= material.Id;
                 continue;
