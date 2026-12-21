@@ -49,7 +49,7 @@ public static class CaptureLog
     // with the first path. The bare branch still catches the remaining unquoted path-like
     // tokens. A match is always replaced by its final path segment only.
     private static readonly Regex AbsolutePathToken = new(
-        @"(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<unquoted>[A-Za-z]:[\\/][^'""\r\n,;)]+?\.[A-Za-z0-9]{1,8}\b(?!\\))|(?<noext>(?:[A-Za-z]:[\\/]|\\\\)(?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?:(?![A-Za-z]:[\\/])[^'""\r\n,;)\\])+)|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)",
+        @"(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<unquoted>[A-Za-z]:[\\/][^'""\r\n,;)]+?\.[A-Za-z0-9]{1,8}\b(?!\\))|(?<noext>(?:[A-Za-z]:[\\/]|\\\\)(?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?:(?![A-Za-z]:[\\/])[^'""\r\n,;)\\])+[\\/]?)|(?<root>[A-Za-z]:[\\/]+)|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)",
         RegexOptions.Compiled);
 
     private static ICaptureErrorSink _errorSink = new CaptureErrorSink();
@@ -99,7 +99,9 @@ public static class CaptureLog
         {
             var token = match.Groups["path"].Success ? match.Groups["path"].Value : match.Value;
             var fileName = Path.GetFileName(token.TrimEnd('\\', '/'));
-            return string.IsNullOrEmpty(fileName) ? token : fileName;
+            // A root-only path ("C:\", "\\server\share") has no file name: drop the whole
+            // token rather than echoing the drive/share, and never leave a trailing separator.
+            return string.IsNullOrEmpty(fileName) ? string.Empty : fileName;
         });
     }
 

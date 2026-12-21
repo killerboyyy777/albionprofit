@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
 using AlbionProfit.App.Data;
 
@@ -214,15 +214,13 @@ public static class TransportCalculator
             while (quantity > 0 && quantity * route.WeightPerUnit > route.CarryWeight) quantity--;
             if (route.Budget > 0)
             {
-                // The product is a long; promoting it to double loses silver above 2^53.
-                // A direct Decimal(double) keeps only 15 significant digits, so above ~1e15
-                // it can still shrink the budget by tens of silver and empty the haul. Parse
-                // the round-trippable "R" representation to preserve the exact value.
-                var budget = decimal.Parse(route.Budget.ToString("R", CultureInfo.InvariantCulture),
-                    CultureInfo.InvariantCulture);
-                var unitCost = decimal.Parse(route.BuyPrice.ToString("R", CultureInfo.InvariantCulture),
-                    CultureInfo.InvariantCulture);
-                while (quantity > 0 && quantity * unitCost > budget) quantity--;
+                // Exact integer math: a long product promoted to double loses silver above
+                // 2^53, and Decimal(double) keeps only 15 significant digits (and cannot even
+                // parse exponent notation). BigInteger truncation of the double Budget gives
+                // its exact integral value, so the compare never accepts an overshoot.
+                var budgetExact = new BigInteger(route.Budget);
+                var unitCostExact = new BigInteger(route.BuyPrice);
+                while (quantity > 0 && (BigInteger)quantity * unitCostExact > budgetExact) quantity--;
             }
         }
 

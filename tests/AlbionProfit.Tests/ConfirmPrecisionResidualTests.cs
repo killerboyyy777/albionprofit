@@ -20,6 +20,38 @@ public sealed class ConfirmPrecisionResidualTests
 
         var result = TransportCalculator.Calculate(route);
         Assert.Equal(1, result.Quantity);
+        Assert.True(result.BudgetOk);
+    }
+
+    [Fact]
+    public void ExponentNotationBudgetIsAcceptedWithoutFormatException()
+    {
+        var route = new TransportRoute(
+            "Bridgewatch", "Black Market", "T4_CLOTH",
+            BuyPrice: 1000, SellPrice: 2000, WeightPerUnit: 1, CarryWeight: 1,
+            Budget: 5.155425347733411e17, Premium: false, PostSellOrder: false,
+            TimeSpan.FromHours(1), 1);
+
+        var result = TransportCalculator.Calculate(route); // decimal parsing used to throw
+        Assert.Equal(1, result.Quantity);
+        Assert.True(result.BudgetOk);
+    }
+
+    [Fact]
+    public void ExactDoubleOvershootIsClampedWithoutRoundingViaStrings()
+    {
+        var route = new TransportRoute(
+            "Bridgewatch", "Black Market", "T4_CLOTH",
+            BuyPrice: 2_090_697_484_994_367,
+            SellPrice: 3_000_000_000_000_000,
+            WeightPerUnit: 1, CarryWeight: 100, Budget: 98_262_781_794_735_250,
+            Premium: false, PostSellOrder: false, TimeSpan.FromHours(1), 1);
+
+        var result = TransportCalculator.Calculate(route);
+        // 47 units cost 98,262,781,794,735,249 but the double Budget's exact value is
+        // 98,262,781,794,735,248, so the exact integer compare must step down to 46.
+        Assert.Equal(46, result.Quantity);
+        Assert.True(result.BudgetOk);
     }
 
     [Fact]
@@ -33,5 +65,21 @@ public sealed class ConfirmPrecisionResidualTests
         Assert.Equal(@"Could not open b failed: d also failed", output);
         Assert.DoesNotContain("C:\\", output, StringComparison.Ordinal);
         Assert.Equal(output, (string)sanitize.Invoke(null, [output])!); // idempotent
+    }
+
+    [Fact]
+    public void RootOnlyPathsAreFullyRedacted()
+    {
+        var sanitize = typeof(CaptureLog).GetMethod("SanitizePaths",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+
+        Assert.Equal(string.Empty, (string)sanitize.Invoke(null, [@"C:\"])!);
+
+        var unc = (string)sanitize.Invoke(null, [@"\\server\share"])!;
+        Assert.DoesNotContain("server", unc, StringComparison.Ordinal);
+        Assert.DoesNotContain(@"\\", unc, StringComparison.Ordinal);
+        var uncTrailing = (string)sanitize.Invoke(null, [@"\\server\share\"])!;
+        Assert.DoesNotContain("server", uncTrailing, StringComparison.Ordinal);
+        Assert.Equal("b", (string)sanitize.Invoke(null, [@"C:\a\b\"])!);
     }
 }

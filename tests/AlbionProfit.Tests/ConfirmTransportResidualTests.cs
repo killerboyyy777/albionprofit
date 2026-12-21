@@ -100,8 +100,9 @@ public sealed class ConfirmTransportResidualTests
         Assert.True((decimal)quantity * (decimal)buy > (decimal)budget);
 
         var calculator = Compact(Source("Calc", "TransportCalculator.cs"));
-        Assert.Contains("quantity * unitCost > budget", calculator);
-        Assert.Contains("decimal.Parse(route.Budget.ToString(\"R\"", calculator);
+        Assert.Contains("(BigInteger)quantity * unitCostExact > budgetExact", calculator);
+        Assert.Contains("new BigInteger(route.Budget)", calculator);
+        Assert.DoesNotContain("decimal.Parse", calculator);
         Assert.DoesNotContain("quantity * route.BuyPrice > route.Budget", calculator);
 
         // The same one-silver overshoot through Calculate with a quantity the int cap
