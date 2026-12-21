@@ -231,12 +231,68 @@ public sealed class SoakStampingTests
     {
         var services = File.ReadAllText(Path.Combine(RepoRoot, "src", "AlbionProfit.App", "Services", "AppServices.cs"));
 
-        // The direct, synchronous event is the single switch path.
-        Assert.Contains("CaptureReceiver.CharacterChanged += (_, e) => Sessions.DetectedChange(e.CharacterName);", services);
+        // The direct event is the single switch path, and its faults are observed.
+        Assert.Contains("CaptureReceiver.CharacterChanged += async (_, e) =>", services);
+        Assert.Contains("Sessions.DetectedChangeAsync(e.CharacterName)", services);
+        Assert.Contains("CaptureLog.WriteError(typeof(AppServices), exception)", services);
         // The bus-published CharacterDetectedEvent must not switch a second time.
         Assert.DoesNotContain("CaptureBus.Subscribe<CharacterDetectedEvent>", services);
-        // Decode-time stamping is fed from the tracker snapshot.
-        Assert.Contains("() => (Sessions.CurrentCharacter, Sessions.CurrentSessionId)", services);
+        // Decode-time stamping reads both values from one immutable snapshot.
+        Assert.Contains("() => Sessions.CurrentIdentity", services);
+    }
+
+    [Fact]
+    public void SwitchFaultsAndGateTimeoutAreLogged()
+    {
+        var tracker = File.ReadAllText(Path.Combine(RepoRoot, "src", "AlbionProfit.App", "Profile",
+            "CharacterSessionTracker.cs"));
+        Assert.Contains("Character switch to '{name}' timed out waiting for a previous switch", tracker);
+        Assert.Contains("CaptureLog.WriteWarn(typeof(CharacterSessionTracker)", tracker);
+
+        var services = File.ReadAllText(Path.Combine(RepoRoot, "src", "AlbionProfit.App", "Services",
+            "AppServices.cs"));
+        Assert.Contains("await Sessions.DetectedChangeAsync(e.CharacterName).ConfigureAwait(false)", services);
+        Assert.Contains("catch (Exception exception) { CaptureLog.WriteError(typeof(AppServices), exception); }", services);
+    }
+
+    // The character and session now live in one immutable record swapped with a single
+    // assignment. A decode reader must never observe a new character with the old session.
+    [Fact]
+    public async Task ConcurrentSwitchAndStampNeverSeeAMixedIdentity()
+    {
+        await using var profiles = new ProfileStore(":memory:");
+        await profiles.SaveCharacterAsync(new CharacterProfile { Name = "Alice" });
+        await profiles.SaveCharacterAsync(new CharacterProfile { Name = "Bob" });
+        var state = await profiles.LoadStateAsync();
+        var viewModel = new ProfileViewModel(profiles, state);
+        await using var journal = new JournalStore(":memory:");
+        using var tracker = new CharacterSessionTracker(profiles, viewModel, journal, () => { });
+        await tracker.StartWithCharacterAsync("Alice");
+
+        var valid = new System.Collections.Concurrent.ConcurrentBag<(string, string)>();
+        valid.Add(tracker.CurrentIdentity);
+        tracker.CharacterSwitched += (_, _) => valid.Add(tracker.CurrentIdentity);
+
+        var observed = new System.Collections.Concurrent.ConcurrentBag<(string, string)>();
+        var stop = false;
+        var reader = System.Threading.Tasks.Task.Run(() =>
+        {
+            while (!Volatile.Read(ref stop))
+                for (var index = 0; index < 500; index++) observed.Add(tracker.CurrentIdentity);
+        });
+
+        for (var index = 0; index < 40; index++)
+            await tracker.DetectedChangeAsync(index % 2 == 0 ? "Bob" : "Alice");
+        Volatile.Write(ref stop, true);
+        await reader;
+
+        Assert.True(observed.Count > 0);
+        var known = valid.ToArray();
+        Assert.NotEmpty(known);
+        Assert.All(observed, pair =>
+            Assert.Contains(pair, known));
+        Assert.All(observed, pair =>
+            Assert.False(pair.Item1 == "Bob" && pair.Item2.StartsWith("Alice", StringComparison.Ordinal)));
     }
 
     private static void Respond(CaptureReceiver receiver, byte code, Dictionary<byte, object> parameters) =>

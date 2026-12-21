@@ -368,14 +368,21 @@ public static class AppServices
         // produced it, not to whichever character is active when a handler finally runs.
         CaptureReceiver = new CaptureReceiver(CaptureBus,
             () => ActiveCharacter?.Name ?? "", () => Account.Server,
-            () => (Sessions.CurrentCharacter, Sessions.CurrentSessionId));
+            () => Sessions.CurrentIdentity);
         // Exactly ONE authoritative character-switch path: the direct, synchronous
         // CaptureReceiver.CharacterChanged event. It is raised on the capture thread
         // outside the bounded EventBus queue, so a detection cannot be dropped under
         // saturation. The bus-published CharacterDetectedEvent is deliberately NOT
         // wired to a session switch (see the subscription block below); it remains an
         // observation event carried by the dedicated non-dropping lane.
-        CaptureReceiver.CharacterChanged += (_, e) => Sessions.DetectedChange(e.CharacterName);
+        // DetectedChangeAsync can fail (journal/profile I/O) or be skipped on a busy gate.
+        // The old bus handler's faults were caught and logged by the pump; keep that guarantee
+        // on the direct path instead of discarding a fire-and-forget task.
+        CaptureReceiver.CharacterChanged += async (_, e) =>
+        {
+            try { await Sessions.DetectedChangeAsync(e.CharacterName).ConfigureAwait(false); }
+            catch (Exception exception) { CaptureLog.WriteError(typeof(AppServices), exception); }
+        };
         Capture = new CaptureHost(CaptureBus, CaptureReceiver);
         _captureAutoStart = new CaptureAutoStart(Capture);
         Capture.StatusChanged += (_, status) =>

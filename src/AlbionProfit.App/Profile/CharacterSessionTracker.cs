@@ -42,8 +42,10 @@ public sealed class CharacterSessionTracker : IDisposable
     private readonly JournalService _journal;
     private readonly Action _hotSetRefresher;
     private ICharacterChangeSource? _source;
-    private string _character = "";
-    private string _sessionId = "";
+    // Character and session are one immutable value swapped with a single assignment. Two
+    // separate fields let a capture thread read a new character with the old session id.
+    private sealed record Identity(string Character, string SessionId);
+    private Identity _identity = new("", "");
     private bool _captureActive;
     private readonly SemaphoreSlim _switchGate = new(1, 1);
 
@@ -68,9 +70,15 @@ public sealed class CharacterSessionTracker : IDisposable
     {
     }
 
-    public string CurrentCharacter => _character;
+    public string CurrentCharacter => _identity.Character;
 
-    public string CurrentSessionId => _sessionId;
+    public string CurrentSessionId => _identity.SessionId;
+
+    /// <summary>One read of the character/session pair for decode-time stamping.</summary>
+    public (string Character, string SessionId) CurrentIdentity
+    {
+        get { var identity = _identity; return (identity.Character, identity.SessionId); }
+    }
 
     public bool IsCaptureActive => _captureActive;
 
@@ -103,7 +111,8 @@ public sealed class CharacterSessionTracker : IDisposable
         // forever when the detected name was not in the profile (SwitchAsync returns
         // without switching in that case).
         await SwitchAsync(name, detected: true).ConfigureAwait(false);
-        if (_sessionId.Length > 0 && string.Equals(_character, name, StringComparison.Ordinal))
+        var identity = _identity;
+        if (identity.SessionId.Length > 0 && string.Equals(identity.Character, name, StringComparison.Ordinal))
             _captureActive = true;
     }
 
@@ -124,23 +133,23 @@ public sealed class CharacterSessionTracker : IDisposable
     /// </summary>
     public async Task CloseActiveSessionAsync(CancellationToken cancellationToken = default)
     {
-        if (_sessionId.Length == 0) return;
+        if (_identity.SessionId.Length == 0) return;
         if (!await _switchGate.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false))
         {
             // A stuck switch must not hang shutdown; the store now rejects entries
             // with an empty session id, so later queued handlers cannot write facts.
             CaptureLog.WriteWarn(typeof(CharacterSessionTracker), "Session close timed out waiting for a switch.");
-            _sessionId = "";
+            _identity = _identity with { SessionId = "" };
             return;
         }
         try
         {
-            if (_sessionId.Length == 0) return;
-            var character = _character;
-            var session = _sessionId;
-            await _journal.CloseSessionAsync(character, session, DateTimeOffset.UtcNow, cancellationToken)
+            var identity = _identity;
+            if (identity.SessionId.Length == 0) return;
+            await _journal.CloseSessionAsync(identity.Character, identity.SessionId,
+                    DateTimeOffset.UtcNow, cancellationToken)
                 .ConfigureAwait(false);
-            _sessionId = "";
+            _identity = _identity with { SessionId = "" };
         }
         finally
         {
@@ -149,34 +158,43 @@ public sealed class CharacterSessionTracker : IDisposable
     }
 
     /// <summary>Stamps any trade, loot or storage event with the active character and session.</summary>
-    public EventStamp Stamp(string eventKind) =>
-        new(_character, _sessionId, eventKind, DateTimeOffset.UtcNow);
+    public EventStamp Stamp(string eventKind)
+    {
+        var identity = _identity;
+        return new(identity.Character, identity.SessionId, eventKind, DateTimeOffset.UtcNow);
+    }
 
     private async Task SwitchAsync(string name, bool detected)
     {
         if (string.IsNullOrWhiteSpace(name)) return;
-        if (!await _switchGate.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false)) return;
+        if (!await _switchGate.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false))
+        {
+            CaptureLog.WriteWarn(typeof(CharacterSessionTracker),
+                $"Character switch to '{name}' timed out waiting for a previous switch; identity unchanged.");
+            return;
+        }
         try
         {
             if (AppServices.ShutdownRequested) return;
             // Manual pinning is allowed only while no capture is driving identity.
             if (!detected && _captureActive) return;
-            if (string.Equals(name, _character, StringComparison.Ordinal) && _sessionId.Length > 0) return;
+            var current = _identity;
+            if (string.Equals(name, current.Character, StringComparison.Ordinal) && current.SessionId.Length > 0) return;
 
             var state = await _profiles.LoadStateAsync().ConfigureAwait(false);
             if (!state.Characters.Any(c => string.Equals(c.Name, name, StringComparison.Ordinal))) return;
 
             var now = DateTimeOffset.UtcNow;
-            var previousCharacter = _character;
-            var previousSession = _sessionId;
+            var previousIdentity = current;
             var newSession = $"{name}|{now:O}|{Guid.NewGuid():N}";
-            // Swap in-memory identity before any awaited I/O so events cannot stamp the old session.
-            _character = name;
-            _sessionId = newSession;
+            // Swap the whole identity in one assignment so a decode reader can never see
+            // the new character paired with the old session id.
+            _identity = new Identity(name, newSession);
             try
             {
-                if (previousSession.Length > 0)
-                    await _journal.CloseSessionAsync(previousCharacter, previousSession, now).ConfigureAwait(false);
+                if (previousIdentity.SessionId.Length > 0)
+                    await _journal.CloseSessionAsync(previousIdentity.Character, previousIdentity.SessionId, now)
+                        .ConfigureAwait(false);
                 await _journal.StartSessionAsync(name, newSession, now).ConfigureAwait(false);
                 await _profiles.SetActiveAsync(name).ConfigureAwait(false);
                 // A close may have timed out waiting for this gate while shutdown began.
@@ -184,14 +202,13 @@ public sealed class CharacterSessionTracker : IDisposable
                 if (AppServices.ShutdownRequested)
                 {
                     await _journal.CloseSessionAsync(name, newSession, now).ConfigureAwait(false);
-                    _sessionId = "";
+                    _identity = _identity with { SessionId = "" };
                     return;
                 }
             }
             catch
             {
-                _character = previousCharacter;
-                _sessionId = previousSession;
+                _identity = previousIdentity;
                 throw;
             }
 

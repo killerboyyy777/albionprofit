@@ -106,14 +106,15 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
         // A table can be half-migrated: `server` was added, but a later, partial upgrade left
         // `volume_7d`/`computed_utc` missing. GetNormalsAsync selects all six columns, so such a
         // table would throw "no such column". Rebuild whenever ANY of the three columns added
-        // by the server-scoped schema is absent, OR when volume_7d/computed_utc exist but hold
-        // NULLs (the read path calls GetDouble/GetString and would throw on a NULL). The rebuild
-        // substitutes safe defaults for missing/NULL volume/computed values and is a no-op once
-        // the full, non-NULL shape is present.
+        // by the server-scoped schema is absent, OR when volume_7d/computed_utc hold NULLs (the
+        // read path calls GetDouble/GetString and would throw), OR when server holds NULL/'' (such
+        // rows are invisible to every GetNormalsAsync(server)). The rebuild substitutes safe
+        // defaults and is a no-op once the full, clean shape is present.
         if (!_db.HasColumn("market_normals", "server")
             || !_db.HasColumn("market_normals", "volume_7d")
             || !_db.HasColumn("market_normals", "computed_utc")
-            || NormalsHaveNullMetadata())
+            || NormalsHaveNullMetadata()
+            || NormalsHaveEmptyServer())
             MigrateNormalsToServerScopedSchema();
     }
 
@@ -136,10 +137,23 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
     }
 
     /// <summary>
+    /// Probes for NULL or empty server values that a partial upgrade can leave behind. Such rows
+    /// are invisible to GetNormalsAsync(server), so the rebuild must normalize them.
+    /// </summary>
+    private bool NormalsHaveEmptyServer()
+    {
+        if (!_db.HasColumn("market_normals", "server")) return false;
+
+        using var command = _db.CreateCommand();
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM market_normals WHERE server IS NULL OR server = '')";
+        return Convert.ToInt64(command.ExecuteScalar()) != 0;
+    }
+
+    /// <summary>
     /// Rebuilds the pre-server market_normals table into the server-scoped schema. Existing rows are
-    /// read first and reinserted with their own server value (COALESCE(server,'europe') when a
-    /// server column is present, otherwise 'europe'), so another server's rows are not collapsed
-    /// into Europe and cleaned prices don't regress until the next normals refresh. DROP + CREATE +
+    /// read first and reinserted with their own server value (COALESCE(NULLIF(server,''),'europe')
+    /// when a server column is present, otherwise 'europe'), so another server's rows are not
+    /// collapsed into Europe and cleaned prices don't regress until the next normals refresh. DROP + CREATE +
     /// INSERT run in one transaction: any failure rolls back and the legacy table (with its rows)
     /// stays intact, so a migration error can never leave an empty table. Legacy shapes may lack
     /// volume_7d/computed_utc entirely (or hold NULLs); those get safe defaults.

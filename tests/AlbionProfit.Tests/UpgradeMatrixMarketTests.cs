@@ -242,6 +242,41 @@ public sealed class UpgradeMatrixMarketTests
     }
 
     [Fact]
+    public async Task FullShapeWithEmptyServerIsRebuiltAndRowsBecomeVisible()
+    {
+        // All three columns are present and non-NULL, so the existence and NULL gates alone
+        // would skip the migration: an empty server still hides the row from every read.
+        var path = NewDbPath();
+        try
+        {
+            CreateLegacyTable(path,
+                "server TEXT NOT NULL DEFAULT 'europe', " +
+                "item_id TEXT NOT NULL, quality INTEGER NOT NULL, normal INTEGER NOT NULL, " +
+                "volume_7d REAL NOT NULL DEFAULT 0, computed_utc TEXT NOT NULL, " +
+                "PRIMARY KEY (server, item_id, quality)",
+                "INSERT INTO market_normals(server, item_id, quality, normal, volume_7d, computed_utc) VALUES " +
+                "('', 'T4_BOW', 1, 1234, 0.0, '1970-01-01T00:00:00.0000000+00:00');");
+
+            await using (var store = new MarketStore(path))
+            {
+                var bow = Assert.Single((await store.GetNormalsAsync("europe")).Values);
+                Assert.Equal("europe", bow.Server);
+                Assert.Equal(1234L, bow.Normal);
+            }
+
+            using var check = Open(path);
+            check.Open();
+            using var command = check.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM market_normals WHERE server = '' OR server IS NULL";
+            Assert.Equal(0L, Convert.ToInt64(command.ExecuteScalar()));
+        }
+        finally
+        {
+            Cleanup(path);
+        }
+    }
+
+    [Fact]
     public async Task EmptyServerRowsMapToEuropeDuringRebuild()
     {
         // COALESCE(server,'europe') leaves an empty string empty, so the rebuilt row is
