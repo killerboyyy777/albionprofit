@@ -203,7 +203,7 @@ public sealed class AuditRoundFinalTests
     }
 
     [Fact]
-    public async Task LoadByCityFallsBackToItemMinimumForMissingCity()
+    public async Task LoadByCityDoesNotBorrowAnotherCitysPriceForMissingCity()
     {
         await using var store = new MarketStore(":memory:");
         var observed = DateTimeOffset.UtcNow;
@@ -214,7 +214,92 @@ public sealed class AuditRoundFinalTests
         ]);
         var prices = await SnapshotPrices.LoadByCityAsync(store, "europe", ["T4_CLOTH"],
             ["Bridgewatch", "Lymhurst", "Martlock"]);
-        Assert.Equal(100, prices[MarketQuote.KeyFor("T4_CLOTH", "Martlock", 1)]);
+        // A city without its own quote is missing (0), never the item minimum (100).
+        Assert.Equal(0, prices[MarketQuote.KeyFor("T4_CLOTH", "Martlock", 1)]);
+        Assert.Equal(100, prices[MarketQuote.KeyFor("T4_CLOTH", "Bridgewatch", 1)]);
+        Assert.Equal(300, prices[MarketQuote.KeyFor("T4_CLOTH", "Lymhurst", 1)]);
+    }
+
+    [Fact]
+    public async Task MissingCityQuoteReadsZeroInsteadOfCrossCityMinimum()
+    {
+        // Finding 1: T5_BAG has no Thetford quote, but a Lymhurst ask of 10,000 and a
+        // Bridgewatch ask of 12,000. The old LoadAsync(Thetford) returned 10,000 (the
+        // cross-city min) and LoadByCityAsync(Thetford) returned 12,000. Both must be 0.
+        await using var store = new MarketStore(":memory:");
+        var observed = DateTimeOffset.UtcNow;
+        var expiry = (observed + TimeSpan.FromHours(1)).ToUnixTimeMilliseconds();
+        await store.UpsertQuotesAsync([
+            new MarketQuote("europe", "T5_BAG", "Lymhurst", 1, 10000, observed, 10000, observed, observed, QuoteSource.Rest, expiry),
+            new MarketQuote("europe", "T5_BAG", "Bridgewatch", 1, 12000, observed, 12000, observed, observed, QuoteSource.Rest, expiry)
+        ]);
+
+        var single = await SnapshotPrices.LoadAsync(store, "europe", ["T5_BAG"], "Thetford");
+        Assert.Equal(0, single.GetValueOrDefault("T5_BAG"));
+
+        var byCity = await SnapshotPrices.LoadByCityAsync(store, "europe", ["T5_BAG"],
+            ["Thetford", "Lymhurst", "Bridgewatch"]);
+        Assert.Equal(0, byCity[MarketQuote.KeyFor("T5_BAG", "Thetford", 1)]);
+        Assert.Equal(10000, byCity[MarketQuote.KeyFor("T5_BAG", "Lymhurst", 1)]);
+        Assert.Equal(12000, byCity[MarketQuote.KeyFor("T5_BAG", "Bridgewatch", 1)]);
+    }
+
+    [Fact]
+    public async Task SnapshotReadsTreatQuotesOlderThanTheSharedTwoHourRuleAsMissing()
+    {
+        // Finding 5: one staleness rule (PriceStaleness.MaxAge = 2 h) for all four reads,
+        // matching the flip scanner. A 3 h quote is missing by default, but an explicit
+        // maxAge can widen the window. MarketStore's own 24 h cleaner still admits it.
+        await using var store = new MarketStore(":memory:");
+        var now = DateTimeOffset.UtcNow;
+        var staleAt = now - TimeSpan.FromHours(3);
+        var expiry = (now + TimeSpan.FromHours(1)).ToUnixTimeMilliseconds();
+        await store.UpsertQuotesAsync([
+            new MarketQuote("europe", "T4_CLOTH", "Bridgewatch", 1,
+                1000, staleAt, 1000, staleAt, staleAt, QuoteSource.Rest, expiry),
+            new MarketQuote("europe", "T4_CLOTH", "Black Market", 1,
+                0, null, 1800, staleAt, staleAt, QuoteSource.Rest, expiry)
+        ]);
+
+        Assert.Equal(TimeSpan.FromHours(2), SnapshotPrices.PriceStaleness.MaxAge);
+
+        // Default rule: every read treats the stale quote as missing.
+        Assert.Equal(0, (await SnapshotPrices.LoadAsync(store, "europe", ["T4_CLOTH"]))
+            .GetValueOrDefault("T4_CLOTH"));
+        Assert.Equal(0, (await SnapshotPrices.LoadByCityAsync(store, "europe", ["T4_CLOTH"], ["Bridgewatch"]))
+            [MarketQuote.KeyFor("T4_CLOTH", "Bridgewatch", 1)]);
+        Assert.Equal(0, await SnapshotPrices.BuyOrderAsync(store, "europe", "T4_CLOTH", "Black Market"));
+        Assert.Equal(0, (await SnapshotPrices.BuyOrdersAsync(store, "europe", ["T4_CLOTH"], "Black Market"))
+            .GetValueOrDefault("T4_CLOTH"));
+
+        // The optional, backward-compatible parameter widens the same rule.
+        var widened = TimeSpan.FromHours(6);
+        Assert.Equal(1000, (await SnapshotPrices.LoadAsync(store, "europe", ["T4_CLOTH"], null, default, widened))
+            .GetValueOrDefault("T4_CLOTH"));
+        Assert.Equal(1000, (await SnapshotPrices.LoadByCityAsync(store, "europe", ["T4_CLOTH"],
+            ["Bridgewatch"], default, widened))[MarketQuote.KeyFor("T4_CLOTH", "Bridgewatch", 1)]);
+        Assert.Equal(1800, await SnapshotPrices.BuyOrderAsync(store, "europe", "T4_CLOTH", "Black Market",
+            default, widened));
+        Assert.Equal(1800, (await SnapshotPrices.BuyOrdersAsync(store, "europe", ["T4_CLOTH"],
+            "Black Market", default, widened)).GetValueOrDefault("T4_CLOTH"));
+    }
+
+    [Fact]
+    public async Task CityBidsBelowTheNormalFloorAreNotZeroed()
+    {
+        // Finding 11: the 0.5× below-floor rule is ask-only. A city bid of 400 against a
+        // 1000 normal is a legitimate order, but a 400 ask is still rejected as bad data.
+        await using var store = new MarketStore(":memory:");
+        var now = DateTimeOffset.UtcNow;
+        await store.SetNormalsAsync("europe", [new MarketNormal("europe", "T4_CLOTH", 1, 1000, 500, now)]);
+        await store.UpsertQuotesAsync([
+            new MarketQuote("europe", "T4_CLOTH", "Bridgewatch", 1,
+                400, now, 400, now, now, QuoteSource.Rest, (now + TimeSpan.FromHours(1)).ToUnixTimeMilliseconds())
+        ]);
+
+        var quote = Assert.Single(await store.GetQuotesAsync("europe", ["T4_CLOTH"], ["Bridgewatch"], [1]));
+        Assert.Equal(0, quote.SellPriceMin); // ask rule unchanged
+        Assert.Equal(400, quote.BuyPriceMax); // bid kept, not zeroed by below-floor
     }
 
     [Fact]

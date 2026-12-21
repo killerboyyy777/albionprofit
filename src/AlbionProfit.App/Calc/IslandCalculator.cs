@@ -18,7 +18,9 @@ public sealed record IslandInput(
     bool PremiumDoublesEarthworms = false,
     /// <summary>Sell-leg prices (chosen city/channel) for inputs that are also sold, e.g. offspring.
     /// Falls back to <see cref="Prices"/> when absent so simple callers stay valid.</summary>
-    IReadOnlyDictionary<string, long>? SellPrices = null)
+    IReadOnlyDictionary<string, long>? SellPrices = null,
+    /// <summary>Account sales-tax rate. Falls back to the standard 8% when absent.</summary>
+    double? TaxRate = null)
 {
     public bool BuyHere => Pool == "here" || Pool == "any";
 }
@@ -158,10 +160,15 @@ public static class IslandCalculator
             var productBonus = activity.BonusCities.Any(city =>
                 string.Equals(input.IslandCity, city, StringComparison.OrdinalIgnoreCase))
                 ? IslandCatalog.CityYieldBonus : 0d;
-            // The wiki rate is 9 products per 22 h, not per growth cycle: a 44 h
-            // livestock cycle produces 18. Premium changes cycles/day, not CycleHours.
+            // The wiki rate is 9 products per 22 h. A 44 h livestock cycle therefore
+            // produces 18 products; under Premium the cycle is 22 h and produces 9.
+            // Scaling by the EFFECTIVE hours keeps the daily rate identical: using the
+            // fixed 44 h yield with doubled Premium cycles booked 36 products per 44 h,
+            // twice the cited 9-per-22 h rate.
+            var effectiveCycleHours = activity.CycleHours;
+            if (input.Premium && activity.IsPasture) effectiveCycleHours /= 2d;
             animalProductYield = IslandCatalog.AnimalProductPerCycle
-                                 * (activity.CycleHours / IslandCatalog.AnimalProductHours)
+                                 * (effectiveCycleHours / IslandCatalog.AnimalProductHours)
                                  * (1d + productBonus);
             meatYield = IslandCatalog.MeatPerAnimal;
             offspringYield = activity.OffspringYield;
@@ -182,7 +189,7 @@ public static class IslandCalculator
         var cyclesPerDay = activity.CyclesPerDay;
         if (input.Premium && activity.IsPasture) cyclesPerDay *= 2d;
 
-        var taxRate = input.Premium ? 0.04 : 0.08;
+        var taxRate = TaxResolver.RateFor(input.Premium, input.TaxRate);
         // Both legs pay the 2.5% setup fee when posted (wiki lists "Create a Buy Order" too).
         // Each fee is additive on its own gross and rounded up once, like FlipCalculator.Fees.
         var sellChannel = input.SellChannel

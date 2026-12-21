@@ -206,25 +206,34 @@ public sealed class WaveSourcedTradeTests
         Assert.Contains("BuyChannel = effective.Buy", scanner);
     }
 
-    // --- Finding 13: stability replay folds fees additively -----------------------
+    // --- Finding 9: stability replay separates buy and sell setup rates -----------
 
     [Fact]
-    public void StabilityReplayUsesAdditiveFeeRateInsteadOfMultiplicative()
+    public void StabilityReplaySeparatesBuyAndSellSetupRates()
     {
-        // Before: 1 - (1 - 0.08)(1 - 0.025) = 1 - 0.92×0.975 = 0.103.
-        // After: 0.08 + 0.025 = 0.105 (tax plus each posted leg's setup rate).
-        const double tax = 0.08;
-        const double setup = FlipCalculator.SetupFeeRate;
-        var multiplicative = 1d - (1d - tax) * (1d - setup);
-        var additive = tax + setup;
-        Assert.Equal(0.103, multiplicative, 6);
-        Assert.Equal(0.105, additive, 6);
-        Assert.True(additive > multiplicative);
-
         var vm = File.ReadAllText(Path.Combine(RepoRoot, "src/AlbionProfit.App/ViewModels/FlipperViewModel.cs"));
         Assert.DoesNotContain("(1d - taxRate) * (1d - FlipCalculator.SetupFeeRate)", vm);
-        Assert.Contains("var effectiveRate = taxRate + setupRate;", vm);
-        Assert.Contains("ChannelPricing.SetupFeeRate(channels.Buy)", vm);
+        Assert.DoesNotContain("var effectiveRate = taxRate + setupRate;", vm);
+        Assert.Contains("var buySetupRate = ChannelPricing.SetupFeeRate(channels.Buy);", vm);
+        Assert.Contains("var sellSetupRate = ChannelPricing.SetupFeeRate(sellChannel);", vm);
+        Assert.Contains("buySetupRate: buySetupRate, sellSetupRate: sellSetupRate", vm);
+
+        // The posted BUY setup belongs on the buy leg, not the sell value. With an
+        // Order buy and an Instant sell, a sell of 111.5 against a buy of 100 clears
+        // under 0.92*sell - 100*(1+0.025) = 0.08, but fails under the old folded
+        // sell-side rate 0.895*sell - 100 = -0.2075.
+        const double tax = 0.08;
+        const double setup = FlipCalculator.SetupFeeRate;
+        var history = Enumerable.Range(0, 5)
+            .Select(i => new PriceDay(Now.AddDays(-i), 100, 111.5))
+            .ToArray();
+        var replay = StabilityReplay.Replay(100, 111.5, tax, history,
+            buySetupRate: setup, sellSetupRate: 0);
+        Assert.Equal(5, replay.Days);
+        Assert.Equal(5, replay.ProfitableDays);
+        Assert.Equal(1d, replay.HitRate, 6);
+        Assert.True(0.92 * 111.5 - 100 * (1 + setup) > 0);
+        Assert.True(0.895 * 111.5 - 100 < 0);
     }
 
     // --- Per-calculator channels/cities and live-vs-snapshot pricing ---------------

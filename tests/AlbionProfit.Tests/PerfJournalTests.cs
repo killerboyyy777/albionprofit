@@ -11,11 +11,22 @@ using Xunit;
 namespace AlbionProfit.Tests;
 
 /// <summary>
+/// Finding 19: RebuildCommitHook is a static seam also used by Wave9UiTests. An
+/// opt-out collection runs to completion before or after every parallel
+/// collection, so the two tests that save, set and restore the hook can never
+/// overlap and overwrite each other mid-test. This is a test-only fix; the
+/// store keeps its hook seam unchanged.
+/// </summary>
+[CollectionDefinition("RebuildCommitHook", DisableParallelization = true)]
+public sealed class RebuildCommitHookCollection { }
+
+/// <summary>
 /// Regression tests for the five journal performance findings (VM grid refresh,
 /// year/month indexes, retention delta pruning, deferred post-migration rebuild and
 /// streamed CSV export). Measured baselines live in the comments beside each fix;
 /// every test also asserts that rows, totals and bytes are unchanged.
 /// </summary>
+[Collection("RebuildCommitHook")]
 public sealed class PerfJournalTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);

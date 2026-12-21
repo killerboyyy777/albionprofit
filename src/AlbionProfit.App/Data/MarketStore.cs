@@ -439,10 +439,12 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
                 // Black Market bids are legitimately above city normals. Reading them
                 // through the 1.4× CityAsk cap truncated them to 1.4× at read time and
                 // made the scanner's wider BM cap inert; clean them with the BM rule.
+                // Ordinary city bids use the bid-specific rule: the below-floor zeroing
+                // is an ask-only rule and must not erase a legitimate low bid.
                 var buy = rawBuy > 0
                     ? IsBlackMarket(location)
                         ? cleaner.BlackMarket(rawBuy, null, null, normal).Value
-                        : cleaner.CleanAsk(rawBuy, normal, buyAt, now, PriceKind.CityAsk, artifact).Value
+                        : cleaner.CleanBid(rawBuy, normal, buyAt, now, artifact).Value
                     : 0;
 
                 quotes.Add(new MarketQuote(

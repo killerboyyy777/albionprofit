@@ -164,17 +164,19 @@ public sealed class FlipperViewModel : INotifyPropertyChanged
                 .OrderBy(day => day.Date)
                 .ToArray();
             // Fees are ADDITIVE on each posted leg's own gross (FlipCalculator.Fees),
-            // never multiplicative on after-tax proceeds. Fold both legs' setup rates
-            // into the replay's single rate by addition.
-            var taxRate = AppServices.Premium ? 0.04 : 0.08;
+            // never multiplicative on after-tax proceeds. The buy-leg setup fee is a
+            // cost on the purchase, not a charge on the sale: keep the two rates apart
+            // so the replay cannot apply the buy fee to the sell value.
+            var account = AppServices.Account;
+            var taxRate = TaxResolver.RateFor(AppServices.Premium, account.DefaultTaxRate);
             var profile = AppServices.ActiveCharacter ?? new CharacterProfile();
-            var channels = TradePreferences.Channels(profile, AppServices.Account, "Flipper");
+            var channels = TradePreferences.Channels(profile, account, "Flipper");
             var sellChannel = row.Gesture == ExitGesture.PostSellOrder
                 ? MarketChannel.Order : MarketChannel.Instant;
-            var setupRate = ChannelPricing.SetupFeeRate(channels.Buy)
-                            + ChannelPricing.SetupFeeRate(sellChannel);
-            var effectiveRate = taxRate + setupRate;
-            var result = StabilityReplay.Replay(row.BuyPrice, row.SellPrice, effectiveRate, days);
+            var buySetupRate = ChannelPricing.SetupFeeRate(channels.Buy);
+            var sellSetupRate = ChannelPricing.SetupFeeRate(sellChannel);
+            var result = StabilityReplay.Replay(row.BuyPrice, row.SellPrice, taxRate, days,
+                buySetupRate: buySetupRate, sellSetupRate: sellSetupRate);
             StabilityText = result.Days == 0 ? "Not enough history for a stability check"
                 : $"Profitable on {result.ProfitableDays}/{result.Days} recent days ({result.HitRate:P0})";
         }

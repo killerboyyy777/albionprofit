@@ -13,7 +13,9 @@ public static class WatchRuleMatcher
         if (!string.IsNullOrEmpty(rule.City)
             && !string.Equals(rule.City, opportunity.Origin, StringComparison.Ordinal)
             && !string.Equals(rule.City, opportunity.Target, StringComparison.Ordinal)) return false;
-        if (rule.MaxBuyPrice > 0 && opportunity.RequiredSilver > rule.MaxBuyPrice) return false;
+        // Max buy is a per-unit threshold. RequiredSilver is a unit price for flips but
+        // whole-order capital for craft/transport/enchanting, so normalize before comparing.
+        if (rule.MaxBuyPrice > 0 && ActualProfitBasis.PerUnitBuyPrice(opportunity) > rule.MaxBuyPrice) return false;
         return opportunity.RoiPercent >= rule.MinMarginPercent;
     }
 }

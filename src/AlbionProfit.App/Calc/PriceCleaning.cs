@@ -25,6 +25,7 @@ public enum PriceKind
 public sealed class PriceCleaner
 {
     public const double HardCapMultiple = 1.4;
+    /// <summary>Below-floor rejection is an ASK-only rule; bids use <see cref="CleanBid"/>.</summary>
     public const double FloorMultiple = 0.5;
     public const double MaterialTrustThreshold = 1.25;
     public const long AbsurdAsk = 1_000_000_000L;
@@ -71,6 +72,42 @@ public sealed class PriceCleaner
             // diagnostics still say where the rejected ask came from.
             return new CleanPrice(0, normal, spike, asOf, true, capped, kind.ToString());
         return new CleanPrice(value, normal, spike, asOf, suspicious, capped, kind.ToString());
+    }
+
+    /// <summary>
+    /// Cleans a standing bid in an ordinary city. The below-floor rule is deliberately
+    /// ASK-only: a low bid is a legitimate order (or a troll order the calculator can
+    /// filter), not free silver, so zeroing it hid real demand. Staleness, missing-data
+    /// and the 1.4× normal cap still apply; Black Market bids use <see cref="BlackMarket"/>.
+    /// </summary>
+    public CleanPrice CleanBid(
+        long bid,
+        long normal,
+        DateTimeOffset? asOf,
+        DateTimeOffset now,
+        bool artifact = false,
+        long? manual = null)
+    {
+        if (manual.HasValue)
+            return new CleanPrice(manual.Value, normal, Spike(manual.Value, normal), asOf, false, false, "manual");
+
+        if (asOf.HasValue
+            && now - asOf.Value > (artifact ? ArtifactMaxAge : OrderMaxAge))
+            return new CleanPrice(0, normal, Spike(bid, normal), asOf, true, false, "stale");
+
+        if (bid <= 0)
+            return new CleanPrice(0, normal, Spike(bid, normal), asOf, true, false, "missing");
+
+        var spike = Spike(bid, normal);
+        var cap = normal > 0 ? (long)Math.Floor(normal * HardCapMultiple) : long.MaxValue;
+        // Without a normal there is no relative cap; an absurd absolute bid is
+        // unusable data, not a price to feed into a calculator.
+        if (normal <= 0 && bid >= AbsurdAsk)
+            return new CleanPrice(0, normal, spike, asOf, true, true, "missing");
+        var capped = bid > cap;
+        var value = Math.Min(bid, cap);
+        // No FloorMultiple rejection here: a bid below 0.5× normal is kept.
+        return new CleanPrice(value, normal, spike, asOf, false, capped, "CityBid");
     }
 
     /// <summary>

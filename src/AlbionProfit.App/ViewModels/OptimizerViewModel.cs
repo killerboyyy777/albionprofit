@@ -54,18 +54,28 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
     {
         if (_activated) return;
         _activated = true;
-        // Before: InitializeAsync ran weights reload, preset refresh and the full
-        // recalculate synchronously inside Activate, blocking first tab paint
-        // 194–336 ms. After: let the tab render and queue the work for a later
-        // dispatcher turn. Results and status still arrive through the same
-        // generation-guarded passes, so a character switch during the defer is safe.
+        // Two posted passes instead of one: pass 1 reloads weights and presets,
+        // then posts pass 2 for the comparatively expensive collect/rank work.
+        // The tab can paint between the turns, so first paint is no longer gated
+        // by the whole deferred block. Both passes are generation-guarded, so a
+        // character switch during either one supersedes it safely.
         UiDispatch.BeginInvoke(() => _ = InitializeAsync());
     }
 
     private async Task InitializeAsync()
     {
+        var generation = _generation;
         await ReloadWeightsAsync().ConfigureAwait(true);
+        if (!IsCurrent(generation, _generation, _weightsLoaded)) return;
         await RefreshPresetsAsync().ConfigureAwait(true);
+        if (generation != _generation) return;
+        // Post pass 2 as its own dispatcher turn so the tab paints before collect/rank.
+        UiDispatch.BeginInvoke(() => _ = RankAfterActivationAsync(generation));
+    }
+
+    private async Task RankAfterActivationAsync(int generation)
+    {
+        if (!IsCurrent(generation, _generation, _weightsLoaded)) return;
         await RecalculateAsync().ConfigureAwait(true);
     }
 
@@ -119,7 +129,7 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
     /// <summary>Rebuild the visible rows from the last ranked set using the current hidden-row switch.</summary>
     private void ApplyRowFilter()
     {
-        Rows.ResetWith(AllRanked.Where(entry => ShowHidden || entry.DoabilityReason.Length == 0));
+        Rows.ResetWith(AllRanked.Where(entry => ShowHidden || IsVisibleRow(entry)));
         RowsView.Refresh();
     }
 
@@ -146,6 +156,12 @@ public sealed class OptimizerViewModel : INotifyPropertyChanged, IActivatable
     /// <summary>A load started under one generation is stale after a character switch.</summary>
     internal static bool IsCurrent(int capturedGeneration, int currentGeneration, bool weightsLoaded) =>
         capturedGeneration == currentGeneration && weightsLoaded;
+
+    /// <summary>
+    /// Default row visibility shared with the Dashboard: a doability-blocked row
+    /// stays out of the visible lists until the user opts into Show hidden.
+    /// </summary>
+    internal static bool IsVisibleRow(RankedOpportunity entry) => entry.DoabilityReason.Length == 0;
 
     private void SetPresetNameSilently(string name)
     {

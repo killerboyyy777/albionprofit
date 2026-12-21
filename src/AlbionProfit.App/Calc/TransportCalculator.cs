@@ -51,21 +51,17 @@ public sealed record TransportResult(
     double BuySetupFee = 0);
 
 /// <summary>
-/// Sales tax is a fixed 8% (4% with Premium); a free-form or zero rate is never
-/// accepted - any supplied value is clamped into the legal band for the account.
+/// Compatibility shim for callers that still ask TransportTax directly. The rule
+/// itself lives in <see cref="TaxResolver"/> so every calculator taxes identically.
 /// </summary>
 public static class TransportTax
 {
-    public const double StandardRate = 0.08;
-    public const double PremiumRate = 0.04;
-    public const double MinimumRate = 0.04;
+    public const double StandardRate = TaxResolver.StandardRate;
+    public const double PremiumRate = TaxResolver.PremiumCap;
+    public const double MinimumRate = TaxResolver.MinimumRate;
 
-    public static double Clamp(bool premium, double? requested)
-    {
-        // Tax is a game rule, not a user input: a supplied or free-form zero is
-        // discarded in favour of the account's fixed rate.
-        return premium ? PremiumRate : StandardRate;
-    }
+    public static double Clamp(bool premium, double? requested) =>
+        TaxResolver.RateFor(premium, requested);
 }
 
 /// <summary>
@@ -182,7 +178,7 @@ public static class TransportCalculator
     public static TransportResult Calculate(TransportRoute route)
     {
         ArgumentNullException.ThrowIfNull(route);
-        var taxRate = TransportTax.Clamp(route.Premium, route.TaxRate);
+        var taxRate = TaxResolver.RateFor(route.Premium, route.TaxRate);
         var sellChannel = route.SellChannel == MarketChannel.Order || route.PostSellOrder
             ? MarketChannel.Order
             : MarketChannel.Instant;
@@ -212,6 +208,12 @@ public static class TransportCalculator
         var fee = Math.Ceiling(quantity * route.SellPrice * feeRate);
         var buyFee = Math.Ceiling(quantity * route.BuyPrice * buyFeeRate);
         var net = gross - tax - fee - buyFee;
+        // The estimate is the same trade on unrounded fees: it is the snapshot
+        // basis quoted before the once-per-order ceilings distort the margin.
+        var estimatedNet = gross
+                           - quantity * route.SellPrice * taxRate
+                           - quantity * route.SellPrice * feeRate
+                           - quantity * route.BuyPrice * buyFeeRate;
         var hours = Math.Max(route.TripTime.TotalHours, 1d / 3600d);
         var budgetOk = quantity > 0 && (route.Budget <= 0 || quantity * route.BuyPrice <= route.Budget);
         var requiredWeight = quantity * route.WeightPerUnit;
@@ -219,6 +221,6 @@ public static class TransportCalculator
         return new TransportResult(route.From, route.To, route.ItemId, quantity, gross, tax, fee, net,
             net / hours, Math.Max(0, route.RiskWeight), net - route.TeleportFee, budgetOk, reason,
             requiredWeight, route.WeightPerUnit, route.BuyPrice, route.SellPrice,
-            route.BuyChannel, sellChannel, gross, "snapshot estimate", buyFee);
+            route.BuyChannel, sellChannel, estimatedNet, "snapshot estimate", buyFee);
     }
 }

@@ -252,7 +252,7 @@ public sealed class Wave4CoreTests
     }
 
     [Fact]
-    public async Task WalletJournalDeltasDoNotDoubleCountConsecutiveUpdates()
+    public async Task WalletJournalEntriesAreBalanceFactsWithZeroRealizedProfit()
     {
         var root = TempDir("wallet-deltas");
         try
@@ -266,8 +266,9 @@ public sealed class Wave4CoreTests
             await tracker.StartWithCharacterAsync("Alice");
             var handler = new WalletHandler(profiles, state, new JournalService(journal), tracker);
 
-            // 100 -> 150 -> 200: deltas are +50 then +50, so the journal total is +100
-            // (never +150 from reading a stale, unmutated balance twice).
+            // 100 -> 150 -> 200: these are balance facts, not realised trades. The
+            // character balance must advance once per event (never +150 from reading a
+            // stale, unmutated balance twice), and neither journal entry may book P&L.
             await handler.HandleAsync(new WalletChangedEvent("Alice", 150, Now));
             await handler.HandleAsync(new WalletChangedEvent("Alice", 200, Now.AddSeconds(1)));
 
@@ -275,8 +276,12 @@ public sealed class Wave4CoreTests
             Assert.Equal(200, (await profiles.LoadStateAsync()).Active!.WalletSilver);
             var entries = await journal.QueryDetailedAsync(kind: "Wallet");
             Assert.Equal(2, entries.Count);
-            Assert.All(entries, entry => Assert.Equal(50, entry.RealizedSilver));
-            Assert.Equal(100, entries.Sum(entry => entry.RealizedSilver));
+            Assert.All(entries, entry =>
+            {
+                Assert.Equal(0, entry.RealizedSilver);
+                Assert.Equal(0, entry.ProjectedSilver);
+            });
+            Assert.Equal(0, entries.Sum(entry => entry.RealizedSilver));
         }
         finally
         {

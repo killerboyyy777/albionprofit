@@ -257,7 +257,9 @@ public sealed class CraftViewModel : INotifyPropertyChanged
 
             CheapestCity = await FindCheapestCityAsync(materials, spec, channels).ConfigureAwait(true);
             var actual = await ActualBasisAsync(profile).ConfigureAwait(true);
-            BasisLabel = BasisText(actual, prices.Values.Sum(), sellPrice);
+            // The old label summed material UNIT prices and called that "estimated buy".
+            // Show the calculator's per-unit cost next to the explicit basis label.
+            BasisLabel = BasisText(actual, Result.CostPerUnit, sellPrice);
             if (Result.MissingMaterial is not null)
                 SetStatusError($"No price for {Result.MissingMaterial}; cost is incomplete.");
             else
@@ -267,11 +269,11 @@ public sealed class CraftViewModel : INotifyPropertyChanged
             // diagnostic above rather than replacing it with a doability verdict.
             if (Result.MissingMaterial is null)
             {
+                var basis = ActualProfitBasis.Craft(actual, Result.CostPerUnit);
                 var candidate = new Opportunity(IsRefining ? "Refining" : "Crafting", "craft", ItemId, "Black Market",
                     Result.MarginBm, 0, Result.MarginBm / Math.Max(AppServices.TimePerFlip.TotalHours, 0.01),
                     1, 2, DateTimeOffset.UtcNow, 1, (long)Math.Max(0, Result.TotalSilverCost),
-                    ActualProfit: actual.HasSell ? actual.SellPrice - Result.CostPerUnit : null,
-                    ProfitBasis: actual.HasSell ? "actual sell" : "estimated snapshot");
+                    ActualProfit: basis?.Profit, ProfitBasis: basis?.Basis);
                 var verdict = AppServices.Doability.Evaluate(candidate, profile ?? new CharacterProfile(), profile?.Filters);
                 if (!verdict.Allowed)
                 {
@@ -309,12 +311,15 @@ public sealed class CraftViewModel : INotifyPropertyChanged
         return ActualCostBasis.From(trades);
     }
 
-    private static string BasisText(ActualBasis actual, double estimatedBuy, long estimatedSell)
+    private static string BasisText(ActualBasis actual, double estimatedCost, long estimatedSell)
     {
         if (!actual.HasBuy && !actual.HasSell) return "Snapshot estimate only - no actual trades recorded.";
         string Format(double? price) => price is > 0 ? price.Value.ToString("N0") : "n/a";
-        return $"Estimated buy {estimatedBuy:N0} / sell {estimatedSell:N0}; "
-               + $"actual buy {Format(actual.BuyPrice)} / sell {Format(actual.SellPrice)}.";
+        // "Estimated buy" used to be a bare sum of material unit prices; this is the
+        // calculator's per-unit cost. The label states which actual figure is shown.
+        return $"Estimated cost {estimatedCost:N0} / sell {estimatedSell:N0}; "
+               + $"actual buy {Format(actual.BuyPrice)} / sell {Format(actual.SellPrice)} "
+               + $"({ActualProfitBasis.CraftLabel}).";
     }
 
     private async Task<string> FindCheapestCityAsync(string[] materials, int spec, MarketChannelPair channels)

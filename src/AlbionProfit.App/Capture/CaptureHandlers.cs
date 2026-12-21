@@ -59,8 +59,15 @@ public sealed class WalletHandler
 
         if (string.Equals(_tracker.CurrentCharacter, domainEvent.Character, StringComparison.Ordinal))
         {
+            // A wallet change is a balance fact, not a realised trade. Booking the
+            // delta as profit made spending read as a loss and would double count
+            // once a trade producer also writes the matching Journal entry. Keep
+            // the entry so a wallet change still writes to the journal, but give
+            // it zero realised and projected silver; the new balance stays in the
+            // note for audit. The character balance above remains the source of truth.
             await _journal.AddAsync(new JournalEntryInput("Wallet", domainEvent.Timestamp,
-                domainEvent.Character, _tracker.CurrentSessionId, "SILVER", 1, delta, 0, "capture wallet"))
+                domainEvent.Character, _tracker.CurrentSessionId, "SILVER", 1, 0, 0,
+                $"capture wallet balance={domainEvent.Silver}; delta={delta}"))
                 .ConfigureAwait(false);
         }
     }

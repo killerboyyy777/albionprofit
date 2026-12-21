@@ -59,7 +59,10 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     /// <summary>Rebuild the visible rows for the selected module without waiting for Refresh.</summary>
     private void ApplyModuleFilter()
     {
-        var ranked = AppServices.OptimizerViewModel.AllRanked;
+        // Use the Optimizer's own visibility rule so both tabs show the same rows.
+        // Doability-blocked opportunities stay in AllRanked (they can be revealed
+        // with Show hidden) but must not leak into the Dashboard's default lists.
+        var ranked = AppServices.OptimizerViewModel.AllRanked.Where(OptimizerViewModel.IsVisibleRow);
         var shown = string.Equals(FilterModule, "All", StringComparison.Ordinal)
             ? ranked
             : ranked.Where(entry => string.Equals(entry.Opportunity.Module, FilterModule, StringComparison.Ordinal)).ToArray();

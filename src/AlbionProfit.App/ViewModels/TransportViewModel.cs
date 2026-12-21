@@ -293,13 +293,18 @@ public sealed class TransportViewModel : INotifyPropertyChanged
         var actual = character.Length == 0
             ? []
             : await AppServices.ActualTrades.ListAsync(character, ItemId).ConfigureAwait(true);
-        var actualBuy = actual.FirstOrDefault(trade => trade.Side == "buy")?.UnitPrice ?? 0;
+        var tradeBasis = ActualCostBasis.From(actual);
         var buyAsk = pricesByCity.GetValueOrDefault(MarketQuote.KeyFor(ItemId, BuyCity, 1));
         var buyBid = await SnapshotPrices.BuyOrderAsync(
             AppServices.Market, AppServices.Account.Server, ItemId, BuyCity).ConfigureAwait(true);
         var buyPrice = ChannelPricing.PriceFor(BuyChannel, true, buyAsk, buyBid);
-        var basis = actualBuy > 0 ? "actual cost basis" : "snapshot estimate";
-        if (actualBuy > 0) buyPrice = actualBuy;
+        // A recorded real buy prices the haul; the shared helper supplies both the
+        // fee-net figure and a label that says what "actual" means here.
+        var basis = tradeBasis.HasBuy ? ActualProfitBasis.HaulLabel : "snapshot estimate";
+        if (tradeBasis.HasBuy)
+            buyPrice = (long) Math.Round(tradeBasis.BuyPrice!.Value, MidpointRounding.AwayFromZero);
+        var taxRate = AppServices.Premium ? Math.Min(AppServices.Account.DefaultTaxRate, 0.04)
+            : AppServices.Account.DefaultTaxRate;
 
         var results = new List<TransportResult>();
         foreach (var target in targets)
@@ -340,7 +345,9 @@ public sealed class TransportViewModel : INotifyPropertyChanged
                 result.NetProfit, capital > 0 ? result.NetProfit / capital * 100 : 0,
                 result.SilverPerHour, result.RiskWeight, 2, DateTimeOffset.UtcNow, 1,
                 (long) Math.Max(0, capital), RequiredWeight: result.RequiredWeight,
-                ActualProfit: actualBuy > 0 ? result.NetProfit : null, ProfitBasis: basis);
+                ActualProfit: ActualProfitBasis.Haul(tradeBasis, result.SellPrice, result.Quantity,
+                    result.BuyChannel, result.SellChannel, taxRate)?.Profit,
+                ProfitBasis: basis);
             if (!AppServices.Doability.Evaluate(candidate, AppServices.ActiveCharacter ?? new CharacterProfile(), AppServices.ActiveCharacter?.Filters).Allowed)
             {
                 hidden++;

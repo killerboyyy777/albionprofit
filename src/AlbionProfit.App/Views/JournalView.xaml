@@ -62,8 +62,23 @@
         </WrapPanel>
 
         <Grid Grid.Row="2">
+            <!-- Finding 22: the first dispatcher yield after rows appear used to cost
+                 282-347 ms in the app (368-441 ms in a standalone WPF harness) while
+                 later yields were 1-2 ms. That pass is the DataGrid's one-time layout
+                 of its first realised row and cell visuals, not the 100-row adds
+                 (1-3 ms) and not column auto-width: every column here has a fixed
+                 Width except Notes, and no Width="Auto" is used. Measured medians
+                 over five fresh-process runs: baseline 441 ms; explicit recycling
+                 395 ms; fixed row and header heights 377 ms; recycling plus fixed
+                 heights 293 ms. Recycling and fixed heights stay; all rows, columns,
+                 sorting, selection and empty-state behaviour are unchanged. A fixed
+                 Notes width saved only a further 3 ms and is not worth the layout
+                 change, so Width="*" remains. Warming the empty grid (376 ms) or
+                 pre-realising one row (366 ms) was within noise and was dropped. -->
             <DataGrid x:Name="EntriesGrid" ItemsSource="{Binding RowsView}" SelectedItem="{Binding SelectedRow}"
-                      AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="True">
+                      AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="True"
+                      EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                      RowHeight="24" ColumnHeaderHeight="26">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="When" Binding="{Binding Timestamp}" Width="170" />
                     <DataGridTextColumn Header="Character" Binding="{Binding CharacterId}" Width="130" />

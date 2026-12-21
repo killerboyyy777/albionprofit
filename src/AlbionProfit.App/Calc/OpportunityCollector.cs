@@ -22,10 +22,10 @@ public sealed class OpportunityCollector
         var time = AppServices.TimePerFlip;
 
         await AddFlipsAsync(opportunities, now, ids, account, profile, server, time, cancellationToken).ConfigureAwait(false);
-        await AddCraftsAsync(opportunities, now, account, profile.City, server, time, cancellationToken).ConfigureAwait(false);
+        await AddCraftsAsync(opportunities, now, account, profile, server, time, cancellationToken).ConfigureAwait(false);
         await AddEnchantsAsync(opportunities, now, account, profile, server, time, cancellationToken).ConfigureAwait(false);
         await AddLabourersAsync(opportunities, now, account, cancellationToken).ConfigureAwait(false);
-        await AddIslandAsync(opportunities, now, account, server, cancellationToken).ConfigureAwait(false);
+        await AddIslandAsync(opportunities, now, account, profile, server, cancellationToken).ConfigureAwait(false);
         await AddTransportAsync(opportunities, now, ids, account, profile, server, cancellationToken).ConfigureAwait(false);
         return opportunities;
     }
@@ -48,27 +48,34 @@ public sealed class OpportunityCollector
     }
 
     /// <summary>
-    /// Real buys and sells give an actual cost basis next to the live estimate. A basis
-    /// exists only when the character has both a buy and a sell for that item.
+    /// Real buys and sells give an actual cost basis next to the live estimate. This is
+    /// the flip/enchant meaning of "actual": sell minus buy with no fees. The shared
+    /// <see cref="ActualProfitBasis"/> helper supplies both the figure and its label.
     /// </summary>
     public static async Task<(double? Profit, string? Basis)> LookupActualAsync(
+        string character, string itemId, CancellationToken ct = default)
+    {
+        var basis = await LookupBasisAsync(character, itemId, ct).ConfigureAwait(false);
+        var line = ActualProfitBasis.Trades(basis);
+        return line is null ? (null, null) : ((double?) line.Profit, line.Basis);
+    }
+
+    /// <summary>Weighted real-trade prices for one item, or an empty basis when unavailable.</summary>
+    public static async Task<ActualBasis> LookupBasisAsync(
         string character, string itemId, CancellationToken ct = default)
     {
         try
         {
             var store = AppServices.ActualTrades;
             if (store is null || string.IsNullOrWhiteSpace(character) || string.IsNullOrWhiteSpace(itemId))
-                return (null, null);
+                return new ActualBasis(null, null, 0, 0);
             var trades = await store.ListAsync(character, itemId, ct).ConfigureAwait(false);
-            var basis = ActualCostBasis.From(trades);
-            return basis.HasBuy && basis.HasSell
-                ? ((double?) (basis.SellPrice!.Value - basis.BuyPrice!.Value), "Actual")
-                : (null, null);
+            return ActualCostBasis.From(trades);
         }
         catch (Exception exception)
         {
             CaptureLog.WriteWarn(typeof(OpportunityCollector), $"Actual basis {itemId}: {exception.Message}");
-            return (null, null);
+            return new ActualBasis(null, null, 0, 0);
         }
     }
 
@@ -81,13 +88,74 @@ public sealed class OpportunityCollector
         return result;
     }
 
+    /// <summary>Material and exit prices a craft actually trades at on its configured legs.</summary>
+    public sealed record CraftLegPrices(
+        IReadOnlyDictionary<string, long> Materials, long Exit, long Bm);
+
+    /// <summary>
+    /// Price the craft's inputs at the buy city/channel and its exits at the sell
+    /// city/channel, matching the Crafting tab. A posted buy uses bids, an instant buy
+    /// uses asks; a posted sell competes with asks, an instant sell fills bids. The
+    /// Black Market has no posted orders, so its exit is always a standing bid.
+    /// </summary>
+    public static CraftLegPrices PriceCraft(
+        IReadOnlyList<string> materials, string outputId,
+        IReadOnlyDictionary<string, long> buyAsks, IReadOnlyDictionary<string, long> buyBids,
+        IReadOnlyDictionary<string, long> sellAsks, IReadOnlyDictionary<string, long> sellBids,
+        IReadOnlyDictionary<string, long> bmBids, MarketChannelPair channels)
+    {
+        var priced = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var id in materials.Distinct(StringComparer.Ordinal))
+            priced[id] = ChannelPricing.PriceFor(channels.Buy, true,
+                buyAsks.GetValueOrDefault(id), buyBids.GetValueOrDefault(id));
+        var exit = ChannelPricing.PriceFor(channels.Sell, false,
+            sellAsks.GetValueOrDefault(outputId), sellBids.GetValueOrDefault(outputId));
+        return new CraftLegPrices(priced, exit, bmBids.GetValueOrDefault(outputId));
+    }
+
+    /// <summary>
+    /// Island inputs come from the profile the same way the Island tab reads them:
+    /// host city and trade channels through TradePreferences, spec/plots/focus from the
+    /// character, with the tab's defaults when a value is unset. Offspring are sold at
+    /// the sell-side bid prices supplied by the collector, not at the buy-leg ask.
+    /// </summary>
+    public static IslandInput IslandInputFor(string activityId, CharacterProfile profile,
+        AccountSettings account, IReadOnlyDictionary<string, long> prices,
+        IReadOnlyDictionary<string, long> sellBids)
+    {
+        var islandCity = string.IsNullOrWhiteSpace(profile.City) ? "Bridgewatch" : profile.City;
+        var cities = TradePreferences.IslandCities(profile, "Island", islandCity);
+        var channels = TradePreferences.Channels(profile, account, "Island");
+        var plots = profile.IslandSize > 0 ? profile.IslandSize : 1;
+        var focus = profile.FocusPool > 0 ? profile.FocusPool : 30_000;
+        return new IslandInput(
+            activityId, cities.Buy, true,
+            profile.SpecLevels.GetValueOrDefault("island", 0), plots, focus, prices,
+            IslandCity: islandCity,
+            PostSell: channels.Sell == MarketChannel.Order,
+            BuyChannel: channels.Buy, SellChannel: channels.Sell,
+            Premium: profile.Premium || account.Premium,
+            SellPrices: sellBids);
+    }
+
+    /// <summary>One haul, with the real dataset weight per unit instead of a guessed 1 kg.</summary>
+    public static TransportResult EvaluateTransport(string id, long buyPrice, long sellPrice,
+        CharacterProfile profile, bool premium, double kgPerUnit) =>
+        TransportCalculator.Calculate(new TransportRoute(
+            "Bridgewatch", "Black Market", id, buyPrice, sellPrice, kgPerUnit,
+            profile.CarryWeight, profile.Budget, premium, false,
+            TimeSpan.FromHours(1), 2));
+
     private static CraftInput CraftInputFor(string id, IReadOnlyDictionary<string, long> prices,
         AccountSettings account, string city) => new()
     {
         ItemId = id, Specialty = true, Focus = false, FeePer100Nutrition = 8,
         Premium = AppServices.Premium, TaxRate = AppServices.Premium ? 0.04 : account.DefaultTaxRate,
+        // The optimizer uses the same per-calculator buy/sell channels as the tab.
+        Channels = TradePreferences.Channels(
+            AppServices.ActiveCharacter ?? new CharacterProfile(), account, "Crafting"),
         MaterialPrices = prices,
-        // The active character's city drives specialty and per-city journal prices.
+        // The buy city drives specialty and per-city journal prices, as in the tab.
         City = city, JournalCity = city
         // DailyBonus is intentionally left at 0: the 10/20% bonus is an explicit
         // per-craft override, not an automatic add (sourced correction 12).
@@ -148,18 +216,32 @@ public sealed class OpportunityCollector
     }
 
     private async Task AddCraftsAsync(List<Opportunity> target, DateTimeOffset now,
-        AccountSettings account, string city, string server, TimeSpan time, CancellationToken ct)
+        AccountSettings account, CharacterProfile profile, string server, TimeSpan time, CancellationToken ct)
     {
+        // The optimizer must price the same legs as the Crafting tab: inputs at the
+        // configured buy city/channel, the exit at the configured sell city/channel.
+        var cities = TradePreferences.Cities(profile, "Crafting");
+        var channels = TradePreferences.Channels(profile, account, "Crafting");
+        var city = string.IsNullOrWhiteSpace(cities.Buy) ? profile.City : cities.Buy;
+        var sellCity = string.IsNullOrWhiteSpace(cities.Sell) ? city : cities.Sell;
         var samples = AppServices.CraftCatalog.Recipes.Keys.Take(5).ToArray();
         var trees = samples.ToDictionary(id => id,
             id => AppServices.CraftCatalog.ResolveTree(id), StringComparer.Ordinal);
         var allIds = trees.Values.SelectMany(lines => lines.Select(line => line.Id))
             .Concat(samples).Distinct(StringComparer.Ordinal).ToArray();
-        // One market read per collection pass, sliced per recipe below.
-        var pricesByItem = await SnapshotPrices.LoadAsync(AppServices.Market, server, allIds, null, ct)
+        // One market read per side of the book, sliced per recipe below.
+        var buyAsks = await SnapshotPrices.LoadAsync(AppServices.Market, server, allIds, city, ct)
             .ConfigureAwait(true);
-        var bmByItem = await SnapshotPrices.BuyOrdersAsync(
+        var buyBids = await SnapshotPrices.BuyOrdersAsync(AppServices.Market, server, allIds, city, ct)
+            .ConfigureAwait(true);
+        var sellAsks = await SnapshotPrices.LoadAsync(AppServices.Market, server, samples, sellCity, ct)
+            .ConfigureAwait(true);
+        var sellBids = await SnapshotPrices.BuyOrdersAsync(AppServices.Market, server, samples, sellCity, ct)
+            .ConfigureAwait(true);
+        var bmBids = await SnapshotPrices.BuyOrdersAsync(
             AppServices.Market, server, samples, "Black Market", ct).ConfigureAwait(true);
+        var character = AppServices.Sessions?.CurrentCharacter ?? profile.Name;
+        var taxRate = AppServices.Premium ? Math.Min(account.DefaultTaxRate, 0.04) : account.DefaultTaxRate;
         foreach (var id in samples)
         {
             try
@@ -168,19 +250,22 @@ public sealed class OpportunityCollector
                 var materials = lines.Select(line => line.Id).Distinct().ToArray();
                 var quantities = lines.GroupBy(line => line.Id)
                     .ToDictionary(group => group.Key, group => group.Sum(line => line.Count), StringComparer.Ordinal);
-                var prices = Slice(pricesByItem, materials);
-                var exits = Slice(pricesByItem, [id]);
-                var bm = bmByItem.GetValueOrDefault(id);
-                var input = CraftInputFor(id, prices, account, city) with { BmBuyPrice = bm, CitySellPrice = exits.GetValueOrDefault(id) };
+                var legs = PriceCraft(materials, id, buyAsks, buyBids, sellAsks, sellBids, bmBids, channels);
+                var prices = legs.Materials;
+                var input = CraftInputFor(id, prices, account, city)
+                    with { BmBuyPrice = legs.Bm, CitySellPrice = legs.Exit };
                 var craft = CraftingCalculator.Calculate(input, AppServices.CraftCatalog);
                 if (craft.MissingMaterial is not null) continue; // never rank an incomplete cost
-                var channel = BestChannel.Pick((long)Math.Max(0, craft.CostPerUnit), bm,
-                    exits.GetValueOrDefault(id), AppServices.Premium ? 0.04 : account.DefaultTaxRate);
+                var channel = BestChannel.Pick((long)Math.Max(0, craft.CostPerUnit), legs.Bm,
+                    legs.Exit, taxRate, channels.Sell);
+                var actual = ActualProfitBasis.Craft(
+                    await LookupBasisAsync(character, id, ct).ConfigureAwait(false), craft.CostPerUnit);
                 Add(target, "Crafting", "craft", id, channel.Name, channel.NetProfit,
                     craft.CostPerUnit > 0 ? channel.NetProfit / craft.CostPerUnit * 100 : 0,
                     channel.NetProfit / Math.Max(time.TotalHours, 0.01), 1, 3, now, craft.FeeKnown ? 0.9 : 0.6,
                     requiredSilver: (long) Math.Max(0, craft.TotalSilverCost), requiredMaterials: materials,
-                    requiredMaterialQuantities: quantities);
+                    requiredMaterialQuantities: quantities,
+                    actualProfit: actual?.Profit, profitBasis: actual?.Basis);
             }
             catch (Exception exception)
             {
@@ -267,7 +352,7 @@ public sealed class OpportunityCollector
     }
 
     private async Task AddIslandAsync(List<Opportunity> target, DateTimeOffset now,
-        AccountSettings account, string server, CancellationToken ct)
+        AccountSettings account, CharacterProfile profile, string server, CancellationToken ct)
     {
         // Eggs/milk and meat are separate sale legs; include their ids or their
         // revenue is always zero in the optimizer's island opportunities.
@@ -275,18 +360,24 @@ public sealed class OpportunityCollector
             .SelectMany(activity => new[] { activity.Id, activity.OutputId, activity.ProductItemId, activity.MeatItemId })
             .Where(id => id.Length > 0)
             .Distinct(StringComparer.Ordinal).ToArray();
-        var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, ids, "Bridgewatch", ct).ConfigureAwait(true);
+        var islandCity = string.IsNullOrWhiteSpace(profile.City) ? "Bridgewatch" : profile.City;
+        var cities = TradePreferences.IslandCities(profile, "Island", islandCity);
+        var prices = await SnapshotPrices.LoadAsync(AppServices.Market, server, ids, cities.Buy, ct)
+            .ConfigureAwait(true);
+        // Offspring are a sale: value them at the sell city's bid, not the buy-leg ask.
+        var offspringBids = await SnapshotPrices.BuyOrdersAsync(
+            AppServices.Market, server, ids, cities.Sell, ct).ConfigureAwait(true);
         foreach (var activity in IslandCatalog.Activities)
         {
             try
             {
-                var result = IslandCalculator.Calculate(new IslandInput(activity.Id, "Bridgewatch",
-                    true, 20, 1, 30_000, prices, Premium: AppServices.Premium, SellPrices: prices));
+                var input = IslandInputFor(activity.Id, profile, account, prices, offspringBids);
+                var result = IslandCalculator.Calculate(input);
                 Add(target, "Island", activity.IsPasture ? "pasture" : "plot", activity.Id, activity.OutputId,
                     result.TotalIslandProfit, result.SeedCost > 0 ? result.ProfitPerDay / result.SeedCost * 100 : 0,
                     result.ProfitPerDay / 24d, 1, activity.IsPasture ? 4 : 2, now,
                     result.PricesKnown ? 0.8 : 0.4,
-                    requiredSilver: (long) Math.Max(0, result.SeedCost), requiredIslandSize: 1);
+                    requiredSilver: (long) Math.Max(0, result.SeedCost), requiredIslandSize: input.Plots);
             }
             catch (Exception exception)
             {
@@ -303,21 +394,29 @@ public sealed class OpportunityCollector
             AppServices.Market, server, targets, "Bridgewatch", ct).ConfigureAwait(true);
         var sellByItem = await SnapshotPrices.BuyOrdersAsync(
             AppServices.Market, server, targets, "Black Market", ct).ConfigureAwait(true);
+        var character = AppServices.Sessions?.CurrentCharacter ?? profile.Name;
+        var taxRate = AppServices.Premium ? Math.Min(account.DefaultTaxRate, 0.04) : account.DefaultTaxRate;
         foreach (var id in targets)
         {
             try
             {
-                var prices = pricesByItem;
                 var sell = sellByItem.GetValueOrDefault(id);
-                var route = new TransportRoute("Bridgewatch", "Black Market", id, prices.GetValueOrDefault(id),
-                    sell, 1, profile.CarryWeight, profile.Budget, AppServices.Premium, false,
-                    TimeSpan.FromHours(1), 2);
-                var result = TransportCalculator.Calculate(route);
-                var capital = result.Quantity * (double) Math.Max(0, prices.GetValueOrDefault(id));
+                var basis = await LookupBasisAsync(character, id, ct).ConfigureAwait(false);
+                // A recorded real buy prices the haul; otherwise use the snapshot ask,
+                // exactly as the Transport tab does.
+                var buy = basis.HasBuy
+                    ? (long) Math.Round(basis.BuyPrice!.Value, MidpointRounding.AwayFromZero)
+                    : pricesByItem.GetValueOrDefault(id);
+                var result = EvaluateTransport(id, buy, sell, profile, AppServices.Premium,
+                    ItemWeights.KgPerUnit(id));
+                var capital = result.Quantity * (double) Math.Max(0, buy);
+                var actual = ActualProfitBasis.Haul(basis, sell, result.Quantity,
+                    result.BuyChannel, result.SellChannel, taxRate);
                 Add(target, "Transport", "haul", id, "Black Market", result.NetProfit,
                     capital > 0 ? result.NetProfit / capital * 100 : 0,
                     result.SilverPerHour, result.RiskWeight, 2, now, 0.8,
-                    requiredSilver: (long) capital, requiredWeight: result.Quantity);
+                    requiredSilver: (long) capital, requiredWeight: result.RequiredWeight,
+                    actualProfit: actual?.Profit, profitBasis: actual?.Basis);
             }
             catch (Exception exception)
             {

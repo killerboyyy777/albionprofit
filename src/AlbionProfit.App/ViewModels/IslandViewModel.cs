@@ -391,14 +391,25 @@ public sealed class IslandViewModel : INotifyPropertyChanged
             sellPrices[IslandCatalog.EarthwormItemId] = IslandCatalog.EarthwormPriceDefaultEurope;
         }
 
-        var missing = inputIds
+        var tradedIds = inputIds
             .Concat(activities.SelectMany(activity =>
                 new[] { activity.OutputId, activity.ProductItemId, activity.MeatItemId })
-                .Where(id => id.Length > 0))
-            .Distinct(StringComparer.Ordinal)
-            .Where(id => !prices.TryGetValue(id, out var price) || price <= 0).ToArray();
+                .Where(id => id.Length > 0));
+        var missing = MissingPriceIds(tradedIds, prices, sellPrices);
         return (prices, sellPrices, missing);
     }
+
+    /// <summary>
+    /// An id is missing when either leg lacks a useable price. The buy leg prices
+    /// seeds/feed, but offspring revenue is priced from <paramref name="sellPrices"/>:
+    /// a zero sell price must hide the profit just like a missing buy price.
+    /// </summary>
+    public static string[] MissingPriceIds(IEnumerable<string> ids,
+        IReadOnlyDictionary<string, long> prices, IReadOnlyDictionary<string, long> sellPrices) =>
+        ids.Distinct(StringComparer.Ordinal)
+            .Where(id => (!prices.TryGetValue(id, out var price) || price <= 0)
+                         || (!sellPrices.TryGetValue(id, out var sellPrice) || sellPrice <= 0))
+            .ToArray();
 
     private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {

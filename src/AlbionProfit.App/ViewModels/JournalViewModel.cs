@@ -555,6 +555,17 @@ public sealed class JournalViewModel : INotifyPropertyChanged, IActivatable
 ///
 /// Timing notes: before chunking, the first grid open blocked the dispatcher for
 /// 303–440 ms in a single ResetWith; after, at most BatchSize rows are applied per turn.
+///
+/// Finding 22: the remaining first-activation gap is the first DataGrid measure/arrange
+/// once rows exist, not the grid fill. The 100-row adds cost 1-3 ms and later yields
+/// 1-2 ms, but the first yield cost 282-347 ms in the app. A standalone WPF harness
+/// with this exact column set reproduced 368-441 ms on that first layout. Median of
+/// five fresh-process runs: baseline 441 ms; recycling only 395 ms; fixed row/header
+/// heights 377 ms; recycling plus fixed heights 293 ms (kept in JournalView.xaml);
+/// recycling, heights and a fixed Notes width 284 ms. The extra 9 ms from a fixed
+/// Notes width changed column stretching, so it was dropped. Pre-warming an empty
+/// grid (376 ms) and pre-realising a single row (366 ms) were inside the noise band.
+/// No row, column, sort, selection or paging feature was removed.
 /// </summary>
 internal static class GridRowChunker
 {
