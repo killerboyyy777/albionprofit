@@ -354,53 +354,180 @@ public sealed class ProfileStore : IAsyncDisposable
     private static string Serialize(Dictionary<string, int> map) =>
         JsonSerializer.Serialize(map ?? new Dictionary<string, int>(StringComparer.Ordinal), Json);
 
+    // Defaults for the one-off legacy import. They intentionally mirror the CREATE TABLE
+    // defaults above, so a NULL in any legacy column becomes the same value a fresh row gets.
+    private const string LegacyNameDefault = "'Unnamed'";
+    private const string LegacyTextDefault = "''";
+    private const string LegacyIntDefault = "0";
+    private const string LegacyFocusDefault = "30000";
+    private const string LegacyIslandDefault = "1";
+    private const string LegacyBudgetDefault = "1000000.0";
+    private const string LegacyCarryWeightDefault = "400.0";
+    private const string LegacyJsonDefault = "'{}'";
+    private const string LegacyServerDefault = "'europe'";
+    private const string LegacyTaxDefault = "0.08";
+
+    /// <summary>
+    /// One-off import of the old single-character <c>character_profile</c> shape. The old
+    /// code read straight with GetString/GetInt64/GetDouble, so a single NULL threw during
+    /// construction and the next startup retried the same broken import forever. Every
+    /// value is now COALESCEd to the documented default and read through IsDBNull-safe
+    /// helpers. Columns a particular legacy shape never had simply fall back to their
+    /// literal default, so the import tolerates old tables with a wider or narrower shape.
+    /// INSERT OR IGNORE plus dropping the source table keep it idempotent.
+    /// </summary>
     private void MigrateLegacySingleCharacter()
     {
         using var table = _db.CreateCommand();
         table.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'character_profile'";
         if ((long)table.ExecuteScalar()! == 0) return;
 
-        using var read = _db.CreateCommand();
-        read.CommandText = "SELECT * FROM character_profile WHERE id = 1";
-        using var reader = read.ExecuteReader();
-        if (!reader.Read()) return;
+        var legacyColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var info = _db.CreateCommand())
+        {
+            info.CommandText = "PRAGMA table_info(character_profile)";
+            using var reader = info.ExecuteReader();
+            while (reader.Read()) legacyColumns.Add(reader.GetString(1));
+        }
 
-        var name = reader.GetString(reader.GetOrdinal("character_name"));
+        // A legacy column that exists is read with COALESCE(col, default); one that does
+        // not exist is replaced by the literal default so the SELECT never fails either.
+        string Coalesce(string source, string fallback) =>
+            legacyColumns.Contains(source) ? $"COALESCE(\"{source}\", {fallback})" : fallback;
+
+        string LegacyScalar(string source, string fallback)
+        {
+            if (!legacyColumns.Contains(source)) return fallback;
+            var row = legacyColumns.Contains("id") ? " WHERE id = 1" : " LIMIT 1";
+            return $"COALESCE((SELECT \"{source}\" FROM character_profile{row}), {fallback})";
+        }
+
+        var rowFilter = legacyColumns.Contains("id") ? " WHERE id = 1" : " LIMIT 1";
+        using var read = _db.CreateCommand();
+        read.CommandText =
+            "SELECT " +
+            Coalesce("character_name", LegacyNameDefault) + " AS name, " +
+            Coalesce("player_id", LegacyTextDefault) + " AS player_id, " +
+            Coalesce("premium", LegacyIntDefault) + " AS premium, " +
+            Coalesce("wallet_silver", LegacyIntDefault) + " AS wallet_silver, " +
+            Coalesce("materials", LegacyJsonDefault) + " AS materials, " +
+            Coalesce("only_affordable", LegacyIntDefault) + " AS only_affordable, " +
+            Coalesce("doability", LegacyJsonDefault) + " AS doability, " +
+            Coalesce("focus_pool", LegacyFocusDefault) + " AS focus_pool, " +
+            Coalesce("city", "'Bridgewatch'") + " AS city, " +
+            Coalesce("budget", LegacyBudgetDefault) + " AS budget, " +
+            Coalesce("carry_weight", LegacyCarryWeightDefault) + " AS carry_weight, " +
+            Coalesce("island_size", LegacyIslandDefault) + " AS island_size, " +
+            Coalesce("tier_caps", LegacyJsonDefault) + " AS tier_caps, " +
+            Coalesce("enchant_caps", LegacyJsonDefault) + " AS enchant_caps, " +
+            Coalesce("spec_levels", LegacyJsonDefault) + " AS spec_levels, " +
+            Coalesce("laborer_counts", LegacyJsonDefault) + " AS laborer_counts, " +
+            Coalesce("preferences", LegacyJsonDefault) + " AS preferences " +
+            "FROM character_profile" + rowFilter;
+
+        string name, playerId, materials, doability, city, tierCaps, enchantCaps, specLevels,
+            laborerCounts, preferences;
+        long premium, walletSilver, onlyAffordable, focusPool, islandSize;
+        double budget, carryWeight;
+        using (var reader = read.ExecuteReader())
+        {
+            if (!reader.Read()) return;
+            name = ReadText(reader, "name", "Unnamed");
+            playerId = ReadText(reader, "player_id", "");
+            premium = ReadLong(reader, "premium", 0);
+            walletSilver = ReadLong(reader, "wallet_silver", 0);
+            materials = ReadJson(reader, "materials");
+            onlyAffordable = ReadLong(reader, "only_affordable", 0);
+            doability = ReadJson(reader, "doability");
+            focusPool = ReadLong(reader, "focus_pool", 30_000);
+            city = ReadText(reader, "city", "Bridgewatch");
+            budget = ReadDouble(reader, "budget", 1_000_000);
+            carryWeight = ReadDouble(reader, "carry_weight", 400);
+            islandSize = ReadLong(reader, "island_size", 1);
+            tierCaps = ReadJson(reader, "tier_caps");
+            enchantCaps = ReadJson(reader, "enchant_caps");
+            specLevels = ReadJson(reader, "spec_levels");
+            laborerCounts = ReadJson(reader, "laborer_counts");
+            preferences = ReadJson(reader, "preferences");
+        }
+
         using var migrate = _db.CreateCommand();
         migrate.CommandText = """
             INSERT OR IGNORE INTO characters
-                (name, focus_pool, city, budget, carry_weight, island_size,
-                 tier_caps, enchant_caps, spec_levels, laborer_counts, is_active, updated_utc)
-            VALUES ($name, $focus, $city, $budget, $weight, $island,
-                    $tiers, $enchants, $specs, $laborers, 1, $updated);
+                (name, player_id, premium, wallet_silver, materials, only_affordable, doability,
+                 focus_pool, city, budget, carry_weight, island_size,
+                 tier_caps, enchant_caps, spec_levels, laborer_counts, preferences,
+                 is_active, updated_utc)
+            VALUES
+                ($name, $player, $premium, $wallet, $materials, $affordable, $doability,
+                 $focus, $city, $budget, $weight, $island,
+                 $tiers, $enchants, $specs, $laborers, $preferences,
+                 1, $updated);
             """;
         migrate.Parameters.AddWithValue("$name", string.IsNullOrWhiteSpace(name) ? "Unnamed" : name);
-        migrate.Parameters.AddWithValue("$focus", reader.GetInt64(reader.GetOrdinal("focus_pool")));
-        migrate.Parameters.AddWithValue("$city", reader.GetString(reader.GetOrdinal("city")));
-        migrate.Parameters.AddWithValue("$budget", reader.GetDouble(reader.GetOrdinal("budget")));
-        migrate.Parameters.AddWithValue("$weight", reader.GetDouble(reader.GetOrdinal("carry_weight")));
-        migrate.Parameters.AddWithValue("$island", reader.GetInt64(reader.GetOrdinal("island_size")));
-        migrate.Parameters.AddWithValue("$tiers", reader.GetString(reader.GetOrdinal("tier_caps")));
-        migrate.Parameters.AddWithValue("$enchants", reader.GetString(reader.GetOrdinal("enchant_caps")));
-        migrate.Parameters.AddWithValue("$specs", reader.GetString(reader.GetOrdinal("spec_levels")));
-        migrate.Parameters.AddWithValue("$laborers", reader.GetString(reader.GetOrdinal("laborer_counts")));
+        migrate.Parameters.AddWithValue("$player", playerId);
+        migrate.Parameters.AddWithValue("$premium", premium != 0 ? 1 : 0);
+        migrate.Parameters.AddWithValue("$wallet", walletSilver);
+        migrate.Parameters.AddWithValue("$materials", materials);
+        migrate.Parameters.AddWithValue("$affordable", onlyAffordable != 0 ? 1 : 0);
+        migrate.Parameters.AddWithValue("$doability", doability);
+        migrate.Parameters.AddWithValue("$focus", focusPool);
+        migrate.Parameters.AddWithValue("$city", city);
+        migrate.Parameters.AddWithValue("$budget", budget);
+        migrate.Parameters.AddWithValue("$weight", carryWeight);
+        migrate.Parameters.AddWithValue("$island", islandSize);
+        migrate.Parameters.AddWithValue("$tiers", tierCaps);
+        migrate.Parameters.AddWithValue("$enchants", enchantCaps);
+        migrate.Parameters.AddWithValue("$specs", specLevels);
+        migrate.Parameters.AddWithValue("$laborers", laborerCounts);
+        migrate.Parameters.AddWithValue("$preferences", preferences);
         migrate.Parameters.AddWithValue("$updated", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-        reader.Close();
         migrate.ExecuteNonQuery();
 
         using var account = _db.CreateCommand();
-        account.CommandText = """
-            UPDATE account_settings SET
-                server = (SELECT server FROM character_profile WHERE id = 1),
-                premium = (SELECT premium FROM character_profile WHERE id = 1),
-                default_tax = (SELECT tax_rate FROM character_profile WHERE id = 1)
-            WHERE id = 1;
-            """;
+        account.CommandText =
+            "UPDATE account_settings SET " +
+            $"server = {LegacyScalar("server", LegacyServerDefault)}, " +
+            $"premium = {LegacyScalar("premium", LegacyIntDefault)}, " +
+            $"default_tax = {LegacyScalar("tax_rate", LegacyTaxDefault)} " +
+            "WHERE id = 1;";
         account.ExecuteNonQuery();
 
         using var drop = _db.CreateCommand();
         drop.CommandText = "DROP TABLE character_profile";
         drop.ExecuteNonQuery();
+    }
+
+    private static string ReadText(SqliteDataReader reader, string column, string fallback)
+    {
+        var ordinal = reader.GetOrdinal(column);
+        return reader.IsDBNull(ordinal)
+            ? fallback
+            : Convert.ToString(reader.GetValue(ordinal), CultureInfo.InvariantCulture) ?? fallback;
+    }
+
+    private static long ReadLong(SqliteDataReader reader, string column, long fallback)
+    {
+        var ordinal = reader.GetOrdinal(column);
+        return reader.IsDBNull(ordinal)
+            ? fallback
+            : Convert.ToInt64(reader.GetValue(ordinal), CultureInfo.InvariantCulture);
+    }
+
+    private static double ReadDouble(SqliteDataReader reader, string column, double fallback)
+    {
+        var ordinal = reader.GetOrdinal(column);
+        return reader.IsDBNull(ordinal)
+            ? fallback
+            : Convert.ToDouble(reader.GetValue(ordinal), CultureInfo.InvariantCulture);
+    }
+
+    // A legacy TEXT JSON column that is NULL or blank becomes an empty dictionary object,
+    // never a string that JsonSerializer would choke on in LoadStateAsync.
+    private static string ReadJson(SqliteDataReader reader, string column)
+    {
+        var value = ReadText(reader, column, "{}");
+        return string.IsNullOrWhiteSpace(value) ? "{}" : value;
     }
 
     public ValueTask DisposeAsync() => _db.DisposeAsync();

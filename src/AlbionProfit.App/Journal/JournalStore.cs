@@ -408,10 +408,10 @@ public sealed class JournalStore : IAsyncDisposable
                     reader.GetString(4),
                     reader.GetString(5),
                     Enum.Parse<ProfitBasis>(reader.GetString(6)),
-                    reader.GetDouble(7),
-                    reader.GetDouble(8),
-                    reader.GetDouble(9),
-                    reader.GetDouble(10),
+                    Number(reader, 7),
+                    Number(reader, 8),
+                    Number(reader, 9),
+                    Number(reader, 10),
                     reader.GetString(11)));
             }
             return entries;
@@ -996,7 +996,7 @@ public sealed class JournalStore : IAsyncDisposable
                     reader.GetInt64(0), Text(reader, 1),
                     DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)),
                     Text(reader, 4), Text(reader, 3), Text(reader, 5), Text(reader, 6),
-                    reader.GetDouble(7), reader.GetDouble(8), reader.GetDouble(9), Text(reader, 10));
+                    Number(reader, 7), Number(reader, 8), Number(reader, 9), Text(reader, 10));
         }
         finally
         {
@@ -1058,8 +1058,8 @@ public sealed class JournalStore : IAsyncDisposable
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return null;
         return new JournalEntryInput(
             Text(reader, 3), DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)),
-            Text(reader, 2), Text(reader, 1), Text(reader, 4), reader.GetDouble(5),
-            reader.GetDouble(6), reader.GetDouble(7), Text(reader, 8), Text(reader, 9));
+            Text(reader, 2), Text(reader, 1), Text(reader, 4), Number(reader, 5),
+            Number(reader, 6), Number(reader, 7), Text(reader, 8), Text(reader, 9));
     }
 
     private async Task ApplyDeltaAsync(SqliteTransaction transaction, JournalEntryInput entry, int sign,
@@ -1169,8 +1169,8 @@ public sealed class JournalStore : IAsyncDisposable
                 while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                     removed.Add(new JournalEntryInput(
                         reader.GetString(3), DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)),
-                        reader.GetString(2), reader.GetString(1), reader.GetString(4), reader.GetDouble(5),
-                        reader.GetDouble(6), reader.GetDouble(7), reader.GetString(8), reader.GetString(9)));
+                        reader.GetString(2), reader.GetString(1), reader.GetString(4), Number(reader, 5),
+                        Number(reader, 6), Number(reader, 7), reader.GetString(8), reader.GetString(9)));
             }
             await using var command = _db.CreateCommand();
             command.Transaction = transaction;
@@ -1287,6 +1287,7 @@ public sealed class JournalStore : IAsyncDisposable
 
         var changed = false;
         var addedCharacter = false;
+        var addedSilver = false;
         foreach (var (name, definition) in new[]
                  {
                      ("character_name", "TEXT NOT NULL DEFAULT ''"),
@@ -1302,6 +1303,25 @@ public sealed class JournalStore : IAsyncDisposable
             add.ExecuteNonQuery();
             changed = true;
             if (name == "character_name") addedCharacter = true;
+            if (name is "realized_silver" or "projected_silver") addedSilver = true;
+        }
+
+        // A legacy row kept its money only in profit; the newly added silver columns
+        // default to 0. Split profit by basis using the same rule as the write path
+        // (JournalStore.AddAsync), while the columns are still known to be new. Doing
+        // this here — before MigrateSchema returns and the bucket rebuild runs — keeps
+        // the money in the calendar, summaries and detail columns. Guarding on
+        // addedSilver makes a reopen a no-op so a user's later edits are never
+        // overwritten. COALESCE preserves the NULL-as-0 rule for legacy profit values.
+        if (addedSilver)
+        {
+            using var silverBackfill = _db.CreateCommand();
+            silverBackfill.CommandText = """
+                UPDATE journal_entries SET
+                    realized_silver = CASE WHEN basis = 'Realized' THEN COALESCE(profit, 0) ELSE 0 END,
+                    projected_silver = CASE WHEN basis = 'Projected' THEN COALESCE(profit, 0) ELSE 0 END;
+                """;
+            silverBackfill.ExecuteNonQuery();
         }
 
         // Normalize once: NULL and '' must be the same value for every filter,
@@ -1314,6 +1334,26 @@ public sealed class JournalStore : IAsyncDisposable
                 UPDATE journal_sessions SET session_id = '' WHERE session_id IS NULL;
                 """;
             normalize.ExecuteNonQuery();
+        }
+
+        // Legacy rows can carry NULL numbers even when the silver columns already
+        // exist. Typed detail reads and the bucket aggregates require real numbers,
+        // so normalize them to 0 during migration. The WHERE keeps a clean database
+        // a no-op instead of rewriting every row on every open.
+        using (var numbers = _db.CreateCommand())
+        {
+            numbers.CommandText = """
+                UPDATE journal_entries SET
+                    quantity = COALESCE(quantity, 0),
+                    revenue = COALESCE(revenue, 0),
+                    cost = COALESCE(cost, 0),
+                    profit = COALESCE(profit, 0),
+                    realized_silver = COALESCE(realized_silver, 0),
+                    projected_silver = COALESCE(projected_silver, 0)
+                WHERE quantity IS NULL OR revenue IS NULL OR cost IS NULL OR profit IS NULL
+                   OR realized_silver IS NULL OR projected_silver IS NULL;
+                """;
+            numbers.ExecuteNonQuery();
         }
 
         // Backfill whenever legacy/empty rows exist, not only on the migration that
@@ -1399,6 +1439,10 @@ public sealed class JournalStore : IAsyncDisposable
 
     private static string Text(SqliteDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? "" : reader.GetString(ordinal);
+
+    /// <summary>A legacy NULL number is 0, never a NULL reaching a typed Get call.</summary>
+    private static double Number(SqliteDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal) ? 0 : reader.GetDouble(ordinal);
 
 
     private static string Format(DateTimeOffset value) =>

@@ -54,6 +54,26 @@ public sealed class SqliteDatabase : IAsyncDisposable
         Connection.Open();
 
         var isMemory = string.Equals(databasePath, ":memory:", StringComparison.Ordinal);
+
+        if (!isMemory)
+        {
+            // Central downgrade guard: every store composes this class, so every
+            // file-backed database is protected without touching any store file.
+            // Run it immediately after open, BEFORE the WAL pragmas (which create
+            // -wal/-shm sidecars) and BEFORE registry registration. When a too-new
+            // file is refused, dispose the connection before rethrowing so the
+            // failed constructor leaves no open handle or sidecar locking the file.
+            try
+            {
+                EnsureSchemaVersion();
+            }
+            catch
+            {
+                Connection.Dispose();
+                throw;
+            }
+        }
+
         if (!isMemory && pragmaMode != SqlitePragmaMode.None)
         {
             using var pragma = Connection.CreateCommand();
@@ -65,9 +85,6 @@ public sealed class SqliteDatabase : IAsyncDisposable
 
         if (!isMemory)
         {
-            // Central downgrade guard: every store composes this class, so every
-            // file-backed database is protected without touching any store file.
-            EnsureSchemaVersion();
             Registry.TryAdd(this, 0);
             _registered = true;
         }

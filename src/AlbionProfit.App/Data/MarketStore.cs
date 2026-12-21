@@ -103,7 +103,14 @@ public sealed class MarketStore : IMarketCache, IMarketQuoteStore, IAsyncDisposa
             add.ExecuteNonQuery();
         }
 
-        if (!_db.HasColumn("market_normals", "server"))
+        // A table can be half-migrated: `server` was added, but a later, partial upgrade left
+        // `volume_7d`/`computed_utc` missing. GetNormalsAsync selects all six columns, so such a
+        // table would throw "no such column". Rebuild whenever ANY of the three columns added
+        // by the server-scoped schema is absent; the rebuild already substitutes safe defaults
+        // for missing volume/computed columns and is a no-op once the full shape is present.
+        if (!_db.HasColumn("market_normals", "server")
+            || !_db.HasColumn("market_normals", "volume_7d")
+            || !_db.HasColumn("market_normals", "computed_utc"))
             MigrateNormalsToServerScopedSchema();
     }
 
