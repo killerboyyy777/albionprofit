@@ -53,7 +53,7 @@ public static class CaptureLog
     // remaining unquoted path-like tokens. A match is always replaced by its final path
     // segment only.
     private static readonly Regex AbsolutePathToken = new(
-        @"(?<url>(?:https?|ftp)://[^\s'""<>]+)|(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<unquoted>[A-Za-z]:[\\/][^'""\r\n,;)]+?\.[A-Za-z0-9]{1,8}\b(?!\\))|(?<noext>(?:[A-Za-z]:[\\/]|\\\\)(?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?:(?![A-Za-z]:[\\/])[^'""\r\n,;)\\])+[\\/]?(?!\\))|(?<dir>[A-Za-z]:[\\/](?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?!\\))|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)|(?<root>[A-Za-z]:[\\/]+)",
+        @"(?<url>(?:https?|ftp|file)://[^\s'""<>,;]+)|(?<quoted>['""])(?<path>(?:[A-Za-z]:[\\/]|\\\\)[^'""]+)\k<quoted>|(?<unquoted>[A-Za-z]:[\\/][^'""\r\n,;)]+?\.[A-Za-z0-9]{1,8}\b(?!\\))|(?<noext>(?:[A-Za-z]:[\\/]|\\\\)(?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*[\\/](?=\S)(?:(?![A-Za-z]:[\\/])[^'""\r\n,;)\\])+[\\/]?(?!\\))|(?<dir>[A-Za-z]:[\\/](?:(?![A-Za-z]:[\\/]|\\\\)[^'""\r\n,;])*(?<!\s)[\\/](?!\\))|(?<rel>[A-Za-z]:(?![\\/])[^'""\r\n,;\s]*[\\/][^'""\r\n,;)\\s]+)|(?<bare>(?:[A-Za-z]:[\\/]|\\\\)[^\s'""<>|\r\n]+)|(?<root>[A-Za-z]:[\\/]+)",
         RegexOptions.Compiled);
 
     private static ICaptureErrorSink _errorSink = new CaptureErrorSink();
@@ -104,10 +104,17 @@ public static class CaptureLog
             // URLs are not file paths: keep the scheme, host and path untouched.
             if (match.Groups["url"].Success) return match.Value;
             var token = match.Groups["path"].Success ? match.Groups["path"].Value : match.Value;
-            var fileName = Path.GetFileName(token.TrimEnd('\\', '/'));
+            var trimmed = token.TrimEnd('\\', '/');
+            // Split on separators directly: Path.GetFileName treats a UNC share root as a
+            // directory, which can leave a dangling character after a doubled separator.
+            var last = trimmed.LastIndexOfAny(['\\', '/']);
+            var fileName = last >= 0 ? trimmed[(last + 1)..] : trimmed;
             // A root-only path ("C:\", "\\server\share") has no file name: drop the whole
             // token rather than echoing the drive/share, and never leave a trailing separator.
-            return string.IsNullOrEmpty(fileName) ? string.Empty : fileName;
+            if (string.IsNullOrEmpty(fileName)
+                || (fileName.Length == 2 && fileName[1] == ':' && char.IsLetter(fileName[0])))
+                return string.Empty;
+            return fileName;
         });
     }
 
