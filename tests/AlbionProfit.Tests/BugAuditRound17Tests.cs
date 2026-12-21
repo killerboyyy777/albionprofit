@@ -17,9 +17,14 @@ public sealed class BugAuditRound17Tests
             StubHttpHandler.Json("[{\"item_id\":\"T4_CLOTH\",\"city\":\"Bridgewatch\",\"quality\":1," +
             "\"sell_price_min\":1000,\"sell_price_min_date\":\"2026-12-19T10:00:00\"," +
             "\"buy_price_max\":900,\"buy_price_max_date\":\"2026-12-19T10:00:00\"}]"));
-        var client = new AodpClient(new HttpClient(handler), store, new AodpRateLimiter(time), time);
+        // Malformed JSON is retried; keep the retry delay at zero so the fake clock never
+        // has to be pumped by this test (other fake-clock tests use FakeTimePump for that).
+        var options = new AodpOptions { MaxRetries = 1, RetryBaseDelay = TimeSpan.Zero };
+        var client = new AodpClient(new HttpClient(handler), store, new AodpRateLimiter(time), time,
+            options: options);
 
-        await Assert.ThrowsAsync<JsonException>(() => client.GetPricesAsync(["T4_CLOTH"]));
+        // Malformed JSON is a retryable AODP failure: the second (valid) response is used
+        // and the first body was never cached. A raw JsonException would have skipped retry.
         var prices = await client.GetPricesAsync(["T4_CLOTH"]);
 
         Assert.Single(prices);

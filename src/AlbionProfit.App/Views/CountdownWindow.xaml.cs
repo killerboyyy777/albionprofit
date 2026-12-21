@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Threading;
 
 namespace AlbionProfit.App.Views;
@@ -83,4 +84,16 @@ public sealed partial class CountdownWindow : Window
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => Cancel();
+
+    /// <summary>
+    /// IsCancel only routes Esc through Window.DialogCancelCommand, which is registered by
+    /// ShowDialog(). The countdown is opened with Show(), so handle Esc directly here.
+    /// Cancel() (not Complete()) stops the timer, so the shutdown callback never runs.
+    /// </summary>
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        Cancel();
+        e.Handled = true;
+    }
 }

@@ -175,9 +175,9 @@
                                         <ComboBox Tag="Sell Channel" Grid.Column="2" Width="110" HorizontalAlignment="Left"
                                                   ItemsSource="{Binding DataContext.ChannelOptions, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
                                                   SelectedItem="{Binding SellChannel}" />
-                                        <TextBox Tag="Empty means the character's city." Grid.Column="3" Width="130" Style="{StaticResource FormTextBoxStyle}"
+                                        <TextBox Tag="Buy city override" Grid.Column="3" Width="130" Style="{StaticResource FormTextBoxStyle}"
                                                  Text="{Binding BuyCity}" ToolTip="Empty means the character's city." />
-                                        <TextBox Tag="Empty means the character's city." Grid.Column="4" Width="130" Style="{StaticResource FormTextBoxStyle}"
+                                        <TextBox Tag="Sell city override" Grid.Column="4" Width="130" Style="{StaticResource FormTextBoxStyle}"
                                                  Text="{Binding SellCity}" ToolTip="Empty means the character's city." />
                                     </Grid>
                                 </DataTemplate>

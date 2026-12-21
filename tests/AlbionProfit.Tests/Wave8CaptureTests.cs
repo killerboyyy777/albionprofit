@@ -83,7 +83,9 @@ public sealed class Wave8CaptureTests
         using var http = new HttpClient(new DripHandler()) { Timeout = TimeSpan.FromMilliseconds(300) };
         await using var store = new MarketStore(":memory:");
         var clock = new FakeTimeSource();
+        // Retries are categorized now; keep their delay at zero so the fake clock needs no pump.
         var client = new AodpClient(http, store, new AodpRateLimiter(clock), clock,
+            options: new AodpOptions { MaxRetries = 1, RetryBaseDelay = TimeSpan.Zero },
             totalBodyReadTimeout: TimeSpan.FromMilliseconds(600));
         await Assert.ThrowsAnyAsync<Exception>(() => client.GetAsync<string>("slow", ["T4_CLOTH"]));
     }
@@ -95,6 +97,7 @@ public sealed class Wave8CaptureTests
         await using var store = new MarketStore(":memory:");
         var clock = new FakeTimeSource();
         var client = new AodpClient(http, store, new AodpRateLimiter(clock), clock,
+            options: new AodpOptions { MaxRetries = 1, RetryBaseDelay = TimeSpan.Zero },
             totalBodyReadTimeout: TimeSpan.FromSeconds(5));
         var exception = await Record.ExceptionAsync(() => client.GetAsync<string>("slow", ["T4_CLOTH"]));
         Assert.False(exception is OperationCanceledException or TaskCanceledException);

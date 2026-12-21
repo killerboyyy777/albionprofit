@@ -125,7 +125,7 @@ public sealed class AodpClient
         CancellationToken cancellationToken = default, string? server = null)
     {
         var points = await GetAsync<AodpGoldPoint>("gold", [], new AodpQuery(),
-                _options.GoldCacheTtl, cancellationToken, server)
+                _options.GoldCacheTtl, cancellationToken, server, endpointTakesIds: false)
             .ConfigureAwait(false);
         var gold = new AodpGold();
         foreach (var point in points)
@@ -173,7 +173,8 @@ public sealed class AodpClient
         AodpQuery? query = null,
         TimeSpan? cacheTtl = null,
         CancellationToken cancellationToken = default,
-        string? server = null)
+        string? server = null,
+        bool endpointTakesIds = true)
     {
         ArgumentNullException.ThrowIfNull(itemIds);
         var queryString = (query ?? AodpQuery.FromOptions(_options)).ToQueryString();
@@ -181,7 +182,12 @@ public sealed class AodpClient
         var baseUrl = ResolveBaseUrl(server);
         // Batches are requested concurrently; the shared rate limiter still hands out one
         // token at a time, so this adds throughput without raising the request rate.
-        var batches = BatchIds(itemIds, endpoint, queryString, baseUrl);
+        // An id-based endpoint with no ids must make no request at all: a bare
+        // /stats/prices URL asks AODP for its entire dataset. Only id-less endpoints
+        // (gold) still need the single empty batch.
+        var batches = endpointTakesIds
+            ? BatchIds(itemIds, endpoint, queryString, baseUrl)
+            : BatchIds(itemIds, endpoint, queryString, baseUrl, emptyIdsProduceBatch: true);
         var pages = await Task.WhenAll(batches.Select(batch =>
                 FetchBatchAsync<T>(batch, endpoint, queryString, ttl, baseUrl, cancellationToken)))
             .ConfigureAwait(false);
@@ -218,36 +224,41 @@ public sealed class AodpClient
             }
         }
 
-        string json;
+        (string Json, IReadOnlyList<T> Parsed) fetched;
         try
         {
-            json = await FetchWithRetryAsync(() => CreateRequest(url), cancellationToken).ConfigureAwait(false);
+            fetched = await FetchWithRetryAsync<T>(() => CreateRequest(url), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is AodpTransientException or AodpRateLimitException
                                           && cached is not null)
         {
-            // A failed refresh or exhausted rate limit must never make a known price disappear.
+            // A failed refresh, exhausted rate limit, malformed body or timed-out body read
+            // must never make a known price disappear.
             _logger.LogWarning(exception, "AODP {Endpoint} failed; serving stale cache for {Count} ids.", endpoint, batch.Count);
             return Deserialize<T>(cached.Payload);
         }
 
-        // Deserialize before caching: a 200 with malformed JSON is a refetchable error,
-        // not data to replay on every later call.
-        var parsed = Deserialize<T>(json);
-        await _cache.PutAsync(url, json, _time.UtcNow, ttl, cancellationToken).ConfigureAwait(false);
-        return parsed;
+        // Only a fully deserialized 200 body reaches here; malformed JSON is caught by the
+        // retry loop and never cached, so it cannot be replayed on every later call.
+        await _cache.PutAsync(url, fetched.Json, _time.UtcNow, ttl, cancellationToken).ConfigureAwait(false);
+        return fetched.Parsed;
     }
 
-    /// <summary>Splits ids so no generated URL exceeds <see cref="AodpOptions.MaxUrlLength"/>.</summary>
+    /// <summary>
+    /// Splits ids so no generated URL exceeds <see cref="AodpOptions.MaxUrlLength"/>.
+    /// An empty id list yields no batches for id-based endpoints; only id-less endpoints
+    /// (gold) opt into the single empty batch via <paramref name="emptyIdsProduceBatch"/>.
+    /// </summary>
     internal List<List<string>> BatchIds(IReadOnlyList<string> itemIds, string endpoint, string queryString,
-        string? baseUrl = null)
+        string? baseUrl = null, bool emptyIdsProduceBatch = false)
     {
         var prefixLength = BuildUrl(endpoint, [], queryString, baseUrl).Length + 1; // the '/' before the id list
         var batches = new List<List<string>>();
         if (itemIds.Count == 0)
         {
-            // Endpoints without an id path segment (e.g. gold) still need one request.
-            batches.Add([]);
+            // Id-less endpoints still need one request; id-based ones must not ask AODP
+            // for the whole dataset by emitting a bare /stats/{endpoint} URL.
+            if (emptyIdsProduceBatch) batches.Add([]);
             return batches;
         }
         var current = new List<string>();
@@ -354,7 +365,8 @@ public sealed class AodpClient
         return request;
     }
 
-    private async Task<string> FetchWithRetryAsync(Func<HttpRequestMessage> requestFactory, CancellationToken cancellationToken)
+    private async Task<(string Json, IReadOnlyList<T> Parsed)> FetchWithRetryAsync<T>(
+        Func<HttpRequestMessage> requestFactory, CancellationToken cancellationToken)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -401,7 +413,28 @@ public sealed class AodpClient
                     throw new AodpException(response.StatusCode,
                         $"AODP returned {(int)response.StatusCode} for {request.RequestUri}");
 
-                return await ReadCappedAsync(response.Content, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    var json = await ReadCappedAsync(response.Content, cancellationToken).ConfigureAwait(false);
+                    // Deserialize inside the retry loop: a truncated/malformed 200 body is a
+                    // refetchable transient failure, never data to cache or replay.
+                    var parsed = Deserialize<T>(json);
+                    return (json, parsed);
+                }
+                catch (JsonException exception)
+                {
+                    if (attempt >= _options.MaxRetries)
+                        throw new AodpTransientException("AODP returned malformed JSON after retries.", exception);
+                    _logger.LogWarning(exception, "AODP malformed JSON on attempt {Attempt}; retrying.", attempt + 1);
+                    await _time.DelayAsync(ComputeBackoff(attempt), cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // The body deadline cancels only the linked token; the caller's token is
+                    // still intact. Categorize the uncategorized body-read cancellation so the
+                    // stale-cache fallback can act, keeping the original exception as inner.
+                    throw new AodpTransientException("AODP response body read timed out.", exception);
+                }
             }
         }
     }

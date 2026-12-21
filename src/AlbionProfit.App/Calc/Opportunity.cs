@@ -45,7 +45,14 @@ public sealed class OptimizerWeights
 
     public double Effort { get; set; } = 0.1;
 
-    public int TopN { get; set; } = 20;
+    private int _topN = 20;
+
+    /// <summary>Ranked rows to keep. Negatives normalize to 0; 0 means no rows.</summary>
+    public int TopN
+    {
+        get => _topN;
+        set => _topN = value < 0 ? 0 : value;
+    }
 
     public OptimizerWeights Clone() => new()
     {

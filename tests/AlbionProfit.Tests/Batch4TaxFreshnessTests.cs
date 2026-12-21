@@ -69,7 +69,9 @@ public sealed class Batch4TaxFreshnessTests
             false, accountRate);
         Assert.Equal(900, step.Profit); // 2000 - ceil(2000 * 0.05) - 1000
         var chain = EnchantCalculator.CalculateChain("T4_CLOTH", prices, catalog, false, accountRate);
-        Assert.Equal(-50, chain.TotalProfit); // 1000 - ceil(1000 * 0.05) - 1000
+        // A chain with no enchant steps must not charge sell fees on the base item.
+        Assert.Empty(chain.Steps);
+        Assert.Equal(0, chain.TotalProfit);
 
         // Every owned call site delegates instead of keeping a local tax constant.
         Assert.Contains("TaxResolver.RateFor(premium, accountRate)", ReadCalc("SniperCalculator.cs"));

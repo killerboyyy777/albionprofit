@@ -18,6 +18,9 @@ public sealed class OptimizerService
         ArgumentNullException.ThrowIfNull(opportunities);
         ArgumentNullException.ThrowIfNull(weights);
 
+        // 0 means no rows and negatives normalize to 0 in OptimizerWeights.
+        if (weights.TopN <= 0) return [];
+
         var pool = opportunities.Where(opportunity => _itemAllowed?.Invoke(opportunity.ItemId) ?? true).ToArray();
         if (pool.Length == 0) return [];
 
@@ -62,7 +65,7 @@ public sealed class OptimizerService
             ranked.Add(new RankedOpportunity(opportunity, score, $"Strongest: {best.Name}"));
         }
 
-        return ranked.OrderByDescending(entry => entry.Score).Take(Math.Max(1, weights.TopN)).ToArray();
+        return ranked.OrderByDescending(entry => entry.Score).Take(weights.TopN).ToArray();
     }
 
     private static (double Min, double Max) Range(IEnumerable<double> values)

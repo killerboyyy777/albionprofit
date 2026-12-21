@@ -96,6 +96,12 @@ public static class EnchantCalculator
             previous = target;
         }
 
+        // A non-enchantable item has no trade to make. Without this, a zero-step
+        // chain still charges sell fees on the base item and reports a fabricated
+        // loss (e.g. -80 on a 1000 base at 8% tax). No steps means no profit.
+        if (steps.Count == 0)
+            return new EnchantChainResult(baseId, steps, cost, basePrice, 0, baseKnown);
+
         var final = prices.GetValueOrDefault(previous);
         var tax = TaxResolver.RateFor(premium, taxRate);
         var trade = options ?? EnchantTradeOptions.Default;

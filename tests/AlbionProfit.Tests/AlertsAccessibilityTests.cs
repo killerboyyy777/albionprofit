@@ -1,4 +1,9 @@
+using System.Reflection;
 using System.Text.RegularExpressions;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using AlbionProfit.App.Views;
 using Xunit;
 
 namespace AlbionProfit.Tests;
@@ -86,11 +91,74 @@ public sealed class AlertsAccessibilityTests
     // ---- Finding 5 -------------------------------------------------------------------------
 
     [Fact]
-    public void Finding5_CountdownCancelIsTheCancelButton()
+    public void Finding5_CountdownCancelIsTheCancelButtonAndEscCancels()
     {
         var xaml = Read("src/AlbionProfit.App/Views/CountdownWindow.xaml");
-        Assert.Contains("IsCancel=\"True\"", xaml);
+        Assert.Contains("IsCancel=\"True\"", xaml); // keep for the modal case
         Assert.Contains("Click=\"Cancel_Click\"", xaml);
-        // IsCancel is exactly what wires Esc to the button; a real key send needs a shown window.
+        // IsCancel routes Esc through Window.DialogCancelCommand, which is only registered by
+        // ShowDialog(). The countdown uses Show(), so Esc must be wired independently.
+        Assert.Contains("PreviewKeyDown=\"Window_PreviewKeyDown\"", xaml);
+
+        var code = Read("src/AlbionProfit.App/Views/CountdownWindow.xaml.cs");
+        Assert.Contains("Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)", code);
+        Assert.Contains("if (e.Key != Key.Escape) return;", code);
+        Assert.Contains("Cancel();", code);
+
+        // Exercise the real key path on an STA thread WITHOUT constructing a WPF Application.
+        var completed = 0;
+        OnSta(() =>
+        {
+            var window = new CountdownWindow(30, () => Interlocked.Increment(ref completed));
+            using var source = new HwndSource(0, 0, 0, 0, 0, 1, 1, "CountdownKeyTest", IntPtr.Zero);
+            try
+            {
+                var timerField = typeof(CountdownWindow).GetField("_timer", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                var timer = (DispatcherTimer)timerField.GetValue(window)!;
+                Assert.True(timer.IsEnabled);
+
+                var handler = typeof(CountdownWindow).GetMethod("Window_PreviewKeyDown", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+                var escapeArgs = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Escape)
+                {
+                    RoutedEvent = Keyboard.PreviewKeyDownEvent
+                };
+                handler.Invoke(window, new object[] { window, escapeArgs });
+                Assert.True(escapeArgs.Handled);
+                Assert.False(timer.IsEnabled); // countdown stopped
+                Assert.Equal(0, completed);    // shutdown callback NOT invoked on Esc
+
+                // A non-Escape key must not cancel or mark the event handled.
+                var otherArgs = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter)
+                {
+                    RoutedEvent = Keyboard.PreviewKeyDownEvent
+                };
+                handler.Invoke(window, new object[] { window, otherArgs });
+                Assert.False(otherArgs.Handled);
+                Assert.False(timer.IsEnabled);
+                Assert.Equal(0, completed);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    /// <summary>Runs <paramref name="action"/> on an STA thread with a pumped, then shut-down dispatcher.</summary>
+    private static void OnSta(Action action)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { action(); }
+            catch (Exception ex) { failure = ex; }
+            finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+            throw new InvalidOperationException("Countdown key-path check failed on STA thread.", failure);
     }
 }

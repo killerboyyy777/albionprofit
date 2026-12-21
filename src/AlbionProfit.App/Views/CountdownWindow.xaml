@@ -3,14 +3,15 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="AlbionProfit" WindowStyle="None" ResizeMode="NoResize"
         Width="360" Height="150" WindowStartupLocation="CenterScreen"
-        Background="{StaticResource SolidColorBrush.Background.1}">
-    <Border BorderBrush="{StaticResource SolidColorBrush.Accent.Blue.4}" BorderThickness="1" Padding="18">
+        Background="{DynamicResource SolidColorBrush.Background.1}"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Border BorderBrush="{DynamicResource SolidColorBrush.Accent.Blue.4}" BorderThickness="1" Padding="18">
         <StackPanel>
-            <TextBlock x:Name="Message" Foreground="{StaticResource SolidColorBrush.Text.1}"
+            <TextBlock x:Name="Message" Foreground="{DynamicResource SolidColorBrush.Text.1}"
                        FontSize="15" TextWrapping="Wrap" />
             <Button Margin="0,16,0,0" Content="Cancel close" HorizontalAlignment="Right"
                     IsCancel="True" Tag="Cancel close"
-                    Style="{StaticResource PrimaryButtonStyle}" Click="Cancel_Click" />
+                    Style="{DynamicResource PrimaryButtonStyle}" Click="Cancel_Click" />
         </StackPanel>
     </Border>
 </Window>

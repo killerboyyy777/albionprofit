@@ -255,8 +255,28 @@ public sealed class SoakStampingTests
         Assert.Contains("catch (Exception exception) { CaptureLog.WriteError(typeof(AppServices), exception); }", services);
     }
 
+    // Finding 3: the public DetectedChange void path is fire-and-forget, so it must not
+    // discard switch faults. An async void exception cannot be awaited in a test, so the
+    // guarantee is asserted at the source: the same logged try/catch as the direct path.
+    [Fact]
+    public void DetectedChangeVoidPathLogsSwitchFaults()
+    {
+        var tracker = File.ReadAllText(Path.Combine(RepoRoot, "src", "AlbionProfit.App", "Profile",
+            "CharacterSessionTracker.cs"));
+        Assert.Contains("public async void DetectedChange(string name)", tracker);
+        Assert.Contains("try { await DetectedChangeAsync(name).ConfigureAwait(false); }", tracker);
+        Assert.Contains("catch (Exception exception) { CaptureLog.WriteError(typeof(CharacterSessionTracker), exception); }", tracker);
+        Assert.DoesNotContain("public void DetectedChange(string name) => _ = DetectedChangeAsync(name);", tracker);
+    }
+
     // The character and session now live in one immutable record swapped with a single
     // assignment. A decode reader must never observe a new character with the old session.
+    // Determinism comes from two handshakes, neither of which is a sleep or scheduler luck:
+    //   1. a ManualResetEventSlim guarantees the reader performed its first read before
+    //      any switch starts, so the reader is genuinely concurrent and observed is non-empty;
+    //   2. an internal seam fires on the switching thread immediately after the single
+    //      identity assignment, so a read there observes every swap at the exact instant
+    //      it commits. The remaining many-read loop then explores the live interleavings.
     [Fact]
     public async Task ConcurrentSwitchAndStampNeverSeeAMixedIdentity()
     {
@@ -269,19 +289,45 @@ public sealed class SoakStampingTests
         using var tracker = new CharacterSessionTracker(profiles, viewModel, journal, () => { });
         await tracker.StartWithCharacterAsync("Alice");
 
+        // Every identity the tracker can legitimately expose. One record is swapped per
+        // switch, so (character, session) must always come from the same record.
         var valid = new System.Collections.Concurrent.ConcurrentBag<(string, string)>();
         valid.Add(tracker.CurrentIdentity);
         tracker.CharacterSwitched += (_, _) => valid.Add(tracker.CurrentIdentity);
 
         var observed = new System.Collections.Concurrent.ConcurrentBag<(string, string)>();
+
+        // The seam runs synchronously on the switching thread right after the identity
+        // assignment. Reading here makes the swap observable at a deterministically known
+        // point, and recording the committed pair into valid closes the window where a
+        // reader could otherwise see the new identity before CharacterSwitched fires.
+        tracker.IdentitySwapped = (character, session) =>
+        {
+            valid.Add((character, session));
+            var pair = tracker.CurrentIdentity;
+            observed.Add(pair);
+            Assert.Equal(character, pair.Character);
+            Assert.Equal(session, pair.SessionId);
+        };
+
+        var readerStarted = new ManualResetEventSlim(false);
         var stop = false;
         var reader = System.Threading.Tasks.Task.Run(() =>
         {
+            // The first read happens before the signal, so Wait() returning guarantees
+            // observed.Count > 0 rather than leaving it to how the scheduler ran us.
+            observed.Add(tracker.CurrentIdentity);
+            readerStarted.Set();
             while (!Volatile.Read(ref stop))
                 for (var index = 0; index < 500; index++) observed.Add(tracker.CurrentIdentity);
         });
 
-        for (var index = 0; index < 40; index++)
+        // No switch begins until the reader has definitely performed a read. The timeout
+        // is only a deadlock guard; correctness does not depend on elapsed time.
+        Assert.True(readerStarted.Wait(TimeSpan.FromSeconds(5)), "reader never performed its first read");
+        Assert.True(observed.Count > 0, "reader must have produced a read before any switch");
+
+        for (var index = 0; index < 200; index++)
             await tracker.DetectedChangeAsync(index % 2 == 0 ? "Bob" : "Alice");
         Volatile.Write(ref stop, true);
         await reader;

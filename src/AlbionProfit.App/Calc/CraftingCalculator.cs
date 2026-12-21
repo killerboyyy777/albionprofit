@@ -118,7 +118,7 @@ public static class CraftingCalculator
         var inCity = !input.HideoutBonus.HasValue
                      && input.Specialty
                      && ResolveSpecialtyCity(data, input) is { } specialtyCity
-                     && string.Equals(specialtyCity, input.City, StringComparison.Ordinal);
+                     && string.Equals(specialtyCity, input.City, StringComparison.OrdinalIgnoreCase);
         var specialtyBonus = inCity ? (input.Refining ? 40d : 15d) : 0d;
         var productionBonus = (input.HideoutBonus ?? 18d)
                               + input.HideoutQualityBonus

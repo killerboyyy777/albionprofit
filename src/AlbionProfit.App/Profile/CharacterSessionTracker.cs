@@ -84,6 +84,13 @@ public sealed class CharacterSessionTracker : IDisposable
 
     public event EventHandler<CharacterChangedEventArgs>? CharacterSwitched;
 
+    /// <summary>
+    /// Test seam: invoked synchronously on the switching thread immediately after the
+    /// single identity record is swapped. Lets a decode reader observe the exact swap
+    /// instant deterministically, without relying on scheduler timing or sleeps.
+    /// </summary>
+    internal Action<string, string>? IdentitySwapped { get; set; }
+
     /// <summary>Raised after a profile save so views can refresh derived character data.</summary>
     public event EventHandler? CharacterUpdated;
 
@@ -116,7 +123,11 @@ public sealed class CharacterSessionTracker : IDisposable
             _captureActive = true;
     }
 
-    public void DetectedChange(string name) => _ = DetectedChangeAsync(name);
+    public async void DetectedChange(string name)
+    {
+        try { await DetectedChangeAsync(name).ConfigureAwait(false); }
+        catch (Exception exception) { CaptureLog.WriteError(typeof(CharacterSessionTracker), exception); }
+    }
 
     /// <summary>Capture stopped: release the detected identity so manual switching works again.</summary>
     public void StopCapture()
@@ -190,6 +201,7 @@ public sealed class CharacterSessionTracker : IDisposable
             // Swap the whole identity in one assignment so a decode reader can never see
             // the new character paired with the old session id.
             _identity = new Identity(name, newSession);
+            IdentitySwapped?.Invoke(name, newSession);
             try
             {
                 if (previousIdentity.SessionId.Length > 0)

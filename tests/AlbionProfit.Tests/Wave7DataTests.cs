@@ -34,7 +34,9 @@ public sealed class Wave7DataTests
         var pending = client.GetPricesAsync(["T4_CLOTH"], new AodpQuery());
         var winner = await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(5)));
         Assert.Same(pending, winner); // a stalled body must settle, not hang
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        // The body deadline is internal, so the failure is categorized as transient;
+        // genuine caller cancellation still propagates as OperationCanceledException.
+        await Assert.ThrowsAnyAsync<AodpTransientException>(() => pending);
     }
 
     // ---- Finding 2: SnapshotService coalescing entry is released on a hung load --------

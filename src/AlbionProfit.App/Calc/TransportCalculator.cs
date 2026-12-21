@@ -199,7 +199,9 @@ public static class TransportCalculator
         {
             quantity = (int)Math.Floor(Math.Max(0, route.CarryWeight) / route.WeightPerUnit);
             if (route.Budget > 0)
-                quantity = Math.Min(quantity, (int)Math.Floor(route.Budget / route.BuyPrice));
+                // Clamp in double before casting: casting the budget cap straight to int
+                // overflows to int.MinValue for large budgets, turning the haul negative.
+                quantity = Math.Min(quantity, (int)Math.Min(int.MaxValue, Math.Floor(route.Budget / route.BuyPrice)));
         }
 
         var gross = quantity * (route.SellPrice - (double)route.BuyPrice);

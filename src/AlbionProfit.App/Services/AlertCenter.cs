@@ -36,10 +36,16 @@ public sealed class DealAlert
 }
 
 /// <summary>In-app alert list with deduplication, dismiss and snooze.</summary>
-public sealed class AlertCenter
+public sealed class AlertCenter : IDisposable
 {
     private const int MaxAlerts = 100;
     private const int MaxSuppressed = 200;
+    private static readonly TimeSpan SnoozePollInterval = TimeSpan.FromSeconds(1);
+
+    // Self-contained expiry poll. It only runs while a non-dismissed alert still has a
+    // future snooze, so an expired snooze refreshes subscribers without a fresh Raise.
+    private Timer? _snoozeTimer;
+    private bool _disposed;
 
     private readonly object _gate = new();
     private readonly List<DealAlert> _alerts = [];
@@ -98,18 +104,10 @@ public sealed class AlertCenter
                 result = existing; // deduplicated (and dismissal honoured) until profit moves materially
 
                 // An expired snooze makes this alert visible again, but the dedup path
-                // used to return quietly so no subscriber refreshed. Detect the
-                // hidden->visible transition by comparing the visibility last announced
-                // with visibility now, and fire Changed once (outside the lock below).
-                // "was visible then, is visible now" guards against firing on every scan.
-                var isVisibleNow = !existing.Dismissed
-                    && (existing.SnoozedUntil is null || existing.SnoozedUntil <= now);
-                if (!existing.VisibleAtLastScan && isVisibleNow
-                    && !existing.Dismissed && existing.SnoozedUntil is not null)
-                {
-                    changed = true;
-                }
-                existing.VisibleAtLastScan = isVisibleNow;
+                // used to return quietly so no subscriber refreshed. Reuse the same
+                // hidden->visible transition the expiry poll uses so the announcement
+                // fires exactly once (outside the lock below).
+                if (TransitionToVisible(existing, now)) changed = true;
 
                 // Only an active snooze still needs expiry tracking in the newest-only
                 // list. A dismissed record is already suppressed by fingerprint and must
@@ -152,6 +150,7 @@ public sealed class AlertCenter
                 changed = true;
             }
         }
+        UpdateSnoozeTimer();
         // Subscribers may re-enter the alert list; never invoke them under the lock.
         if (changed) Changed?.Invoke(this, EventArgs.Empty);
         return result;
@@ -203,6 +202,7 @@ public sealed class AlertCenter
                 TrackSuppressed(alert);
             }
         }
+        UpdateSnoozeTimer();
         if (changed) Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -217,11 +217,90 @@ public sealed class AlertCenter
             {
                 alert.SnoozedUntil = until;
                 // Snooze's Changed event tells subscribers the alert is now hidden; the
-                // next scan that finds the snooze expired fires Changed once to reveal it.
+                // expiry poll below fires Changed once to reveal it when the time elapses.
                 alert.VisibleAtLastScan = false;
                 TrackSuppressed(alert);
             }
         }
+        UpdateSnoozeTimer();
         if (changed) Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Expiry pass for snoozed alerts. Called periodically by the internal poll and callable
+    /// directly for deterministic control. Every snooze that has elapsed runs the same
+    /// hidden->visible transition used by the dedup scan, and Changed fires once for the
+    /// whole pass when at least one alert became visible again. Repeated calls are inert:
+    /// only the actual hidden->visible edge fires, and dismissed alerts are never touched.
+    /// </summary>
+    public void CheckSnoozeExpiry(DateTimeOffset now)
+    {
+        bool changed = false;
+        lock (_gate)
+        {
+            // A snoozed alert evicted from the newest-only list must still reappear when
+            // its snooze elapses, without waiting for a fresh Raise with its fingerprint.
+            foreach (var suppressed in _suppressed.ToArray())
+            {
+                if (!suppressed.Dismissed && suppressed.SnoozedUntil is not null
+                    && suppressed.SnoozedUntil <= now && !_alerts.Contains(suppressed))
+                {
+                    _alerts.Insert(0, suppressed);
+                }
+            }
+            TrimNewest();
+
+            foreach (var alert in _alerts.ToArray())
+            {
+                if (alert.Dismissed || alert.SnoozedUntil is null) continue;
+                if (alert.SnoozedUntil <= now && TransitionToVisible(alert, now)) changed = true;
+            }
+        }
+        UpdateSnoozeTimer();
+        if (changed) Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// The single hidden->visible transition shared by Raise's dedup scan and the expiry
+    /// pass. Returns true only on the edge where a snoozed alert becomes visible again,
+    /// so Changed is announced exactly once no matter which path observes the expiry.
+    /// </summary>
+    private static bool TransitionToVisible(DealAlert alert, DateTimeOffset now)
+    {
+        var isVisibleNow = !alert.Dismissed
+            && (alert.SnoozedUntil is null || alert.SnoozedUntil <= now);
+        var fire = !alert.VisibleAtLastScan && isVisibleNow
+                   && !alert.Dismissed && alert.SnoozedUntil is not null;
+        alert.VisibleAtLastScan = isVisibleNow;
+        return fire;
+    }
+
+    /// <summary>Run the poll only while some non-dismissed alert still has a future snooze.</summary>
+    private void UpdateSnoozeTimer()
+    {
+        if (_disposed) return;
+        lock (_gate)
+        {
+            var pending = _alerts.Any(alert => !alert.Dismissed && alert.SnoozedUntil is not null
+                                               && alert.SnoozedUntil > DateTimeOffset.UtcNow);
+            if (pending)
+                _snoozeTimer ??= new Timer(_ => CheckSnoozeExpiry(DateTimeOffset.UtcNow),
+                    null, SnoozePollInterval, SnoozePollInterval);
+            else
+            {
+                _snoozeTimer?.Dispose();
+                _snoozeTimer = null;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _disposed = true;
+            _snoozeTimer?.Dispose();
+            _snoozeTimer = null;
+        }
     }
 }
