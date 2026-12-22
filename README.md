@@ -35,9 +35,11 @@ store/                   durable user data: journal, profile (SQLite, gitignored
 
 ## Install
 
-AlbionProfit installs per user, without admin rights. Both artifacts are self-contained: no .NET runtime is needed.
+AlbionProfit installs per user, without admin rights. Both artifacts are self-contained: no .NET Desktop Runtime is needed.
 
 ### installer (recommended)
+
+One MSI installs everything. The app is published self-contained, so there is no .NET runtime prerequisite and no second runtime bootstrapper; setup also runs `Install-Npcap.ps1 -Auto` to install Npcap when it is missing.
 
 1. Download `AlbionProfitSetup.msi` and `Install-AlbionProfit.ps1` from a release into the same folder.
 2. Run `powershell -ExecutionPolicy Bypass -File Install-AlbionProfit.ps1`. It asks about a desktop shortcut and start-at-login (both optional, both off by default) and runs the MSI silently.
@@ -51,14 +53,13 @@ Download `AlbionProfit-win-x64.zip`, unzip it anywhere in your user profile and 
 
 ### what needs admin, exactly once
 
-Only the Npcap packet-capture driver needs elevation, and only if it is not already installed. The installer never bundles it. After the per-user install, `Install-Npcap.ps1` checks for Npcap and:
+Only the Npcap packet-capture driver needs elevation, and only if it is not already installed. Npcap free edition is never bundled. The MSI runs `Install-Npcap.ps1 -Auto` when Npcap is missing: it downloads the version-pinned official installer `https://npcap.com/dist/npcap-1.90.exe`, verifies its Authenticode signature, and launches it with Npcap's own UAC prompt. That UAC prompt from Npcap may appear once during setup; approving it leaves a fresh Windows machine ready for live capture in the same install step.
 
-- if Npcap is already present: does nothing. Npcap's default install permits non-admin capture.
-- if absent: explains that capture needs the [official Npcap download](https://npcap.com/#download), offers to download and launch the signed installer (the UAC prompt comes from Npcap itself), and verifies the Authenticode signature before launching. Declining still leaves AlbionProfit fully installed; the app then reports that live capture needs Npcap.
+Declining the UAC prompt, being offline, or a failed signature check leaves the MSI complete. AlbionProfit stays installed and usable from REST data, and Settings shows a missing capture backend diagnostic with the [official Npcap download](https://npcap.com/#download) link. The runtime app never asks for elevation and captures without admin when Npcap's default "restrict to admins" option was left unchecked.
 
-If the game itself is run elevated, its traffic is not visible to a non-admin capture client, so capture needs elevation too. The app never requests elevation on its own and captures without admin when Npcap's default "restrict to admins" option was left unchecked.
+If the game itself is run elevated, its traffic is not visible to a non-admin capture client, so capture needs elevation too.
 
-Without Npcap, everything except the live feed works with no admin: AODP market data, snapshots, all calculators, the Optimizer/Dashboard, Journal, watchlist, alerts and history views. Settings shows a diagnostic line with backend availability and the official download link. A missing or denied backend is reported in-app at startup (including minimized/tray starts) and never blocks the UI.
+Without Npcap, everything except the live feed works with no admin: AODP market data, snapshots, all calculators, the Optimizer/Dashboard, Journal, watchlist, alerts and history views. A missing or denied backend is reported in-app at startup (including minimized/tray starts) and never blocks the UI.
 
 The first start needs network access to download the reference datasets and bootstrap a small price snapshot. Once cached, a later data-feed failure is reported in-app and the app continues with cached prices.
 
@@ -90,9 +91,9 @@ The publish profile produces a self-contained, compressed single-file Windows ex
 
 Artifacts attached by the `v0.1.0` tag:
 
-- `AlbionProfitSetup.msi`: per-user installer, no admin; listed in Settings → Apps, with a Start Menu shortcut and optional desktop shortcut / run-at-login.
-- `Install-AlbionProfit.ps1`: optional helper that prompts for those two choices and runs the MSI silently, then checks Npcap.
-- `Install-Npcap.ps1`: optional, admin-once Npcap check/helper; Npcap is never bundled.
+- `AlbionProfitSetup.msi`: one per-user installer, no admin for the app; self-contained with no .NET runtime needed; listed in Settings → Apps, with a Start Menu shortcut, optional desktop shortcut / run-at-login, and automatic Npcap setup when missing.
+- `Install-AlbionProfit.ps1`: helper that prompts for those two choices and runs the MSI silently.
+- `Install-Npcap.ps1`: setup helper used by the MSI to install Npcap when missing, by downloading and verifying the official pinned signed installer; Npcap is never bundled.
 - `AlbionProfit-win-x64.zip`: portable self-contained single-file build.
 
 The app captures without admin when Npcap is installed with its default settings; all REST-driven features work with no admin and no Npcap. Live operation codes still need the in-game validation listed in Current status.

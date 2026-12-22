@@ -146,6 +146,20 @@
       <ComponentRef Id="RunAtLogin" />
     </Feature>
 
+    <!-- Npcap is never bundled: on install/upgrade this deferred action runs as the
+         installing user and downloads the official signed Npcap 1.90 installer on
+         demand. Npcap's own UI/UAC handles elevation; Return="ignore" ensures the
+         MSI completes even if the download fails or UAC is declined. -->
+    <CustomAction Id="InstallNpcapOnDemand"
+                  Directory="INSTALLFOLDER"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore"
+                  ExeCommand="&quot;[SystemFolder]powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]Install-Npcap.ps1&quot; -Auto" />
+    <InstallExecuteSequence>
+      <Custom Action="InstallNpcapOnDemand" After="InstallFiles" Condition="NOT REMOVE=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+
     <UI>
       <ui:WixUI Id="WixUI_InstallDir" />
     </UI>

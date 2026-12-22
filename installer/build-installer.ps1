@@ -1,6 +1,8 @@
 <#
 Builds the per-user MSI installer and the portable ZIP from the existing single-file publish.
 Requires only the .NET SDK; WiX is restored from NuGet by the wixproj.
+The MSI installs Npcap on demand from the official version-pinned URL (never bundled),
+and the publish is self-contained, so there is no .NET runtime prerequisite.
 #>
 param(
     [string] $Configuration = 'Release'

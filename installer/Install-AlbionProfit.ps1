@@ -1,7 +1,8 @@
 <#
 Installs AlbionProfit per user, with no admin rights. Optional choices are prompted
-here and passed to the MSI as public properties. Npcap is never bundled: this script
-only offers the official signed installer, which is the one admin step.
+here and passed to the MSI as public properties. Npcap is never bundled: the MSI
+custom action and this helper install the official signed Npcap on demand, and
+Npcap's own UI/UAC is the only admin step.
 #>
 param(
     [string] $Msi = (Join-Path $PSScriptRoot 'AlbionProfitSetup.msi'),
@@ -23,4 +24,5 @@ $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList $arguments -Wait 
 if ($process.ExitCode -ne 0) { throw "MSI install failed with exit code $($process.ExitCode)." }
 
 Write-Host 'AlbionProfit installed under %LOCALAPPDATA%\Programs\AlbionProfit.'
-& (Join-Path $PSScriptRoot 'Install-Npcap.ps1') -NonInteractive:$Silent
+# Idempotent: the MSI custom action already did this, so a second -Auto call is a no-op.
+& (Join-Path $PSScriptRoot 'Install-Npcap.ps1') -Auto -NonInteractive:$Silent
