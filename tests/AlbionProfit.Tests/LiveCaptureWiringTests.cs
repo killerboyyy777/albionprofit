@@ -1,6 +1,7 @@
 // Wiring checks for the real Npcap backend registration, honest provider selection,
 // specific backend failure states in Settings, and distinct op-code diagnostics.
 // No live Npcap, raw socket, network or Albion process is used.
+using System.Reflection;
 using AlbionProfit.App.Capture;
 using AlbionProfit.App.Services;
 using AlbionProfit.App.ViewModels;
@@ -8,6 +9,7 @@ using Xunit;
 
 namespace AlbionProfit.Tests;
 
+[Collection("StaticAppServices")]
 public sealed class LiveCaptureWiringTests
 {
     private static string RepoRoot
@@ -79,26 +81,101 @@ public sealed class LiveCaptureWiringTests
     }
 
     [Fact]
-    public void DistinctOpCodesAreLoggedOnceWithKeysAndRunningCounter()
+    public void DistinctOpCodesAreLoggedOnceWithShapesAndRunningCounter()
     {
         var lines = new List<string>();
+        var previous = CaptureLog.DiagnosticObserver;
         CaptureLog.DiagnosticObserver = lines.Add;
         try
         {
             CaptureLog.ResetOpCodeDiagnostics();
             CaptureLog.LogOperationRequest(17, new Dictionary<byte, object> { [3] = 2, [1] = 1 });
+            // A repeat with different keys/values must not emit another line, but must
+            // advance the running counter for this (kind, code).
             CaptureLog.LogOperationRequest(17, new Dictionary<byte, object> { [1] = 1, [9] = 3 });
             CaptureLog.LogOperationResponse(66, 0, null, new Dictionary<byte, object> { [7] = 7, [0] = "T4_CLOTH" });
             CaptureLog.LogEvent(29, new Dictionary<byte, object> { [8] = "Guild", [1] = "Bob", [7] = "id" });
 
-            Assert.Equal(3, lines.Count);
-            Assert.Contains("[DEBUG] REQUEST code=17 keys=[1,3] count=1 (distinct=1)", lines[0]);
-            Assert.Contains("[DEBUG] RESPONSE code=66 keys=[0,7] return=0 count=1 (distinct=2)", lines[1]);
-            Assert.Contains("[DEBUG] EVENT code=29 keys=[1,7,8] count=1 (distinct=3)", lines[2]);
+            var debugLines = lines.Where(line => line.Contains("[DEBUG]", StringComparison.Ordinal)).ToList();
+            Assert.Equal(3, debugLines.Count);
+            Assert.Contains("[DEBUG] REQUEST code=17 shapes=[1:int,3:int] count=1 (distinct=1)", debugLines[0]);
+            Assert.Contains("[DEBUG] RESPONSE code=66 shapes=[0:string(8),7:int] return=0 count=1 (distinct=2)", debugLines[1]);
+            Assert.Contains("[DEBUG] EVENT code=29 shapes=[1:string(3),7:string(2),8:string(5)] count=1 (distinct=3)", debugLines[2]);
+            Assert.DoesNotContain("T4_CLOTH", string.Join("\n", debugLines));
+            Assert.DoesNotContain("Guild", string.Join("\n", debugLines));
+            Assert.DoesNotContain("Bob", string.Join("\n", debugLines));
+
+            var request = OpCodeRecord("REQUEST", 17);
+            Assert.Equal(2, request.Count);
+            Assert.Equal("[1:int,3:int]", request.Shapes);
+            Assert.Equal(1, OpCodeRecord("RESPONSE", 66).Count);
+            Assert.Equal(1, OpCodeRecord("EVENT", 29).Count);
         }
         finally
         {
-            CaptureLog.DiagnosticObserver = null;
+            CaptureLog.DiagnosticObserver = previous;
+            CaptureLog.ResetOpCodeDiagnostics();
+        }
+    }
+
+    [Fact]
+    public void OpCodeShapesRecordTypesAndLengthsNeverContent()
+    {
+        // RESPONSE code 1 carries a character-name-shaped string at key 2;
+        // the diagnostic must reveal which key and its length, not the name.
+        const string characterName = "SunBringer42"; // 12 characters
+        var lines = new List<string>();
+        var previous = CaptureLog.DiagnosticObserver;
+        CaptureLog.DiagnosticObserver = lines.Add;
+        try
+        {
+            CaptureLog.ResetOpCodeDiagnostics();
+            CaptureLog.LogOperationResponse(1, 0, null, new Dictionary<byte, object>
+            {
+                [0] = 7,
+                [1] = new byte[] { 9, 8, 7 },
+                [2] = characterName,
+                [3] = true,
+                [4] = null!,
+                [5] = new Dictionary<byte, object> { [1] = "secret-dict-value" },
+                [6] = new object[] { "secret-array-value" },
+                [7] = 2.5f,
+                [8] = 3.5d,
+                [9] = 1.25m,
+                [10] = (byte)4,
+                [11] = new object(),
+            });
+
+            var debugLines = lines.Where(line => line.Contains("[DEBUG]", StringComparison.Ordinal)).ToList();
+            Assert.Single(debugLines);
+            Assert.Contains(
+                "[DEBUG] RESPONSE code=1 shapes=[0:int,1:bytes(3),2:string(12),3:bool,4:null,"
+                + "5:dict(1),6:array(1),7:float,8:double,9:decimal,10:byte,11:obj]"
+                + " return=0 count=1 (distinct=1)",
+                debugLines[0]);
+            AssertNoParameterContent(debugLines[0], characterName);
+            Assert.DoesNotContain("secret-dict-value", debugLines[0]);
+            Assert.DoesNotContain("secret-array-value", debugLines[0]);
+            Assert.Equal("[0:int,1:bytes(3),2:string(12),3:bool,4:null,5:dict(1),6:array(1),7:float,8:double,9:decimal,10:byte,11:obj]",
+                OpCodeRecord("RESPONSE", 1).Shapes);
+
+            // A second call with a different name still logs once and only increments the counter.
+            CaptureLog.LogOperationResponse(1, 0, null, new Dictionary<byte, object>
+            {
+                [2] = "AnotherHiddenName",
+            });
+            var allDebug = lines.Where(line => line.Contains("[DEBUG]", StringComparison.Ordinal)).ToList();
+            Assert.Single(allDebug);
+            Assert.Equal(allDebug[0], debugLines[0]);
+            AssertNoParameterContent(allDebug[0], "AnotherHiddenName");
+            var record = OpCodeRecord("RESPONSE", 1);
+            Assert.Equal(2, record.Count);
+            Assert.Equal("[0:int,1:bytes(3),2:string(12),3:bool,4:null,5:dict(1),6:array(1),7:float,8:double,9:decimal,10:byte,11:obj]",
+                record.Shapes);
+        }
+        finally
+        {
+            CaptureLog.DiagnosticObserver = previous;
             CaptureLog.ResetOpCodeDiagnostics();
         }
     }
@@ -107,6 +184,7 @@ public sealed class LiveCaptureWiringTests
     public void OpCodeDiagnosticsResetOnSessionBoundary()
     {
         var lines = new List<string>();
+        var previous = CaptureLog.DiagnosticObserver;
         CaptureLog.DiagnosticObserver = lines.Add;
         try
         {
@@ -115,13 +193,15 @@ public sealed class LiveCaptureWiringTests
             CaptureLog.ResetOpCodeDiagnostics();
             CaptureLog.LogOperationRequest(17, new Dictionary<byte, object> { [1] = 1, [4] = 4 });
 
-            Assert.Equal(2, lines.Count);
-            Assert.Contains("keys=[1] count=1 (distinct=1)", lines[0]);
-            Assert.Contains("keys=[1,4] count=1 (distinct=1)", lines[1]);
+            var debugLines = lines.Where(line => line.Contains("[DEBUG]", StringComparison.Ordinal)).ToList();
+            Assert.Equal(2, debugLines.Count);
+            Assert.Contains("shapes=[1:int] count=1 (distinct=1)", debugLines[0]);
+            Assert.Contains("shapes=[1:int,4:int] count=1 (distinct=1)", debugLines[1]);
+            Assert.Equal(1, OpCodeRecord("REQUEST", 17).Count);
         }
         finally
         {
-            CaptureLog.DiagnosticObserver = null;
+            CaptureLog.DiagnosticObserver = previous;
             CaptureLog.ResetOpCodeDiagnostics();
         }
 
@@ -131,6 +211,27 @@ public sealed class LiveCaptureWiringTests
         var handler = services[(services.IndexOf("CaptureReceiver.CharacterChanged +=", StringComparison.Ordinal)..)];
         Assert.Contains("CaptureLog.ResetOpCodeDiagnostics()", handler[..400]);
         Assert.Contains("Sessions.DetectedChangeAsync(e.CharacterName)", handler[..400]);
+    }
+
+    private static (int Count, string Shapes) OpCodeRecord(string kind, byte code)
+    {
+        var map = (System.Collections.IDictionary)typeof(CaptureLog)
+            .GetField("DistinctOpCodes", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        var entry = (ValueTuple<int, string>)map[(kind, code)]!;
+        return (entry.Item1, entry.Item2);
+    }
+
+    private static void AssertNoParameterContent(string line, string value)
+    {
+        Assert.DoesNotContain(value, line);
+        // Check long substrings too: no part of a character name may reach the log.
+        for (var start = 0; start <= value.Length - 6; start++)
+        {
+            for (var length = 6; length <= value.Length - start; length++)
+            {
+                Assert.DoesNotContain(value.Substring(start, length), line);
+            }
+        }
     }
 
     [Fact]

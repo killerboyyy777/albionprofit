@@ -37,7 +37,7 @@ public static class CaptureLog
     private const int RetainedFiles = 3;
     private static readonly object Gate = new();
     private static readonly object OpCodeGate = new();
-    private static readonly Dictionary<(string Kind, byte Code), (int Count, string Keys)> DistinctOpCodes = [];
+    private static readonly Dictionary<(string Kind, byte Code), (int Count, string Shapes)> DistinctOpCodes = [];
     private static readonly bool IsTestHost = DetectTestHost();
     private static Action<string>? _diagnosticObserver;
 
@@ -152,8 +152,10 @@ public static class CaptureLog
 
     /// <summary>
     /// Emits each distinct (kind, op code) once per capture session at debug level,
-    /// with its ordered parameter key list and the running op-code counter. This is
-    /// how live login validates decoded op codes and identifies the wallet opcode.
+    /// with its ordered parameter shapes (value type and length only, never parameter
+    /// content) and the running op-code counter. This is how live login validates
+    /// decoded op codes and identifies which parameter key carries a
+    /// character-name-shaped string.
     /// </summary>
     public static void LogOperationRequest(byte code, Dictionary<byte, object> parameters) =>
         LogOpCode("REQUEST", code, null, null, parameters);
@@ -174,25 +176,71 @@ public static class CaptureLog
     private static void LogOpCode(string kind, byte code, short? returnCode, string? debugMessage,
         Dictionary<byte, object> parameters)
     {
-        var keys = "[" + string.Join(",", parameters.Keys
+        var shapes = "[" + string.Join(",", parameters.Keys
             .OrderBy(key => key)
-            .Select(key => key.ToString(CultureInfo.InvariantCulture))) + "]";
+            .Select(key => key.ToString(CultureInfo.InvariantCulture) + ":" + DescribeParameterShape(parameters[key]))) + "]";
         string line;
         lock (OpCodeGate)
         {
-            // The first occurrence fixes the key list for this session; later repeats
+            // The first occurrence fixes the shape list for this session; later repeats
             // still advance this opcode's running counter but do not spam app.log.
             if (DistinctOpCodes.TryGetValue((kind, code), out var prior))
             {
-                DistinctOpCodes[(kind, code)] = (prior.Count + 1, prior.Keys);
+                DistinctOpCodes[(kind, code)] = (prior.Count + 1, prior.Shapes);
                 return;
             }
-            DistinctOpCodes[(kind, code)] = (1, keys);
+            DistinctOpCodes[(kind, code)] = (1, shapes);
             var detail = returnCode.HasValue ? $" return={returnCode.Value}" : "";
             if (!string.IsNullOrWhiteSpace(debugMessage)) detail += $" debug={debugMessage}";
-            line = $"{kind} code={code} keys={keys}{detail} count=1 (distinct={DistinctOpCodes.Count})";
+            line = $"{kind} code={code} shapes={shapes}{detail} count=1 (distinct={DistinctOpCodes.Count})";
         }
         Write("DEBUG", null, line);
+    }
+
+    /// <summary>
+    /// Maps a parameter value to a shape token carrying only its type and, for
+    /// strings/arrays/dictionaries, its length or count. Parameter values are never
+    /// inspected for content or included in the diagnostic line.
+    /// </summary>
+    private static string DescribeParameterShape(object? value)
+    {
+        switch (value)
+        {
+            case null: return "null";
+            case string text: return $"string({text.Length.ToString(CultureInfo.InvariantCulture)})";
+            case byte[] bytes: return $"bytes({bytes.Length.ToString(CultureInfo.InvariantCulture)})";
+            case Array array: return $"array({array.Length.ToString(CultureInfo.InvariantCulture)})";
+            case System.Collections.IDictionary dictionary:
+                return $"dict({dictionary.Count.ToString(CultureInfo.InvariantCulture)})";
+        }
+
+        var type = value.GetType();
+        // Generic-only IDictionary implementations do not always expose the
+        // non-generic interface; their Count is still safe to report.
+        if (type.GetInterfaces().Any(i => i.IsGenericType
+                && i.GetGenericTypeDefinition() == typeof(IDictionary<,>))
+            && type.GetProperty("Count")?.GetValue(value) is int genericCount)
+        {
+            return $"dict({genericCount.ToString(CultureInfo.InvariantCulture)})";
+        }
+
+        return Type.GetTypeCode(type) switch
+        {
+            TypeCode.SByte => "sbyte",
+            TypeCode.Byte => "byte",
+            TypeCode.Int16 => "short",
+            TypeCode.UInt16 => "ushort",
+            TypeCode.Int32 => "int",
+            TypeCode.UInt32 => "uint",
+            TypeCode.Int64 => "long",
+            TypeCode.UInt64 => "ulong",
+            TypeCode.Char => "char",
+            TypeCode.Boolean => "bool",
+            TypeCode.Single => "float",
+            TypeCode.Double => "double",
+            TypeCode.Decimal => "decimal",
+            _ => "obj",
+        };
     }
 
     private static bool DetectTestHost()
