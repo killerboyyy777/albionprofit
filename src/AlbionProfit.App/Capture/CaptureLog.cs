@@ -1,6 +1,7 @@
 // Adapted from Statistics Analysis (Triky313/AlbionOnline-StatisticsAnalysis),
 // AlbionProfit.App.Capture.Diagnostics.DebugConsole, licensed GPL-3.0.
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
 
@@ -35,7 +36,32 @@ public static class CaptureLog
     private const long MaxFileBytes = 1_000_000;
     private const int RetainedFiles = 3;
     private static readonly object Gate = new();
+    private static readonly object OpCodeGate = new();
+    private static readonly Dictionary<(string Kind, byte Code), (int Count, string Keys)> DistinctOpCodes = [];
     private static readonly bool IsTestHost = DetectTestHost();
+    private static Action<string>? _diagnosticObserver;
+
+    /// <summary>
+    /// Optional observer for emitted diagnostic lines. Tests subscribe to assert the
+    /// live op-code diagnostics without writing to the user's rolling app.log.
+    /// </summary>
+    internal static Action<string>? DiagnosticObserver
+    {
+        get => Volatile.Read(ref _diagnosticObserver);
+        set => Volatile.Write(ref _diagnosticObserver, value);
+    }
+
+    /// <summary>Captures diagnostic lines emitted while an action runs (headless test helper).</summary>
+    internal static IReadOnlyList<string> CaptureDiagnostics(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var lines = new List<string>();
+        var previous = DiagnosticObserver;
+        DiagnosticObserver = lines.Add;
+        try { action(); }
+        finally { DiagnosticObserver = previous; }
+        return lines;
+    }
 
     // URLs are passed through unchanged (never rewritten as drive paths); the rest match
     // Windows drive/UNC paths in exception messages. The quoted branch keeps embedded
@@ -124,15 +150,50 @@ public static class CaptureLog
         });
     }
 
+    /// <summary>
+    /// Emits each distinct (kind, op code) once per capture session at debug level,
+    /// with its ordered parameter key list and the running op-code counter. This is
+    /// how live login validates decoded op codes and identifies the wallet opcode.
+    /// </summary>
     public static void LogOperationRequest(byte code, Dictionary<byte, object> parameters) =>
-        Write("REQUEST", null, $"{code}: {parameters.Count} parameters");
+        LogOpCode("REQUEST", code, null, null, parameters);
 
     public static void LogOperationResponse(byte code, short returnCode, string? debugMessage,
         Dictionary<byte, object> parameters) =>
-        Write("RESPONSE", null, $"{code}/{returnCode} {debugMessage}: {parameters.Count} parameters");
+        LogOpCode("RESPONSE", code, returnCode, debugMessage, parameters);
 
     public static void LogEvent(byte code, Dictionary<byte, object> parameters) =>
-        Write("EVENT", null, $"{code}: {parameters.Count} parameters");
+        LogOpCode("EVENT", code, null, null, parameters);
+
+    /// <summary>Clears the distinct op-code map at a capture start or character switch.</summary>
+    internal static void ResetOpCodeDiagnostics()
+    {
+        lock (OpCodeGate) DistinctOpCodes.Clear();
+    }
+
+    private static void LogOpCode(string kind, byte code, short? returnCode, string? debugMessage,
+        Dictionary<byte, object> parameters)
+    {
+        var keys = "[" + string.Join(",", parameters.Keys
+            .OrderBy(key => key)
+            .Select(key => key.ToString(CultureInfo.InvariantCulture))) + "]";
+        string line;
+        lock (OpCodeGate)
+        {
+            // The first occurrence fixes the key list for this session; later repeats
+            // still advance this opcode's running counter but do not spam app.log.
+            if (DistinctOpCodes.TryGetValue((kind, code), out var prior))
+            {
+                DistinctOpCodes[(kind, code)] = (prior.Count + 1, prior.Keys);
+                return;
+            }
+            DistinctOpCodes[(kind, code)] = (1, keys);
+            var detail = returnCode.HasValue ? $" return={returnCode.Value}" : "";
+            if (!string.IsNullOrWhiteSpace(debugMessage)) detail += $" debug={debugMessage}";
+            line = $"{kind} code={code} keys={keys}{detail} count=1 (distinct={DistinctOpCodes.Count})";
+        }
+        Write("DEBUG", null, line);
+    }
 
     private static bool DetectTestHost()
     {
@@ -165,8 +226,10 @@ public static class CaptureLog
     {
         // Every call site, including WriteWarn's interpolated paths, is sanitized here so
         // no absolute user path can reach app.log regardless of how a message was built.
-        var line = $"[{DateTimeOffset.UtcNow:O}] [{level}] {source?.Name}: {SanitizePaths(message)}";
+        var prefix = source is null ? "" : $"{source.Name}: ";
+        var line = $"[{DateTimeOffset.UtcNow:O}] [{level}] {prefix}{SanitizePaths(message)}";
         if (IsAttached) Debug.WriteLine(line);
+        DiagnosticObserver?.Invoke(line);
         // Test runs deliberately exercise failure paths: keep LastError and the debugger
         // line, but never append exception text to the user's real application log.
         if (IsTestHost) return;

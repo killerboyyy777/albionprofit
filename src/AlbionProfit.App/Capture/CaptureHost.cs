@@ -17,6 +17,7 @@ public sealed class CaptureHost : IDisposable
     private int _generation;
     private int _lastRaisedGeneration;
     private bool _gameDataDetected;
+    private string? _lastFailure;
     private string _server = "europe";
     private string _character = "";
 
@@ -35,24 +36,81 @@ public sealed class CaptureHost : IDisposable
         get { lock (_gate) return _provider?.IsRunning ?? false; }
     }
 
+    /// <summary>Whether the active backend has seen Albion Online traffic.</summary>
+    public bool GameDataDetected
+    {
+        get { lock (_gate) return _gameDataDetected; }
+    }
+
+    /// <summary>Most recent backend failure or diagnostic warning, surfaced in Settings.</summary>
+    public string? LastFailure
+    {
+        get { lock (_gate) return _lastFailure; }
+    }
+
+    /// <summary>
+    /// Records a delayed backend warning (for example the no-Albion-traffic watchdog)
+    /// for the still-active provider, so Settings can surface the specific state.
+    /// </summary>
+    public void ReportBackendDiagnostic(string message, IPacketProvider? source = null)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        CaptureStatusEvent status;
+        int generation;
+        lock (_gate)
+        {
+            if (source is not null && !ReferenceEquals(_provider, source)) return;
+            _lastFailure = CaptureLog.SanitizePaths(message);
+            generation = _generation;
+            status = BuildStatus();
+        }
+        RaiseStatusOrdered(status, generation);
+    }
+
     public void RegisterProvider(CaptureProviderKind kind, Func<IPacketProvider> factory) =>
         _factories[kind] = factory ?? throw new ArgumentNullException(nameof(factory));
 
     public CaptureStartResult Start()
     {
+        CaptureLog.ResetOpCodeDiagnostics();
         if (!_factories.TryGetValue(SelectedProvider, out var factory))
-            return CaptureStartResult.Failed($"No {SelectedProvider} capture backend is available.");
+        {
+            var message = $"No {SelectedProvider} capture backend is available.";
+            lock (_gate) _lastFailure = message;
+            return CaptureStartResult.Failed(message);
+        }
 
-        IPacketProvider provider;
+        IPacketProvider? provider = null;
+        string? failureMessage = null;
+        CaptureStatusEvent? failureStatus = null;
         int generation;
         lock (_gate)
         {
             StopCore();
-            provider = factory();
-            _provider = provider;
-            _inFlight = provider; // Stop must not dispose a provider that Start still owns
-            provider.GameDataDetected += Provider_GameDataDetected;
             generation = ++_generation;
+            try
+            {
+                provider = factory();
+            }
+            catch (Exception exception)
+            {
+                // An unavailable backend returns a failed result instead of throwing out
+                // of Start, so auto-start and the UI can report the specific reason.
+                failureMessage = $"{SelectedProvider} capture unavailable: {CaptureLog.SanitizePaths(exception.Message)}";
+                _lastFailure = failureMessage;
+                failureStatus = BuildStatus();
+            }
+            if (provider is not null)
+            {
+                _provider = provider;
+                _inFlight = provider; // Stop must not dispose a provider that Start still owns
+                provider.GameDataDetected += Provider_GameDataDetected;
+            }
+        }
+        if (provider is null)
+        {
+            if (failureStatus is not null) RaiseStatusOrdered(failureStatus, generation);
+            return CaptureStartResult.Failed(failureMessage!);
         }
 
         // Not under _gate: providers raise GameDataDetected synchronously and the UI
@@ -60,7 +118,7 @@ public sealed class CaptureHost : IDisposable
         CaptureStartResult result;
         try { result = provider.Start(); }
         catch (ObjectDisposedException) { result = CaptureStartResult.Failed("Capture provider was stopped during startup."); }
-        catch (Exception exception) { result = CaptureStartResult.Failed(exception.Message); }
+        catch (Exception exception) { result = CaptureStartResult.Failed(CaptureLog.SanitizePaths(exception.Message)); }
 
         CaptureStatusEvent? status = null;
         lock (_gate)
@@ -69,7 +127,10 @@ public sealed class CaptureHost : IDisposable
             // clear our own marker so StopCore keeps protecting that newer Start.
             if (ReferenceEquals(_inFlight, provider)) _inFlight = null;
             if (_generation == generation && ReferenceEquals(_provider, provider))
+            {
+                _lastFailure = result.Success ? null : CaptureLog.SanitizePaths(result.Message);
                 status = BuildStatus();
+            }
             else
                 StopProvider(provider); // a concurrent Stop happened: it must end stopped/disposed
         }
@@ -84,6 +145,7 @@ public sealed class CaptureHost : IDisposable
         lock (_gate)
         {
             StopCore();
+            _lastFailure = null;
             generation = ++_generation;
             status = BuildStatus();
         }

@@ -18,6 +18,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.0" />
+    <PackageReference Include="PacketDotNet" Version="1.4.8" />
+    <PackageReference Include="SharpPcap" Version="6.3.0" />
     <!-- CVE-2025-6965: pin the native SQLite engine to >= 3.50.2 (3.50.3 here).
          Microsoft.Data.Sqlite 8.x only asks for 2.1.6, which bundles an affected engine. -->
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.50.3" />

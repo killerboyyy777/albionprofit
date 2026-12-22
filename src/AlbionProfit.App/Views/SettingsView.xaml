@@ -34,6 +34,8 @@
                 <Button Tag="Stop" Margin="8,0,0,0" Content="Stop" Style="{StaticResource SecondaryButtonStyle}"
                         Command="{Binding StopCommand}" />
             </StackPanel>
+            <TextBlock Margin="0,6,0,0" Style="{StaticResource StatusTextStyle}"
+                       Text="{Binding CaptureStatus}" />
 
             <TextBlock Margin="0,20,0,6" Style="{StaticResource SectionHeadingStyle}"
                        Text="Game lifecycle (all off by default)" />

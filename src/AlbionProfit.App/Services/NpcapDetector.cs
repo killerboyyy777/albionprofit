@@ -12,10 +12,14 @@ public static class NpcapDetector
 {
     public const string OfficialPage = "https://npcap.com/#download";
 
+    // Npcap's official installer registers under "NpcapInst" in the 32-bit hive;
+    // older releases used "Npcap" in either hive.
     private static readonly string[] UninstallKeys =
     [
         @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Npcap",
-        @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Npcap"
+        @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\NpcapInst",
+        @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Npcap",
+        @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\NpcapInst"
     ];
 
     public static bool IsInstalled() => IsInstalled(Probe);
@@ -31,8 +35,8 @@ public static class NpcapDetector
 
     /// <summary>Testable overload; the probe returns the DisplayName or null.</summary>
     public static string Describe(Func<string, string?> probe) => IsInstalled(probe)
-        ? "Npcap detected. Capture works without admin."
-        : $"Npcap not detected. Capture needs the official install once with admin rights: {OfficialPage}";
+        ? "Npcap detected. Capture works without admin (unless Npcap was installed with the 'restrict to admins' option)."
+        : $"Npcap not detected. Setup downloads and installs the official Npcap automatically when needed with admin rights, or install it from {OfficialPage}";
 
     private static string? Probe(string path)
     {

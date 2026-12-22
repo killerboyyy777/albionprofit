@@ -416,10 +416,13 @@ public static class AppServices
         // on the direct path instead of discarding a fire-and-forget task.
         CaptureReceiver.CharacterChanged += async (_, e) =>
         {
+            // A detected character begins a new capture session: restart op-code diagnostics.
+            CaptureLog.ResetOpCodeDiagnostics();
             try { await Sessions.DetectedChangeAsync(e.CharacterName).ConfigureAwait(false); }
             catch (Exception exception) { CaptureLog.WriteError(typeof(AppServices), exception); }
         };
         Capture = new CaptureHost(CaptureBus, CaptureReceiver);
+        RegisterCaptureProviders(Capture, payload => CaptureReceiver.ReceivePacket(payload));
         _captureAutoStart = new CaptureAutoStart(Capture);
         Capture.StatusChanged += (_, status) =>
         {
@@ -696,6 +699,35 @@ public static class AppServices
     public static void ManualStartCapture() => _captureAutoStart?.ManualStart();
 
     public static void ManualStopCapture() => _captureAutoStart?.ManualStop();
+
+    /// <summary>Honest failure for the unimplemented raw-socket backend.</summary>
+    internal const string SocketsNotImplementedMessage =
+        "Raw-socket capture is not implemented yet; choose Npcap.";
+
+    /// <summary>
+    /// Registers the real Npcap backend and the honest Sockets placeholder. The optional
+    /// factory seam lets headless tests exercise factory selection without Npcap.
+    /// </summary>
+    internal static void RegisterCaptureProviders(CaptureHost host, Action<byte[]> onPayload,
+        Func<ICaptureBackend>? npcapFactory = null)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(onPayload);
+        Func<ICaptureBackend> backendFactory = npcapFactory ?? (() => new NpcapCaptureBackend());
+        host.RegisterProvider(CaptureProviderKind.Npcap,
+            () =>
+            {
+                var backend = backendFactory();
+                IPacketProvider provider = new BackendPacketProvider(backend, onPayload);
+                // The no-traffic watchdog fires after Start; forward its specific
+                // diagnostic to the host so Settings can show why capture is idle.
+                if (backend is NpcapCaptureBackend npcap)
+                    npcap.NoTrafficWarning += (_, message) => host.ReportBackendDiagnostic(message, provider);
+                return provider;
+            });
+        host.RegisterProvider(CaptureProviderKind.Sockets,
+            () => throw new InvalidOperationException(SocketsNotImplementedMessage));
+    }
 
     private static void ApplyLoginStartup()
     {

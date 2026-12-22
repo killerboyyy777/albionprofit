@@ -15,6 +15,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private string _status = "Live capture is optional. AlbionProfit works with market data from the official Albion API; start capture for live in-game updates.";
     private bool _statusIsError;
     private readonly Func<(long Failed, long Dropped)> _uploadCounts;
+    private readonly Func<string?> _backendDiagnostic;
     private readonly System.Windows.Threading.DispatcherTimer? _uploadTimer;
 
     public SettingsViewModel()
@@ -28,9 +29,11 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     /// process-wide service locator. The public constructor above reads the live
     /// <see cref="AppServices.AodpUploader"/> on every access.
     /// </summary>
-    internal SettingsViewModel(Func<(long Failed, long Dropped)> uploadCounts, bool startTimer = false)
+    internal SettingsViewModel(Func<(long Failed, long Dropped)> uploadCounts,
+        bool startTimer = false, Func<string?>? backendDiagnostic = null)
     {
         _uploadCounts = uploadCounts ?? throw new ArgumentNullException(nameof(uploadCounts));
+        _backendDiagnostic = backendDiagnostic ?? DescribeLiveBackendDiagnostic;
         StartCommand = new RelayCommand(Start);
         StopCommand = new RelayCommand(Stop);
         SaveAlertsCommand = new RelayCommand(SaveAlertsAsync);
@@ -55,12 +58,17 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public Array Providers => Enum.GetValues<CaptureProviderKind>();
+    /// <summary>Both packet sources are offered; Sockets is shown as not implemented yet.</summary>
+    public CaptureProviderKind[] Providers => [CaptureProviderKind.Npcap, CaptureProviderKind.Sockets];
 
     public CaptureProviderKind Provider
     {
         get => _provider;
-        set => SetProperty(ref _provider, value);
+        set
+        {
+            if (!SetProperty(ref _provider, value)) return;
+            OnPropertyChanged(nameof(BackendStatus));
+        }
     }
 
     public string Status
@@ -85,9 +93,52 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         StatusIsError = true;
     }
 
-    /// <summary>Backend availability without requesting elevation.</summary>
-    public string BackendStatus => NpcapDetector.Describe()
-        + " If the game itself runs elevated, capture needs elevation too.";
+    /// <summary>Backend availability and the specific reason capture is unavailable, without requesting elevation.</summary>
+    public string BackendStatus => DescribeBackendStatus(
+        NpcapDetector.Describe(), Provider, _backendDiagnostic(),
+        AppServices.Capture?.IsRunning ?? false, AppServices.Capture?.GameDataDetected ?? false);
+
+    /// <summary>Specific capture state/failure shown beside the packet source controls.</summary>
+    public string CaptureStatus => _backendDiagnostic() ?? AppServices.LastCaptureMessage;
+
+    /// <summary>
+    /// Composes the honest backend status: Npcap setup state, Sockets availability,
+    /// the backend's specific failure (game not running, Npcap missing/denied,
+    /// elevated game, no Albion traffic), and the elevation caveat.
+    /// </summary>
+    internal static string DescribeBackendStatus(string npcapDescription, CaptureProviderKind provider,
+        string? diagnostic, bool isRunning = false, bool gameDataDetected = false)
+    {
+        var parts = new List<string> { npcapDescription };
+        if (provider == CaptureProviderKind.Sockets)
+            parts.Add("Raw-socket capture is not implemented yet; choose Npcap.");
+        if (!string.IsNullOrWhiteSpace(diagnostic))
+            parts.Add(diagnostic);
+        else if (isRunning && !gameDataDetected)
+            parts.Add("Capture is active but no Albion Online traffic has been seen yet.");
+        parts.Add("If the game itself runs elevated, capture needs elevation too.");
+        return string.Join(" ", parts);
+    }
+
+    private static string? DescribeLiveBackendDiagnostic()
+    {
+        var capture = AppServices.Capture;
+        if (capture is null) return null;
+        var parts = new List<string>();
+        if (capture.LastFailure is { Length: > 0 } failure) parts.Add(failure);
+        var autoStatus = AppServices.LastCaptureMessage;
+        if (IsFailureText(autoStatus) && !parts.Contains(autoStatus, StringComparer.Ordinal))
+            parts.Add(autoStatus);
+        if (capture.IsRunning && !capture.GameDataDetected
+            && !parts.Any(part => part.Contains("no Albion traffic", StringComparison.OrdinalIgnoreCase)))
+            parts.Add("Capture is active but no Albion Online traffic has been seen yet; check that the game is running and connected.");
+        return parts.Count == 0 ? null : string.Join(" ", parts);
+    }
+
+    private static bool IsFailureText(string message) =>
+        message.Contains("unavailable", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("not implemented", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("failed", StringComparison.OrdinalIgnoreCase);
 
     public ICommand StartCommand { get; }
 
@@ -346,22 +397,29 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     {
         AppServices.Capture.SelectedProvider = Provider;
         AppServices.ManualStartCapture();
-        Status = AppServices.LastCaptureMessage;
+        var message = AppServices.LastCaptureMessage;
+        if (!AppServices.Capture.IsRunning && IsFailureText(message)) SetStatusError(message);
+        else Status = message;
+        OnPropertyChanged(nameof(BackendStatus));
+        OnPropertyChanged(nameof(CaptureStatus));
     }
 
     private void Stop()
     {
         AppServices.ManualStopCapture();
         Status = AppServices.LastCaptureMessage;
+        OnPropertyChanged(nameof(BackendStatus));
+        OnPropertyChanged(nameof(CaptureStatus));
     }
 
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
-    private void SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {
-        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        if (EqualityComparer<T>.Default.Equals(field, value)) return false;
         field = value;
         OnPropertyChanged(name);
+        return true;
     }
 }
