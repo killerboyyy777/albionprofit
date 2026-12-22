@@ -54,13 +54,22 @@ public sealed class Wave7DataTests
             {
                 Locations = ["Bridgewatch"],
                 Qualities = [1],
-                OnDemandLoadTimeout = TimeSpan.FromMilliseconds(200)
+                // This timeout governs EVERY on-demand load, including the successful
+                // second one. 200 ms was too tight under load and cancelled the retry;
+                // 2 s is generous for the in-memory path while the first load still hangs
+                // on FlipFlopHandler until the timeout fires.
+                OnDemandLoadTimeout = TimeSpan.FromSeconds(2)
             });
 
         var first = service.GetQuotesAsync(["T4_CLOTH"]);
-        Assert.False(first.IsCompleted);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
-        await Task.Delay(50); // let the synchronous cleanup continuation finish
+        Assert.Equal(1, handler.Count); // the hung load was cancelled by the on-demand timeout
+
+        // No sleep: a settled task removes its dead coalescing key in the caller's finally.
+        var inFlight = (System.Collections.IDictionary)typeof(SnapshotService)
+            .GetField("_inFlight", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(service)!;
+        Assert.Empty(inFlight);
 
         handler.StartResponding();
         var second = await service.GetQuotesAsync(["T4_CLOTH"]);

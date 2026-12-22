@@ -121,7 +121,7 @@ public sealed class SnapshotService
     }
 
     /// <summary>On-demand read; identical concurrent requests share one pipeline.</summary>
-    public Task<IReadOnlyList<MarketQuote>> GetQuotesAsync(
+    public async Task<IReadOnlyList<MarketQuote>> GetQuotesAsync(
         IReadOnlyList<string> itemIds,
         AodpQuery? query = null,
         CancellationToken cancellationToken = default,
@@ -138,7 +138,7 @@ public sealed class SnapshotService
             {
                 // Shared work must not be cancelled by the first caller's token, but a
                 // stalled server must not pin this key forever either: the timeout token
-                // always settles the load, so the continuation below removes the entry.
+                // always settles the load, so the caller's finally removes the entry.
                 var timeout = new CancellationTokenSource(_options.OnDemandLoadTimeout);
                 var load = LoadQuotesAsync(itemIds, resolvedQuery, timeout.Token, server);
                 _ = load.ContinueWith(_ => timeout.Dispose(), CancellationToken.None,
@@ -147,13 +147,20 @@ public sealed class SnapshotService
             },
             LazyThreadSafetyMode.ExecutionAndPublication));
 
-        var task = lazy.Value;
-        // Remove only the entry still pointing at this lazy: a newer call may have
-        // replaced it after an earlier task settled, and must keep its own coalescing.
-        _ = task.ContinueWith(_ => _inFlight.TryRemove(
-                new KeyValuePair<string, Lazy<Task<IReadOnlyList<MarketQuote>>>>(key, lazy)),
-            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        return task;
+        // Remove the dead key in the caller's finally, NOT in a queued ContinueWith:
+        // ExecuteSynchronously is only a hint, so under thread-pool pressure a caller
+        // could resume before the continuation removed the entry and receive a stale
+        // cancelled task. Awaiting lazy.Value here makes removal complete before any
+        // caller's await resumes. TryRemove with the (key, lazy) pair leaves a newer
+        // replacement's coalescing untouched.
+        try
+        {
+            return await lazy.Value.ConfigureAwait(false);
+        }
+        finally
+        {
+            _inFlight.TryRemove(new KeyValuePair<string, Lazy<Task<IReadOnlyList<MarketQuote>>>>(key, lazy));
+        }
     }
 
     /// <summary>
